@@ -1,0 +1,261 @@
+"""Loopback integration tests. No real providers, devices, accounts or profile files."""
+import asyncio
+import json
+import re
+import sys
+import types
+
+from fastapi.testclient import TestClient
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+from src.holostark import app as live
+from src.holostark.conversation import Phrases
+from src.holostark.errors import ProviderError
+from src.llm.mask import ITextProvider
+from src.tts.mask import ISpeechProvider
+from src.holostark.registry import Registry, build_registry
+
+BASE = "http://127.0.0.1:8097"
+WS = "ws://127.0.0.1:8097/dialogue"
+
+
+def test_plugins(monkeypatch):
+    ext = types.SimpleNamespace(register=lambda r: r.add("text", "mine", "My model", Model))
+    monkeypatch.setitem(sys.modules, "local_extension", ext)
+    monkeypatch.setenv("HOLOSTARK_PLUGINS", "local_extension")
+    registry = build_registry()
+    assert registry.describe()["text"]["mine"] == "My model"
+    assert isinstance(registry.create("text", "mine"), Model)
+    with pytest.raises(ValueError):
+        ext.register(registry)
+    for name in ("local_extension", "../foo", ["mine"]):
+        with pytest.raises(ProviderError):
+            registry.create("text", name)
+
+
+def test_chunker():
+    p = Phrases()
+    assert list(p.push("Добрый")) == []
+    assert list(p.push(" вечер. **Сэр**! Ещё")) == ["Добрый вечер.", "Сэр!"]
+    assert list(p.push(" текст.\n```py\nfoo()\n```\nГотово", True)) == ["Ещё текст.", "Готово"]
+    assert max(map(len, p.push("я" * 800, True))) <= 180
+
+
+class Model(ITextProvider):
+    def __init__(self):
+        self.inputs = []
+        self.closed = False
+        self.heard = asyncio.Event()
+
+    async def stream(self, messages):
+        self.inputs.append(messages)
+        try:
+            if messages[-1]["content"] == "wait":
+                yield "Ожидание"
+                await asyncio.sleep(90)
+            yield "Первая."
+            if messages[-1]["content"] == "stream":
+                # A non-streaming implementation gets stuck here.
+                await asyncio.wait_for(self.heard.wait(), timeout=2)
+            yield " Вторая"
+        finally:
+            self.closed = True
+
+
+class Voice(ISpeechProvider):
+    sample_rate = 44100
+
+    def __init__(self, model):
+        self.model = model
+        self.phrases = []
+        self.fail = False
+
+    async def stream(self, text):
+        if self.fail:
+            raise OSError("private")
+        self.phrases.append(text)
+        yield b"\x00\x01"
+        self.model.heard.set()
+        yield b"\x02\x03"
+
+
+class Profile:
+    def __init__(self, path):
+        pass
+
+    def status(self):
+        return {"ready": True, "count": 3}
+
+
+class Input:
+    def __init__(self, profile, mode, native, recognizer):
+        assert mode == "dialogue" and not native
+        self.closed = False
+
+    def feed(self, pcm):
+        # Bad wake or identity flags must never route an utterance into the LLM.
+        who, text = {1: (False, "Джарвис, посторонний"), 2: (True, "Фильм"),
+                     3: (True, "Джарвис, ответь"), 4: (True, "Джарвис, стоп")}[pcm[0]]
+        return [dict(type="result", matched=who, wake=True, text=text)]
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def lab(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOLOSTAR_INBOX", str(tmp_path))
+    monkeypatch.setattr(live, "Listener", Input)
+    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+    model = Model()
+    voice = Voice(model)
+    registry = Registry()
+    registry.add("text", "codex", "Codex", lambda: model)
+    registry.add("speech", "drama3", "Voice", lambda: voice)
+    app = live.create_app(tmp_path / "fake", native=False, providers=registry)
+    with TestClient(app, base_url=BASE) as client:
+        assert client.get("/api/status").json()["profile"] is None
+        app.state.profile = Profile(None)
+        token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
+        yield client, token, model, voice
+
+
+def messages(ws):
+    events = []
+    for _ in range(24):
+        event = ws.receive()
+        if event.get("bytes"):
+            events.append(event["bytes"])
+        else:
+            body = json.loads(event["text"])
+            events.append(body["type"])
+            if body["type"] in ("done", "cancelled", "error"):
+                return events
+    raise AssertionError("Turn did not end")
+
+
+def test_dialogue_streams_and_records_only_events(lab, tmp_path):
+    client, token, model, voice = lab
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token))
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(dict(type="ask", text="stream"))
+        transcript = messages(ws)
+        assert transcript[:6] == ["turn", "delta", "audio", b"\0\1", b"\2\3", "delta"]
+        assert transcript[-1] == "done"
+        assert voice.phrases == ["Первая.", "Вторая"]
+        voice.fail = True
+        ws.send_json(dict(type="ask", text="continue"))
+        events = messages(ws)
+        assert "speech_error" in events and events[-1] == "done"
+        assert model.inputs[-1][-2]["content"] == "Первая. Вторая"
+        ws.send_json(dict(type="reset"))
+        assert ws.receive_json()["type"] == "cancelled"
+        ws.send_json(dict(type="ask", text="new"))
+        assert messages(ws)[-1] == "done"
+        assert len(model.inputs[-1]) == 2
+    records = [json.loads(p.read_text()) for p in tmp_path.glob("*.json")]
+    assert len(records) == 6 and all(set(r) == {"source","id","thread","event","at"} for r in records)
+
+
+def test_reject_invalid_clients_and_providers(lab):
+    client, token, model, voice = lab
+    for headers in ({}, {"origin": "http://other.invalid"}):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(WS, headers=headers):
+                pass
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json({"token": "wrong"})
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token, text="unregistered"))
+        assert ws.receive_json()["type"] == "error"
+    assert not model.inputs and not voice.phrases
+    assert client.post("/api/warmup").status_code == 403
+    assert client.post("/api/warmup", headers={"X-Voice-Token": token}).status_code == 200
+    assert len(voice.phrases) == 1
+
+
+def test_cancel_before_next_turn_and_continue_listening(lab):
+    client, token, model, voice = lab
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token, speech="off"))
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(dict(type="mic", source="browser"))
+        assert ws.receive_json()["type"] == "listening"
+        assert client.get("/api/status").json()["busy"]
+        for n in (1, 2, 3):
+            ws.send_bytes(bytes([n,0]))
+            assert ws.receive_json()["type"] == "result"
+        assert messages(ws) == ["turn", "delta", "delta", "text_done", "done"]
+        assert len(model.inputs) == 1 and model.inputs[0][-1]["content"] == "Джарвис, ответь"
+        model.closed = False
+        ws.send_json(dict(type="ask", text="wait"))
+        assert ws.receive_json()["type"] == "turn"
+        assert ws.receive_json()["type"] == "delta"
+        ws.send_bytes(bytes([4,0]))
+        assert ws.receive_json()["type"] == "result"
+        assert ws.receive_json()["type"] == "cancelled"
+        assert model.closed and not voice.phrases
+        ws.send_json(dict(type="mute"))
+        assert ws.receive_json()["type"] == "muted"
+        assert not client.get("/api/status").json()["busy"]
+
+
+def test_third_party_factory_selected_by_id_for_warmup_and_playback(tmp_path, monkeypatch):
+    """A plugin works without edits to the app, UI, dialogue or built-in providers."""
+    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+    monkeypatch.setenv("HOLOSTAR_INBOX", str(tmp_path))
+    monkeypatch.setenv("HOLOSTARK_PLUGINS", "custom_providers")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "custom_providers.py").write_text("""
+from src.llm.mask import ITextProvider
+from src.tts.mask import ISpeechProvider
+
+
+class Text(ITextProvider):
+    async def stream(self, messages):
+        yield "Hello."
+
+
+class Speech(ISpeechProvider):
+    sample_rate = 16000
+
+    async def stream(self, text):
+        yield bytes((7, 9))
+
+
+def register(registry):
+    registry.add("text", "mytext", "Demo", Text)
+    registry.add("speech", "myspeech", "16 kHz", Speech)
+""")
+    try:
+        with TestClient(live.create_app(native=False), base_url=BASE) as client:
+            token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
+            providers = client.get("/api/status").json()["providers"]
+            assert set(providers["speech"]) == {"drama3", "myspeech"}
+            assert set(providers["text"]) == {"codex", "mytext"}
+            assert client.post("/api/warmup?speech=myspeech", headers={"X-Voice-Token": token}).is_success
+            with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+                ws.send_json(dict(token=token, text="mytext", speech="myspeech"))
+                assert ws.receive_json()["type"] == "ready"
+                ws.send_json(dict(type="ask", text="test"))
+                events = messages(ws)
+                assert "audio" in events and bytes((7, 9)) in events and events[-1] == "done"
+    finally:
+        sys.modules.pop("custom_providers", None)
+
+
+def test_reject_provider_type_mismatch_and_invalid_pcm_rate():
+    registry = Registry()
+    registry.add("speech", "bad", "Wrong type", Model)
+
+    class Invalid(Voice):
+        sample_rate = 0
+
+    registry.add("speech", "invalid", "Wrong rate", lambda: Invalid(Model()))
+    for key in ("bad", "invalid"):
+        with pytest.raises(ProviderError):
+            registry.create("speech", key)

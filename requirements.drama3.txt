@@ -1,0 +1,10 @@
+# The CUDA model runs in audio.cpp. Python handles the UI, WAV files and CPU ASR.
+fastapi==0.162.2
+uvicorn==0.54.0
+numpy>=1.26,<3
+soundfile>=0.13,<1
+scipy>=1.15,<2
+faster-whisper==1.2.1
+ctranslate2==4.8.1
+av==18.0.0
+huggingface-hub==0.36.2

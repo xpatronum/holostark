@@ -1,0 +1,16 @@
+[Unit]
+Description=HoloStark Voice Lab with Fish Audio Drama 3 and audio.cpp
+
+[Service]
+Type=simple
+WorkingDirectory=%h/IProject/holostark
+ExecStart=%h/IProject/holostark/scripts/run_drama3.sh
+KillMode=mixed
+TimeoutStopSec=45
+NoNewPrivileges=true
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

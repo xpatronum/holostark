@@ -1,0 +1,14 @@
+[Unit]
+Description=HoloStar local Codex telemetry and dashboard
+
+[Service]
+Type=simple
+WorkingDirectory=%h/IProject/holostark
+ExecStart=%h/.local/share/holostar/venv/bin/python -B -m tools.holostar.server --port 8094
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

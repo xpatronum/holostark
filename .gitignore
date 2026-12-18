@@ -1,0 +1,35 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/
+.codex/
+.vscode/
+.idea/
+# Python and tooling
+.venv*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+.ruff_cache/
+.cache/
+build/
+dist/
+# Local voices, weights, profiles, inference results and logs
+.models/
+data/
+outputs/
+logs/
+*.log
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.onnx
+*.gguf
+*.pt
+*.safetensors

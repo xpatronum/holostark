@@ -1,0 +1,133 @@
+"""Private stdio tests. No CLI login, network, GPU, or installed model required."""
+
+import asyncio
+from contextlib import aclosing
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+from src.llm.codex import CodexProvider
+from src.holostark.errors import ProviderError
+
+
+MESSAGES = [{"role": "system", "content": "Кратко."}, {"role": "user", "content": "Вопрос?"}]
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch):
+    monkeypatch.delenv("HOLOSTARK_CODEX_EFFORT", raising=False)
+    wrapper = tmp_path / "fake-codex"
+    monkeypatch.setenv("HOLOSTARK_CODEX_BIN", str(wrapper))
+    monkeypatch.setenv("HOLOSTARK_CODEX_MODEL", "test-model")
+    marker = tmp_path / "pid"
+    monkeypatch.setenv("PID_PATH", str(marker))
+    wrapper.write_text(f"#!{sys.executable}\n" + r'''
+import json, os, sys, time
+from pathlib import Path
+
+def read(method):
+    msg = json.loads(input())
+    assert msg["method"] == method
+    return msg.get("params")
+
+def send(**event):
+    print(json.dumps(event), flush=True)
+
+def notify(method, **params):
+    send(method=method, params={"threadId": "t1", **params})
+
+assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
+for f in ["shell_tool", "plugins", "apps", "hooks", "multi_agent"]:
+    assert sys.argv[sys.argv.index(f)-1] == "--disable"
+assert "Вопрос?" not in str(sys.argv)
+Path(os.environ["PID_PATH"]).write_text(str(os.getpid()))
+read("initialize")
+send(id=1, result={})
+read("initialized")
+read("config/read")
+send(id=2, result={"config": {"mcp_servers": {"foreign": {"command": "stop"}}}})
+cfg = read("thread/start")
+assert cfg["cwd"] == os.getcwd() and not os.listdir()
+assert cfg["ephemeral"] and cfg["sandbox"] == "read-only" and cfg["approvalPolicy"] == "never"
+assert cfg["model"] == "test-model"
+assert cfg["config"]["mcp_servers"]["foreign"]["enabled"] is False
+assert "Кратко." in cfg["developerInstructions"] and "Вопрос?" not in cfg["developerInstructions"]
+mode = os.getenv("FAKE_MODE")
+send(id=3, result={"thread": {"id": "t1"}, "approvalPolicy": "never",
+                   "sandbox": {"type": "readOnly", "networkAccess": mode == "unsafe"}})
+turn = read("turn/start")
+assert turn["effort"] == ("medium" if mode == "fallback" else "low")
+assert json.loads(turn["input"][0]["text"]) == [{"role": "user", "content": "Вопрос?"}]
+if mode == "approval":
+    send(id=77, method="item/commandExecution/requestApproval", params={"secret": "xyz"})
+elif mode == "error":
+    send(id=4, error={"message": "secret xyz"})
+elif mode == "hang":
+    time.sleep(20)
+elif mode == "invalid":
+    print("secret xyz", flush=True)
+else:
+    send(id=4, result={"turn": {"id": "u1"}})
+    notify("item/started", item={"id": "a", "type": "agentMessage", "phase": "commentary"})
+    notify("item/agentMessage/delta", itemId="a", delta="commentary")
+    notify("item/reasoning/textDelta", itemId="r", delta="reasoning")
+    notify("item/completed", item={"type": "commandExecution", "text": "tool data"})
+    notify("item/started", item={"id": "b", "type": "agentMessage", "phase": "final_answer"})
+    notify("item/agentMessage/delta", threadId="other", itemId="b", delta="unrelated")
+    if mode != "fallback":
+        notify("item/agentMessage/delta", itemId="b", delta="Привет")
+        if mode == "pause":
+            time.sleep(20)
+        notify("item/agentMessage/delta", itemId="b", delta="!")
+    notify("item/completed", item={"id":"b", "type": "agentMessage", "text":"Привет!"})
+    notify("turn/completed", turn={"status": "completed"})
+''')
+    wrapper.chmod(0o700)
+    return marker
+
+
+def assert_reaped(marker: Path):
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(marker.read_text()), 0)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode, expected", [("normal", ["Привет", "!"]), ("fallback", ["Привет!"])])
+async def test_stream(cli, monkeypatch, mode, expected):
+    monkeypatch.setenv("FAKE_MODE", mode)
+    if mode == "fallback":
+        monkeypatch.setenv("HOLOSTARK_CODEX_EFFORT", "medium")
+    assert [s async for s in CodexProvider().stream(MESSAGES)] == expected
+    assert_reaped(cli)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["invalid", "error", "approval", "unsafe", "hang"])
+async def test_fail_closed(cli, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_MODE", mode)
+    with pytest.raises(ProviderError) as error:
+        await anext(CodexProvider(timeout=1).stream(MESSAGES))
+    assert "xyz" not in str(error.value)
+    assert_reaped(cli)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_first_delta_before_completion_and_shutdown(cli, monkeypatch, cancel):
+    monkeypatch.setenv("FAKE_MODE", "pause")
+    async with aclosing(CodexProvider().stream(MESSAGES)) as stream:
+        assert await asyncio.wait_for(anext(stream), 2) == "Привет"
+        if cancel:
+            task = asyncio.create_task(anext(stream))
+            await asyncio.sleep(.01)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert_reaped(cli)

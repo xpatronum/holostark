@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="voice-token" content="VOICE_TOKEN"><title>HoloStark · AI Voice</title>
+  <link rel="icon" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/assets/console.css">
+  <script type="module" src="/assets/console.js"></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/></symbol>
+  <symbol id="network" viewBox="0 0 24 24"><path d="M10 6 5 15m9-9 5 9M7 18h10"/><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/></symbol>
+  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-9 15-9 15 0"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></symbol>
+  <symbol id="voice" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0q3 3 0 6m3-9q6 6 0 12"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M3 6v5h5m-5 0a9 9 0 1 1 3 8"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+</svg>
+<header><div class="wrap top">
+  <a class="brand" href="#voice"><img src="/assets/mark.svg" alt="" width="44" height="44"><b>Holo<span>Stark</span></b><small>AI VOICE</small></a>
+  <nav aria-label="Разделы">
+    <a id="voiceNav" href="#voice" aria-current="page"><svg><use href="#wave"/></svg>Ассистент</a>
+    <a id="boardNav" href="#board"><svg><use href="#network"/></svg>HoloStar<span id="badge" hidden></span></a>
+    <a href="/profile"><svg><use href="#user"/></svg>Профиль</a>
+  </nav>
+  <div class="system"><i id="linkDot"></i><span id="linkState">Подключение</span><time id="clock"></time></div>
+</div></header>
+<main class="wrap" id="desk">
+  <div class="workspace">
+    <section class="hud" data-state="idle" id="hud" aria-labelledby="name">
+      <div class="hudlabels mono"><span>J.A.R.V.I.S.</span><span id="signature">WESPEAKER</span></div>
+      <div class="reactor"><canvas id="reactor" aria-hidden="true"></canvas></div>
+      <div class="controls">
+        <h1 id="name">Готов к работе</h1>
+        <p id="guide">Начните фразу со слова «Джарвис»</p>
+        <button id="listen" class="primary" disabled><svg><use href="#mic"/></svg><span>Включить микрофон</span></button>
+      </div>
+      <div class="meters mono"><span id="level">ВХОД &nbsp; — дБ</span><span id="similarity">СХОДСТВО &nbsp; —</span></div>
+    </section>
+    <section class="chat" aria-labelledby="title">
+      <div class="chathead"><h2 id="title">Диалог</h2><button id="clear" title="Очистить диалог и сбросить контекст"><svg><use href="#reset"/></svg>Новый диалог</button></div>
+      <div id="thread">
+        <div id="intro">
+          <div class="who mono"><span class="beacon"></span>J.A.R.V.I.S.</div>
+          <h3>Чем могу помочь, сэр?</h3>
+          <p>Задайте вопрос голосом или напишите сообщение.</p>
+          <div class="ideas">
+            <button>Расскажи о своих возможностях<svg><use href="#arrow"/></svg></button>
+            <button>Объясни, как работает эхоподавление<svg><use href="#arrow"/></svg></button>
+          </div>
+        </div>
+        <div id="messages" role="log" aria-live="polite"></div>
+      </div>
+      <div id="activity"><span id="timing"></span><button type="button" id="warm" title="Синтезировать тестовую фразу без воспроизведения"><svg><use href="#wave"/></svg>Прогреть голос</button><button id="interrupt" hidden><svg><use href="#stop"/></svg>Прервать</button></div>
+      <p id="notice" role="status" hidden></p>
+      <form id="compose">
+        <textarea id="question" rows="1" maxlength="1600" placeholder="Напишите Джарвису…" aria-label="Сообщение Джарвису"></textarea>
+        <button class="send" aria-label="Отправить сообщение" disabled><svg><use href="#send"/></svg></button>
+      </form>
+      <div class="hint" id="privacy"></div>
+    </section>
+  </div>
+  <section class="modules" aria-label="Настройки провайдеров">
+    <label><svg><use href="#mic"/></svg><span>Источник</span>
+      <select id="source"><option value="windows">Windows · AEC</option><option value="browser">Браузер</option></select><svg><use href="#chevron"/></svg></label>
+    <label><svg><use href="#wave"/></svg><span>Распознавание</span><select id="asr"></select><svg><use href="#chevron"/></svg></label>
+    <label><svg><use href="#chip"/></svg><span>Ассистент</span><select id="text"></select><svg><use href="#chevron"/></svg></label>
+    <label><svg><use href="#voice"/></svg><span>Озвучка</span><select id="speech"></select><svg><use href="#chevron"/></svg></label>
+  </section>
+  <footer><a href="#board"><i id="dbDot"></i><span id="boardState">HoloStar · подключение</span><svg><use href="#arrow"/></svg></a>
+    <a href="/profile" id="profile">Голосовой профиль ↗</a></footer>
+</main>
+<iframe id="board" title="HoloStar · агенты и события" hidden></iframe>
+</body></html>

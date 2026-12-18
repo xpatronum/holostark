@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drama 3 · HoloStark Voice Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1119;--panel:#141d29;--line:#293647;--text:#e9eef5;--muted:#99a9bb;--accent:#76ddc3;--warn:#e7bc78}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1320px;margin:auto;padding:28px 32px 64px}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:32px}
+.brand{font-weight:750;letter-spacing:.18em;font-size:13px}.brand span{color:var(--accent)}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.pill{border:1px solid var(--line);border-radius:24px;padding:6px 12px;color:var(--muted);font-size:12px}.pill::before{content:'●';color:var(--accent);margin-right:8px}
+h1{font-size:42px;line-height:1.12;letter-spacing:-.04em;margin:0 0 12px}h2{font-size:18px;margin:0 0 16px}h3{font-size:16px;margin:0}.subtitle{color:var(--muted);max-width:750px;margin:0 0 28px}
+.layout{display:grid;grid-template-columns:380px minmax(0,1fr);gap:22px;align-items:start}.panel,.result{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}
+.panel+.panel{margin-top:18px}.section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.section-title h2{margin:0}
+label{display:block;color:var(--muted);font-size:13px;margin:14px 0 7px}select,textarea,input[type=number],input[type=text]{width:100%;border:1px solid var(--line);border-radius:8px;background:#0d1520;color:var(--text);padding:10px;font:inherit}
+textarea{resize:vertical;min-height:145px;line-height:1.6}select{font-size:13px}input:focus,select:focus,textarea:focus{outline:2px solid #76ddc340;border-color:var(--accent)}
+.row{display:flex;gap:12px}.row>*{flex:1;min-width:0}.check{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text)}.check input{accent-color:var(--accent)}
+button{font:600 14px system-ui;padding:12px 16px;border:1px solid var(--line);border-radius:9px;background:#1a2939;color:var(--text);cursor:pointer}button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:wait}.primary{background:var(--accent);color:#08241c;border-color:var(--accent)}
+.buttons{display:grid;gap:10px;margin-top:20px}.small{font-size:12px;color:var(--muted)}.note{font-size:12px;color:var(--muted);margin:12px 0 0}.notice{border-left:2px solid var(--accent);padding-left:12px;margin-top:18px;font-size:12px;color:var(--muted)}
+.primary-action{display:flex;align-items:center;gap:12px;margin-top:12px}.primary-action button{flex:1}.form-status{font-size:13px;color:var(--accent);margin-top:10px;min-height:20px}.quick-result{border:1px solid var(--accent);border-radius:10px;padding:12px;margin-top:12px}.quick-result button{font-size:12px;padding:6px 9px}.quick-result .row{align-items:center}#form-error:not(:empty){margin-top:10px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}.metric{border:1px solid var(--line);border-radius:10px;padding:12px}.metric b{display:block;font-size:24px;line-height:1.3;letter-spacing:-.04em}.metric span{font-size:11px;color:var(--muted)}
+#progress{margin:14px 0;color:var(--muted);font-size:13px}progress{width:100%;height:5px;accent-color:var(--accent);display:block;margin:10px 0 20px}
+.empty{border:1px dashed var(--line);padding:55px 28px;text-align:center;border-radius:16px;color:var(--muted)}.empty b{display:block;color:var(--text);font-size:18px;margin-bottom:8px}
+#results{display:grid;gap:16px}.result .top{display:flex;align-items:center;justify-content:space-between;gap:12px}.tag{color:var(--accent);font-size:12px}.result blockquote{margin:14px 0;padding-left:12px;border-left:2px solid var(--line);font-size:16px}
+audio{width:100%;height:38px;margin:8px 0}details{margin-top:14px}summary{cursor:pointer;color:var(--muted);font-size:12px}.asr{font-size:13px;color:var(--muted);margin:12px 0 0}.asr strong{color:var(--text)}
+.warn{color:var(--warn)}.error{color:#ffaaa6;white-space:pre-wrap;overflow-wrap:anywhere}.hidden{display:none!important}.rating{margin-top:15px;padding-top:14px;border-top:1px solid var(--line)}.rating .row label{margin-top:0}.rating button{padding:9px 12px;margin-top:10px}
+.table-wrap{overflow:auto;margin:15px 0}table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:500}td:first-child{color:var(--accent)}
+footer{margin-top:30px;font-size:12px;color:var(--muted)}#reference{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:10px}
+@media(max-width:900px){main{padding:20px 16px}.layout{grid-template-columns:1fr}h1{font-size:34px}.metrics{gap:6px}.metric{padding:10px}.metric b{font-size:22px}}
+.reference-sample{margin-top:12px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#0d1520}
+.reference-sample audio{margin:8px 0 0}.reference-sample .small{margin:6px 0 0}
+#tags{margin:6px 0 12px}.directions{display:flex;flex-wrap:wrap;gap:6px}
+.directions button{font-weight:500;font-size:12px;padding:6px 10px}
+.result .reference-sample{margin-bottom:14px}.result .reference-sample summary{color:var(--text)}
+.result blockquote{overflow-wrap:anywhere}#voice-text{overflow-wrap:anywhere}.directions button{padding:6px 8px}
+header{margin-bottom:18px}h1{font-size:32px}.subtitle{margin-bottom:20px}
+.panel:first-child .section-title{margin-bottom:4px}
+#voice-reference{margin:8px 0 0;padding:0;border:none;background:none}
+#voice-reference audio{margin:0;display:block}#voice-reference details{margin-top:5px}
+#text{min-height:96px;display:block}#compare{font-size:13px;padding:12px 9px}
+.primary-action{flex-wrap:wrap;gap:8px}.primary-action button{white-space:nowrap}
+.panel:first-child label{margin:10px 0 4px}
+.layout>*{min-width:0}
+@media(min-width:1000px){.layout{grid-template-columns:425px minmax(0,1fr)}}
+@media(max-width:900px),(max-height:800px){
+ .subtitle{display:none}main{padding-top:12px}header{margin-bottom:10px}
+ h1{font-size:26px;margin-bottom:12px}.panel{padding:16px}
+ .panel:first-child .section-title{display:none}label[for="checkpoint"]{margin-top:0!important}
+ #text{min-height:82px}#tags{margin-bottom:7px}
+}
+</style></head>
+<body><main>
+<header><div class="brand">HOLO<span>STARK</span> <span style="color:var(--muted);font-weight:400;letter-spacing:.04em">/ VOICE LAB</span></div><div class="pill" id="health">Подключение…</div></header>
+<h1>Fish Audio Drama 3</h1><p class="subtitle">Выберите исходную запись, введите текст и сравните звучание одной фразы на разных референсах.</p>
+<div class="layout"><aside>
+<section class="panel"><div class="section-title"><h2>Синтез и сравнение</h2><span class="tag" id="language-tag">44.1 kHz</span></div>
+<label for="checkpoint">Референс голоса</label><select id="checkpoint"></select>
+<div id="voice-reference" class="reference-sample">
+  <audio id="voice-audio" aria-label="Исходный голос" controls preload="metadata"></audio>
+  <details><summary>Расшифровка референса</summary><div id="voice-text" class="small"></div></details>
+</div>
+<label for="prompt">Тестовая фраза</label><select id="prompt"><option value="">Свой текст</option></select>
+<label for="text"><span id="text-language">Текст</span> <span class="small" id="length"></span></label><textarea id="text" maxlength="600" spellcheck="false"></textarea>
+<div id="tags">
+  <div class="directions" aria-label="Вставить подачу в текст">
+    <button data-tag="sighs">Вздох</button><button data-tag="laughs">Смех</button>
+  </div>
+  <p class="note">Вставьте тег в нужное место фразы. Выразительность зависит от референса и seed.</p>
+</div>
+<div class="primary-action"><button class="primary" id="generate" title="Ctrl + Enter">Синтезировать</button><button id="compare">Сравнить все</button></div>
+<div id="form-error" class="error" role="alert"></div><div id="form-status" class="form-status" aria-live="polite">Готов к синтезу</div>
+<div id="quick-result" class="quick-result hidden"><div id="quick-caption" class="small"></div><audio id="quick-audio" controls preload="metadata"></audio><div class="row"><a id="quick-download" class="small" download>Скачать WAV ↓</a><button type="button" id="show-results">Все результаты и метрики ↓</button></div></div>
+<details><summary>Задать точную паузу в миллисекундах</summary><div class="row"><div><label for="pause-ms">Добавить тишину, мс</label><input id="pause-ms" type="number" value="500" min="50" max="5000" step="50"></div><div style="align-self:end"><button type="button" id="insert-pause">Вставить в текст</button></div></div><p class="note">Сэр. [pause=500] Всё готово. До 8 пауз, всего до 15 секунд. Фразы озвучиваются отдельно, интонация на стыках может меняться. Естественная тишина модели может увеличить общий промежуток.</p></details>
+<div id="reference" class="hidden"><div class="small">Эталонная запись для сравнения</div><audio id="reference-audio" controls preload="none"></audio></div>
+<div class="row"><div><label for="seed">Seed</label><input id="seed" type="number" value="3407" min="0" max="2147483647"></div><div><label for="temperature">Temperature</label><input id="temperature" type="number" value="0.9" min="0.1" max="1.5" step="0.1"></div></div>
+<details><summary>Предел генерации</summary><label for="tokens">Максимум аудиотокенов</label><input id="tokens" type="number" value="512" min="32" max="1024"><p class="note">Если длинная фраза обрывается, увеличьте предел. При использовании пауз предел действует на каждый речевой фрагмент.</p></details>
+<label class="check"><input type="checkbox" id="analyze" checked> Проверить текст через Whisper (WER / CER)</label>
+<div class="buttons"><button id="benchmark">Проверить три фразы на всех референсах</button></div>
+<p class="note">При сравнении текст, seed и параметры одинаковы. Запросы выполняются по очереди на одной GPU.</p>
+</section>
+<section class="panel"><h2>История замеров</h2><select id="history"><option value="">Выберите запуск</option></select><p class="note">WAV, метрики и ваши оценки сохраняются локально.</p><a href="/docs" target="_blank" class="small">API / Swagger ↗</a></section>
+</aside>
+<section id="results-section"><div class="section-title"><h2>Результаты</h2><a id="export" class="small hidden" download>Скачать JSON ↓</a></div>
+<div id="error" class="error" role="alert"></div><div id="progress" aria-live="polite">Готово к первому сравнению</div><progress id="bar" value="0" max="1" class="hidden"></progress>
+<div id="summary" class="table-wrap"></div><div id="results"><div class="empty"><b>Как звучит ваш голос?</b>Нажмите «Синтезировать», чтобы озвучить первую фразу.</div></div>
+<div class="notice">WER показывает долю ошибок в словах, CER — в символах. Чем ниже, тем лучше. Вставки могут дать WER выше 100%. Сходство с референсом оценивайте на слух. RTF рассчитывается делением времени синтеза на длительность WAV. Значение меньше 1 означает синтез быстрее реального времени. Холодный запуск входит в RTF. Проверка Whisper учитывается отдельно.</div>
+</section></div><footer>Fish Audio Drama 3 · Zero-shot · audio.cpp · Локальный синтез и оценка</footer>
+</main>
+<script>
+const $=s=>document.querySelector(s), escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let config, currentJob=null, pollTimer=null, shown=new Set();
+const pct=x=>x==null?'—':(100*x).toFixed(1)+'%', num=(x,d=2)=>x==null?'—':Number(x).toFixed(d);
+async function api(url,body){let r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});let data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:Array.isArray(data.detail)?data.detail.map(d=>`${d.loc?.slice(1).join('.')||'Запрос'}: ${d.msg}`).join('\n'):JSON.stringify(data));return data;}
+function showError(e){let message=e.message||String(e);$('#error').textContent=message;$('#form-error').textContent=message;$('#form-status').textContent='Не удалось выполнить запрос';$('#form-error').scrollIntoView({block:'nearest'});}
+function clearError(){$('#error').textContent='';$('#form-error').textContent='';}
+function setStatus(message){$('#progress').textContent=message;$('#form-status').textContent=message;}
+function selectedPrompt(){return config.prompts.find(p=>p.id===$('#prompt').value&&p.text===$('#text').value.trim());}
+function edit(){let p=selectedPrompt();if(!p)$('#prompt').value='';$('#length').textContent=`· ${$('#text').value.length}/600`;$('#reference').classList.toggle('hidden',!p?.reference_url);if(p?.reference_url&&$('#reference-audio').getAttribute('src')!==p.reference_url)$('#reference-audio').src=p.reference_url;}
+function controls(disabled){['generate','compare','benchmark'].forEach(id=>$('#'+id).disabled=disabled);$('#generate').textContent=disabled?'Выполняется…':'Синтезировать';}
+async function health(){try{let h=await api('/health');$('#health').textContent=`${h.device} · Drama 3 · audio.cpp`;}catch(e){$('#health').textContent='Нет соединения';}}
+async function loadHistory(){let jobs=await api('/api/jobs');$('#history').innerHTML='<option value="">Выберите запуск</option>'+jobs.map(j=>`<option value="${j.id}">${escape(new Date(j.created_at).toLocaleString('ru-RU'))} · ${j.completed}/${j.total} · ${escape(j.status)}</option>`).join('');if(currentJob)$('#history').value=currentJob;}
+function summary(rows){$('#summary').innerHTML=rows.length?'<table><thead><tr><th>Референс</th><th>WER ↓</th><th>CER ↓</th><th>RTF ↓</th><th>ASR / WAV</th></tr></thead><tbody>'+rows.map(r=>`<tr><td>${escape(r.checkpoint)}</td><td>${pct(r.wer)}</td><td>${pct(r.cer)}</td><td>${num(r.rtf)}</td><td>${r.scored_samples} / ${r.samples}</td></tr>`).join('')+'</tbody></table>':'';}
+function updateResult(el,result){
+ let q=result.quality;el.querySelector('.metrics').innerHTML=`<div class="metric"><b>${pct(q?.wer)}</b><span>WER · ошибки слов</span></div><div class="metric"><b>${pct(q?.cer)}</b><span>CER · ошибки символов</span></div><div class="metric"><b>${num(result.rtf)}</b><span>RTF · скорость</span></div>`;
+ el.querySelector('.asr').innerHTML=result.asr_text!==undefined?`<strong>Whisper услышал:</strong> ${escape(result.asr_text)||'∅'}`:'';
+ el.querySelector('.analysis-note').textContent=['pending','running'].includes(result.analysis_status)?'Голос готов — можно слушать. Whisper ещё проверяет текст.':result.analysis_error?`Оценка недоступна: ${result.analysis_error}`:result.asr_low_confidence?'Низкая уверенность ASR — проверьте расшифровку на слух.':'';
+ if(config.language==='russian'&&q?.word_errors&&/\d/.test(result.asr_text)!==/\d/.test(result.spoken_text)){
+   el.querySelector('.analysis-note').textContent+=' WER и CER учитывают разницу между цифрами и числительными прописью. Проверьте числа на слух.';
+ }
+ const loading='Время синтеза включает загрузку весов при холодном старте';
+ el.querySelector('.timings').textContent=`Seed ${result.seed} · temperature ${result.temperature} · ${loading} · ASR ${num(result.asr_seconds)} с · RMS ${num(result.rms_dbfs,1)} dBFS`;
+ if(result.inserted_pauses?.length)el.querySelector('.timings').textContent+=` · добавлено ${num(result.inserted_pause_seconds)} с тишины (${result.inserted_pauses.length} пауз)`;
+ el.querySelector('.error-counts').textContent=q?`Слова: ${q.word_errors} ошибок / ${q.reference_words}. Символы: ${q.character_errors} / ${q.reference_characters}.`:'';
+}
+function quickResult(result){if(!result.audio_url||!$('#quick-result').classList.contains('hidden'))return;$('#quick-audio').src=result.audio_url;$('#quick-download').href=result.audio_url;$('#quick-caption').textContent=`Готовый голос · ${result.checkpoint} · ${num(result.audio_seconds)} с`;$('#quick-result').classList.remove('hidden');let button=$('#generate').getBoundingClientRect();if(matchMedia('(max-width:900px)').matches||(button.top>=0&&button.top<innerHeight))$('#quick-result').scrollIntoView({block:'nearest'});}
+function addResult(result,jobId){
+ let key=jobId+':'+result.index;quickResult(result);if(shown.has(key)){let existing=$(`#results article[data-index="${result.index}"]`);if(existing&&!result.error)updateResult(existing,result);return;}shown.add(key);
+ let el=document.createElement('article');el.className='result';el.dataset.index=result.index;
+ let top=`<div class="top"><h3>${result.voice_reference_url?'Референс ':''}${escape(result.checkpoint)}</h3><span class="tag">${escape(result.prompt_id)}</span></div><blockquote>${escape(result.text)}</blockquote>`;
+ if(result.error){el.innerHTML=top+`<p class="error">${escape(result.error)}</p>`;$('#results').append(el);return;}
+ let quality=result.quality;
+ if(result.voice_reference_url)top+=`<div class="reference-sample"><span class="small">Исходная запись · ${escape(result.voice_reference_text)}</span><audio controls preload="metadata" src="${escape(result.voice_reference_url)}"></audio></div><div class="tag">Синтез Drama 3</div>`;
+ el.innerHTML=top+`<audio controls preload="metadata" src="${escape(result.audio_url)}"></audio><div class="small"><a href="${escape(result.audio_url)}" download>Скачать WAV ↓</a> · ${num(result.audio_seconds)} с аудио · ${num(result.synthesis_seconds)} с синтез</div>
+ <div class="metrics"><div class="metric"><b>${pct(quality?.wer)}</b><span>WER · ошибки слов</span></div><div class="metric"><b>${pct(quality?.cer)}</b><span>CER · ошибки символов</span></div><div class="metric"><b>${num(result.rtf)}</b><span>RTF · скорость</span></div></div>
+ <p class="asr"></p><p class="small warn analysis-note"></p>
+ ${result.clipped_fraction>0?`<p class="small warn">Клиппинг: ${pct(result.clipped_fraction)} сэмплов.</p>`:''}
+ <details><summary>Эталон и подробности</summary>${result.reference_url?`<p class="small">Исходная запись из валидации</p><audio controls preload="none" src="${escape(result.reference_url)}"></audio>`:'<p class="small">Для этой фразы нет эталонной записи.</p>'}
+ <p class="small timings"></p><p class="small error-counts"></p></details>
+ <form class="rating"><div class="row"><div><label>Естественность · 1–5</label><select name="naturalness" required><option value="">Не оценено</option>${[1,2,3,4,5].map(i=>`<option>${i}</option>`).join('')}</select></div><div><label>Сходство с голосом · 1–5</label><select name="similarity" required><option value="">Не оценено</option>${[1,2,3,4,5].map(i=>`<option>${i}</option>`).join('')}</select></div></div>
+ <label>Что слышно?</label><input name="comment" type="text" maxlength="1000" placeholder="Интонация, пропуски слов, шумы…"><button type="submit">Сохранить оценку</button><span class="small saved" style="margin-left:10px"></span></form>`;
+ let form=el.querySelector('form');if(result.rating){for(let k of ['naturalness','similarity','comment'])form.elements[k].value=result.rating[k];el.querySelector('.saved').textContent='Сохранено';}
+ form.onsubmit=async e=>{e.preventDefault();let button=form.querySelector('button');button.disabled=true;try{await api('/api/ratings',{job_id:jobId,index:result.index,naturalness:Number(form.elements.naturalness.value),similarity:Number(form.elements.similarity.value),comment:form.elements.comment.value});el.querySelector('.saved').textContent='Сохранено';}catch(e){showError(e);}finally{button.disabled=false;}};
+ updateResult(el,result);$('#results').append(el);
+}
+function restoreForm(job){
+ const r=job.request;
+ const ref=r.checkpoints[0]||config.default_checkpoint;
+ if(config.checkpoints.some(c=>c.id===ref)){
+   $('#checkpoint').value=ref;
+   selectReference();
+ }
+ const prompt=config.prompts.find(p=>p.id===r.prompt_ids[0]);
+ $('#prompt').value=prompt?.id||'';
+ $('#text').value=job.results[0]?.text||r.text||prompt?.text||'';
+ $('#text').setSelectionRange(0,0);
+ $('#seed').value=r.seed;
+ $('#temperature').value=r.temperature;
+ $('#tokens').value=r.max_tokens;
+ $('#analyze').checked=config.asr_available&&r.analyze;
+ edit();
+}
+function runningMessage(job){
+ const seconds=Math.floor((Date.now()-Date.parse(job.created_at))/1000);
+ const hint=job.stage==='synthesizing'&&job.completed===0&&seconds>=5?' · Первый запрос после простоя включает загрузку весов.':'';
+ return job.message+(seconds>0?' · прошло '+seconds+' с':'')+hint;
+}
+async function poll(restore=false){let id=currentJob;try{let job=await api('/api/jobs/'+id);if(id!==currentJob)return;if(restore)restoreForm(job);let running=['queued','running'].includes(job.status);setStatus(running?runningMessage(job):job.status==='done'?`Готово — ${job.completed} из ${job.total}. Нажми ▶, чтобы послушать.`:job.message);$('#bar').value=job.completed;$('#bar').max=job.total;summary(job.summary);job.results.forEach(r=>addResult(r,id));controls(running);if(running)pollTimer=setTimeout(poll,500);else{await loadHistory();await health();}}catch(e){showError(e);controls(false);}}
+function openJob(id,restore=true){const url=new URL(location.href);url.searchParams.set('job',id);window.history.replaceState(null,'',url);if(pollTimer)clearTimeout(pollTimer);currentJob=id;shown=new Set();$('#results').innerHTML='';$('#summary').innerHTML='';clearError();$('#quick-result').classList.add('hidden');$('#quick-audio').pause();$('#quick-audio').removeAttribute('src');$('#bar').classList.remove('hidden');$('#export').classList.remove('hidden');$('#export').href='/api/jobs/'+id;$('#export').download=id+'.json';setStatus('Задание принято, ожидаю голос…');poll(restore);}
+async function start(mode){clearError();controls(true);setStatus('Отправляю запрос…');$('#form-status').scrollIntoView({block:'nearest'});try{
+ if(mode!=='benchmark'&&!$('#text').value.trim())throw Error('Введите текст для синтеза.');
+ for(let [id,label] of [['seed','Seed'],['temperature','Temperature'],['tokens','Предел генерации']]){let input=$('#'+id);if(!input.value||!input.checkValidity())throw Error(`${label}: укажите число от ${input.min} до ${input.max}.`);}
+ let payload={checkpoints:mode==='single'?[$('#checkpoint').value]:config.checkpoints.map(c=>c.id),seed:Number($('#seed').value),temperature:Number($('#temperature').value),max_tokens:Number($('#tokens').value),analyze:$('#analyze').checked};
+ if(mode==='benchmark'){let ids=['validation-02','validation-14','validation-21'];payload.prompt_ids=ids.every(id=>config.prompts.some(p=>p.id===id))?ids:config.prompts.slice(0,3).map(p=>p.id);}
+ else {let p=selectedPrompt();if(p)payload.prompt_ids=[p.id];else payload.text=$('#text').value.trim();}
+ let job=await api('/api/generate',payload);openJob(job.id,false);await loadHistory();}catch(e){showError(e);controls(false);}}
+function selectReference(){
+ const ref=config.checkpoints.find(c=>c.id===$('#checkpoint').value);
+ $('#voice-text').textContent=ref.reference_text;
+ $('#voice-audio').src=ref.reference_url;
+}
+function setupReferences(){
+ $('#checkpoint').innerHTML=config.checkpoints.map(c=>`<option value="${escape(c.id)}">Референс · ${escape(c.id)} · ${num(c.reference_seconds,1)} с · ${escape(c.reference_text.slice(0,23))}…</option>`).join('');
+ $('#checkpoint').value=config.default_checkpoint;
+ $('#checkpoint').onchange=selectReference;
+ selectReference();
+ $('#compare').textContent='Сравнить все ('+config.checkpoints.length+')';
+ $('#compare').hidden=config.checkpoints.length===1;
+ document.querySelectorAll('#tags button').forEach(button=>button.onclick=()=>{
+   const t=$('#text'),pos=t.selectionStart;
+   const tag=(pos&&!/\s/.test(t.value[pos-1])?' ':'')+'['+button.dataset.tag+'] ';
+   if(t.value.length+tag.length>t.maxLength){showError(Error('Для тега не хватает места.'));return;}
+   t.setRangeText(tag,pos,pos,'end');clearError();t.focus();edit();
+ });
+}
+async function init(){controls(true);try{config=await api('/api/config');let ru=config.language==='russian';$('#language-tag').textContent=(ru?'RU':'EN')+' · '+(config.sample_rate/1000)+' kHz';$('#text-language').textContent=ru?'Текст на русском':'Текст на английском';
+ for(let source of ['validation','novel']){let group=document.createElement('optgroup');group.label=source==='validation'?'Валидация · есть эталон':'Новые фразы';config.prompts.filter(p=>p.source===source).forEach(p=>{let option=document.createElement('option');option.value=p.id;option.textContent=p.text;group.append(option)});if(group.children.length)$('#prompt').append(group);}
+ setupReferences();
+ let initial=config.prompts.find(p=>p.id==='novel-1')||config.prompts[0];$('#prompt').value=initial.id;$('#text').value=initial.text;$('#text').setSelectionRange(0,0);$('#analyze').disabled=!config.asr_available;$('#analyze').checked=config.asr_available;edit();await loadHistory();await health();controls(false);const requested=new URLSearchParams(location.search).get('job');if(requested)openJob(requested);
+ }catch(e){showError(e);}}
+$('#prompt').onchange=()=>{let p=config.prompts.find(p=>p.id===$('#prompt').value);if(p)$('#text').value=p.text;edit();};$('#text').oninput=edit;
+$('#text').onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!$('#generate').disabled){e.preventDefault();start('single');}};
+$('#insert-pause').onclick=()=>{let t=$('#text'),n=$('#pause-ms'),ms=Number(n.value);if(!n.value||!n.checkValidity()||!Number.isInteger(ms)){showError(Error('Укажите длительность паузы от 50 до 5000 мс.'));return;}let tag=` [pause=${ms}] `,pos=t.selectionStart;if(t.value.length+tag.length>t.maxLength){showError(Error('Для метки паузы не хватает места: предел 600 символов.'));return;}t.setRangeText(tag,pos,pos,'end');clearError();t.focus();edit();};
+document.addEventListener('play',e=>{if(e.target instanceof HTMLAudioElement)document.querySelectorAll('audio').forEach(a=>{if(a!==e.target)a.pause();});},true);
+$('#show-results').onclick=()=>$('#results-section').scrollIntoView({behavior:'smooth',block:'start'});
+$('#generate').onclick=()=>start('single');$('#compare').onclick=()=>start('compare');$('#benchmark').onclick=()=>start('benchmark');$('#history').onchange=()=>{if($('#history').value)openJob($('#history').value);};init();
+</script></body></html>

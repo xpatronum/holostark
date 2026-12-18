@@ -1,0 +1,290 @@
+import {reactor} from "./reactor.js";
+import {capture} from "./capture.js";
+
+const $=id=>document.getElementById(id);
+const token=document.querySelector("meta[name=voice-token]").content;
+const pulse=reactor($("reactor"));
+let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first, partial;
+const settings=["source","asr","text","speech"];
+const send=data=>ws.send(JSON.stringify(data));
+const seconds=ms=>(ms/1000).toFixed(2).replace(".",",")+" с";
+
+class Player {
+  constructor() {this.sources=new Set();this.next=0}
+  async unlock() {
+    if($("speech").value==="off")return;
+    if(!this.ctx)this.ctx=new AudioContext();
+    if(this.ctx.state!=="running")await this.ctx.resume();
+  }
+  play(bytes) {
+    if(!this.ctx || !this.rate || !bytes.byteLength)return;
+    const raw=new Int16Array(bytes),buffer=this.ctx.createBuffer(1,raw.length,this.rate);
+    const samples=buffer.getChannelData(0);
+    let sum=0;
+    for(let i=0;i<raw.length;i++){
+      samples[i]=raw[i]/32768;
+      sum+=samples[i]*samples[i];
+    }
+    const node=this.ctx.createBufferSource();
+    node.buffer=buffer;
+    node.connect(this.ctx.destination);
+    node.onended=()=>{this.sources.delete(node);update()};
+    this.sources.add(node);
+    const now=this.ctx.currentTime;
+    this.next=Math.max(this.next, now+(this.next<=now ? .105 : 0));
+    node.start(this.next);
+    this.next+=buffer.duration;
+    pulse(Math.sqrt(sum/raw.length)*8);
+    update();
+  }
+  stop(){
+    for(const node of this.sources){node.onended=null;node.stop();node.disconnect()}
+    this.sources.clear();this.rate=0;this.next=0;
+  }
+}
+const player=new Player();
+
+function notice(message="") {
+  $("notice").textContent=message;
+  $("notice").hidden=!message;
+}
+function update() {
+  const playing=player.sources.size>0, busy=replying||playing||pending;
+  const connected=ws?.readyState===WebSocket.OPEN;
+  $("linkDot").classList.toggle("on",connected);
+  $("linkState").textContent=connected?"На связи":ws?"Подключение":"Нет связи";
+  $("name").textContent=playing?"Говорю":pending||replying?"Думаю…":
+    mic?(mic.ready?"Слушаю":"Подключаю микрофон…"):"Готов к работе";
+  $("guide").textContent=info&&!info.profile?"Доступен ввод с клавиатуры":mic?.ready?"Начните с «Джарвис» · "+mic.left+" с":
+    !info?.profile?.ready?"Настройте голос или напишите сообщение":
+    playing?"Можно прервать ответ":busy?"Готовлю ответ":"Начните фразу со слова «Джарвис»";
+  $("listen").classList.toggle("recording",!!mic);
+  $("listen").querySelector("span").textContent=mic?"Выключить микрофон":
+    info?.profile?.ready?"Включить микрофон":"Настроить профиль";
+  $("listen").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
+  $("listen").disabled=!info?.profile||pending;
+  $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
+  $("warm").disabled=warming;
+  $("warm").lastChild.textContent=warming?"Идёт прогрев…":"Прогреть голос";
+  $("interrupt").hidden=!busy;
+  $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending;
+  for(const key of settings)$(key).disabled=!!mic||busy||
+    (!info?.profile&&["source","asr"].includes(key));
+  $("clear").disabled=!info;
+  $("privacy").textContent=$("text").value==="codex"?
+    "Codex получает текст и контекст диалога. Команды отключены.":
+    "Текст и контекст отправляются выбранному провайдеру.";
+}
+function scroll(){ $("thread").scrollTop=$("thread").scrollHeight }
+function bubble(role,text) {
+  $("intro").hidden=true;
+  const row=document.createElement("div");
+  row.className="msg "+role;
+  row.textContent=text;
+  $("messages").append(row);
+  while($("messages").childElementCount>60)$("messages").firstChild.remove();
+  scroll(); return row;
+}
+function stopReply(){
+  player.stop();replying=pending=false;
+  response?.classList.remove("streaming");
+  if(response&&!response.textContent)response.remove();
+  response=null;update();
+}
+function cancel(){
+  rejecting=true; stopReply();
+  if(ws?.readyState===WebSocket.OPEN)send({type:"cancel"});
+}
+function micOff(){
+  clearInterval(mic?.timer);
+  mic?.close?.();mic=null;partial?.remove();partial=null;
+  $("level").textContent="ВХОД  — дБ";update();
+}
+function mute(){
+  if(mic && ws?.readyState===1)send({type:"mute"});
+  micOff();
+}
+function handle(e){
+  if(e.type==="turn"){
+    rejecting=false;stopReply();notice();replying=true;first=null;
+    $("timing").textContent="Жду ответ…";update();
+    bubble("user",e.text);response=bubble("assistant streaming","");
+  } else if(e.type==="cancelled"){rejecting=false;stopReply();$("timing").textContent=""}
+  else if(e.type==="error"){stopReply();notice(e.message);$("timing").textContent=""}
+  else if(e.type==="notice")notice(e.message);
+  else if(e.type==="muted")micOff();
+  else if(e.type==="listening" && mic){
+    const session=mic;
+    session.ready=true;session.left=e.seconds;
+    session.timer=setInterval(()=>{if(mic===session){session.left=Math.max(0,session.left-1);update()}},1000);
+  } else if(e.type==="meter" && mic){
+    pulse((e.db+65)/50);
+    $("level").textContent="ВХОД  "+Math.round(e.db)+" дБ";
+    if(e.text){partial??=bubble("partial",""); partial.textContent=e.text;scroll()}
+    if(!e.speech && partial){partial.remove();partial=null}
+    return;
+  } else if(e.type==="result"){
+    partial?.remove();partial=null;
+    $("similarity").textContent="СХОДСТВО  "+(e.score==null?"—":e.score.toFixed(3));
+    notice(e.wake?"":e.matched?"Голос совпал. Начните со слова «Джарвис».":"Голос не совпал. Фраза пропущена.");
+  } else if(!rejecting && replying){
+    if(e.type==="delta"){
+      if(first===null){first=e.ms;$("timing").textContent="Текст · "+seconds(first)}
+      const bottom=$("thread").scrollHeight-$("thread").clientHeight-$("thread").scrollTop<70;
+      response.textContent+=e.text;
+      if(bottom)scroll();
+    } else if(e.type==="text_done"){
+      response.classList.remove("streaming");
+      if(!player.rate&&$("notice").hidden&&$("speech").value!=="off")$("timing").textContent+="   /   Синтез речи…";
+    } else if(e.type==="audio"){
+      player.rate=e.rate;
+      $("timing").textContent="Текст · "+seconds(first)+"   /   Звук · "+seconds(e.ms);
+    } else if(e.type==="speech_error"){
+      notice(e.message);$("timing").textContent="Текст · "+seconds(first);
+    } else if(e.type==="done"){
+      replying=false;response=null;
+    }
+  }
+  update();
+}
+let ready;
+function connect() {
+  if(ws && ws.readyState<2)return ready;
+  const socket=ws=new WebSocket("ws://"+location.host+"/dialogue");
+  socket.binaryType="arraybuffer";
+  update();
+  ready=new Promise((resolve,reject)=>{
+    socket.onopen=()=>socket.send(JSON.stringify({token,text:$("text").value,
+      speech:$("speech").value,asr:$("asr").value}));
+    socket.onmessage=({data})=>{
+      if(socket!==ws)return;
+      if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
+      const event=JSON.parse(data);
+      if(event.type==="ready"){resolve();update();return}
+      handle(event);
+    };
+    socket.onclose=()=>{
+      reject(Error("Нет соединения с HoloStark."));
+      if(socket!==ws)return;
+      ws=null;micOff();stopReply();notice("Соединение прервано. Повторите запрос или обновите страницу.");
+    };
+  });
+  return ready;
+}
+function disconnect() {
+  const socket=ws;ws=null;
+  socket?.close();micOff();stopReply();
+}
+async function ask(text) {
+  if(!text.trim()||pending||!info)return;
+  pending=true;update();notice();
+  try {
+    await Promise.all([player.unlock(),connect()]);
+    if(!pending)return;
+    send({type:"ask",text});
+    $("question").value="";$("question").style.height="";
+  } catch(e){pending=false;notice(e.message);update()}
+}
+$("compose").onsubmit=e=>{e.preventDefault();ask($("question").value)};
+$("question").onkeydown=e=>{
+  if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("compose").requestSubmit()}
+};
+$("question").oninput=e=>{
+  e.target.style.height="auto";e.target.style.height=e.target.scrollHeight+"px";update();
+};
+for(const b of document.querySelectorAll(".ideas button")) b.onclick=()=>ask(b.textContent);
+$("interrupt").onclick=cancel;
+$("warm").onclick=async()=>{
+  warming=true;notice();update();
+  try{
+    const voice=$("speech").value;
+    const r=await fetch("/api/warmup?speech="+encodeURIComponent(voice),{method:"POST",headers:{"X-Voice-Token":token}});
+    const result=await r.json();
+    if(!r.ok)throw Error(result.error||"Ошибка прогрева.");
+    if(!replying&&!pending&&$("speech").value===voice){
+      $("timing").textContent="Голос готов · "+seconds(result.ms);
+      setTimeout(()=>{if($("timing").textContent.startsWith("Голос готов")){
+        $("timing").textContent=""; update();
+      }},600000);
+    }
+  }catch(e){notice(e.message)}
+  finally{warming=false;update()}
+};
+$("clear").onclick=()=>{
+  stopReply();rejecting=true;
+  if(ws?.readyState===1)send({type:"reset"});
+  $("messages").replaceChildren();partial=null;$("intro").hidden=false;
+  $("timing").textContent="";notice();update();
+};
+$("listen").onclick=async()=>{
+  if(!info.profile?.ready){location.assign("/profile");return}
+  if(mic){mute();return}
+  const session=mic={ready:false};notice();update();
+  try {
+    await Promise.all([player.unlock(),connect()]);
+    if(session!==mic)return;
+    const source=$("source").value;
+    if(source==="browser"){
+      session.close=await capture(data=>{
+        if(mic!==session||!session.ready||ws?.readyState!==1)return;
+        if(ws.bufferedAmount>64000){mute();notice("Микрофон перегружен. Повторите запись.");return}
+        ws.send(data);
+      },()=>{if(mic===session)mute()});
+      if(session!==mic){session.close();return}
+    }
+    send({type:"mic",source});
+  } catch(e) {
+    micOff();notice(e.name==="NotAllowedError"?"Разрешите доступ к микрофону браузера.":e.message);
+  }
+};
+for (const key of settings) $(key).onchange=()=>{
+  if(key!=="source"){
+    $("clear").click();disconnect();
+    notice("Провайдер изменён. Начат новый диалог.");
+    connect().catch(()=>{});
+  }
+};
+function route(){
+  const show=location.hash==="#board";
+  $("desk").hidden=show;$("board").hidden=!show;
+  if(show){
+    if(mic)mute();
+    if(replying||pending||player.sources.size)cancel();
+    $("board").src="/board/";
+  }else $("board").removeAttribute("src");
+  $(show?"voiceNav":"boardNav").removeAttribute("aria-current");
+  $(show?"boardNav":"voiceNav").setAttribute("aria-current","page");
+}
+async function boardStatus(){
+  if(document.hidden||!$("board").hidden)return;
+  try {
+    const r=await fetch("/board/api/board");
+    if(!r.ok)throw Error();
+    const data=await r.json();
+    if(data.stale)throw Error();
+    const active=new Set(data.runs.filter(row=>["running","starting"].includes(row.state)).map(row=>row.id)).size;
+    $("dbDot").classList.add("on");
+    $("badge").hidden=!active;$("badge").textContent=active;
+    $("boardState").textContent="HoloStar · RethinkDB · В работе "+active;
+  }catch{
+    $("dbDot").classList.remove("on");$("badge").hidden=true;
+    $("boardState").textContent="HoloStar · Нет данных";
+  }
+}
+function clock(){ $("clock").textContent=new Date().toLocaleTimeString("ru-RU") }
+window.addEventListener("pagehide",disconnect);
+window.addEventListener("hashchange",route);
+clock();setInterval(clock,1000);route();boardStatus();setInterval(boardStatus,5000);
+try {
+  const r=await fetch("/api/status"); if(!r.ok)throw Error();
+  info=await r.json();
+  for(const [kind,entries] of Object.entries(info.providers))
+    for(const [id,label] of Object.entries(entries))$(kind).add(new Option(label,id));
+  $("speech").add(new Option("Без озвучки","off"));
+  if(!info.devices){$("source").value="browser";$("source").options[0].disabled=true}
+  else $("source").title=info.devices.mic.name;
+  $("profile").textContent=!info.profile?"Микрофон не настроен":info.profile.ready?
+    "Профиль голоса · Образцов "+info.profile.count+" ↗":"Настроить голос ↗";
+  if(!info.profile)$("speech").value="off";
+  update();await connect();
+} catch {notice("Нет соединения с HoloStark. Обновите страницу.")}
