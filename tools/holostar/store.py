@@ -102,8 +102,9 @@ def drain(c, frame, inbox=INBOX, *, windows=False):
                 raise ValueError("Unexpected inbox entry")
             record = json.loads(file.read_bytes())
             if not windows and isinstance(record, dict) and record.get("source") == "voice":
-                if (record.get("event") not in ("inspect", "done", "blocked", "interrupted")
-                        or not re.fullmatch("[0-9a-f]{32}", str(record.get("thread", "")))
+                if (record.get("event") not in hook.VOICE_STAGES
+                        or not isinstance(record.get("thread"), str)
+                        or not re.fullmatch("[0-9a-f]{32}", record["thread"])
                         or type(record.get("at")) is not int or not 0 < record["at"] < 10**14):
                     raise ValueError("Invalid voice event")
                 entry = dict(id=record.get("id"), thread=record["thread"], event=record["event"],

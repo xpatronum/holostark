@@ -4,10 +4,11 @@ from collections.abc import Callable
 from typing import Protocol
 
 from src.asr.mask import IRecognitionProvider
-from src.llm.mask import ITextProvider
+from src.harness.mask import IAgentHarness
+from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
 
-Provider = IRecognitionProvider | ITextProvider | ISpeechProvider
+Provider = IRecognitionProvider | ILLMProvider | IAgentHarness | ISpeechProvider
 
 
 class IRegistry(abc.ABC):

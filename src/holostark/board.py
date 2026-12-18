@@ -76,10 +76,10 @@ class VoiceEvents:
     def __call__(self, stage):
         import time
         import uuid
-        from tools.holostar.hook import publish
+        from tools.holostar.hook import VOICE_STAGES, publish
 
         inbox = Path(os.getenv("HOLOSTAR_INBOX", Path.home() / ".local/state/holostar/inbox"))
-        if stage not in {"inspect", "done", "blocked", "interrupted"} or not inbox.is_dir():
+        if stage not in VOICE_STAGES or not inbox.is_dir():
             return
         record = dict(id=uuid.uuid4().hex, at=time.time_ns() // 1_000_000, source="voice",
                       event=stage, thread=self.thread)

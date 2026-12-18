@@ -1,0 +1,9 @@
+# Start the Hermes API server separately with a restricted profile.
+# Its tool permissions and data retention apply even when history_turns is zero.
+# HoloStark requests a stop on approval prompts and never grants approval.
+history_turns: 6
+harness:
+  type: hermes
+  base_url: http://127.0.0.1:8642/v1
+  api_key: ${HERMES_API_KEY}
+  # model: your-gateway-model

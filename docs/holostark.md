@@ -12,7 +12,7 @@ Microphone → Echo cancellation → VAD → GigaAM → WeSpeaker → Wake word 
                                                                       ↓
                                                                 Conversation
                                                                       ↓
-                                                               ITextProvider
+                                                               IAgentHarness
                                                                       ↓
 Browser ←─────────────────────────────────────────────────────── Text deltas
    ↑                                                                  ↓
@@ -21,7 +21,52 @@ Browser ←───────────────────────
 
 Each WebSocket connection owns one [`Conversation`](../src/holostark/conversation.py). As text arrives, the server sends it to the browser and queues complete phrases for synthesis. The browser keeps receiving text if synthesis fails.
 
-A new request cancels the previous turn. Cancellation closes the provider streams, stops the Codex process and clears the browser's audio queue. Only completed turns enter the conversation history.
+A new request cancels the previous turn. Cancellation closes the streams and clears the browser's audio queue. The Codex harness stops its child process. The Hermes harness requests a stop for an active run when its ID is available.
+
+## Choose an assistant
+
+Select one built-in harness for the console. The harness controls how a turn runs. The direct harness also needs a model protocol. Codex and Hermes use their own model settings.
+
+| Example | What to set before starting |
+|---|---|
+| [Local LLM](../configs/local-llm.example.yaml) | Start a Chat Completions server. Enter its API base URL and served model ID. |
+| [OpenAI](../configs/openai.example.yaml) | Set `OPENAI_API_KEY` and select a Chat Completions model that accepts `max_tokens`. |
+| [Anthropic](../configs/anthropic.example.yaml) | Set `ANTHROPIC_API_KEY` and choose a Messages model. |
+| [Codex](../configs/codex.example.yaml) | Sign in to the local CLI. Optional YAML model and effort settings override their environment defaults. |
+| [Hermes](../configs/hermes.example.yaml) | Start the [Hermes API server](https://hermesagent.com/docs/user-guide/features/api-server) with a restricted profile and set `HERMES_API_KEY` to its API key. |
+
+Copy an example to `configs/local.yaml`, which Git ignores. Adjust the settings, then start the console.
+
+```sh
+uv run --locked holostark run --no-mic --config configs/local.yaml
+```
+
+The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the console uses Codex. Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
+
+Use `api_key: ${NAME}` to read a key from the server environment or `api_key: null` for an unauthenticated local server. Only `api_key` supports expansion. Keep secrets out of YAML and use HTTPS for remote endpoints. The browser receives registered IDs and labels. It cannot change endpoints, keys or model options.
+
+### Direct mode and memory
+
+```yaml
+history_turns: 6
+harness:
+  type: direct
+llm:
+  type: openai_compatible
+  base_url: http://127.0.0.1:8000/v1
+  model: Qwen/Qwen3-32B
+  api_key: null
+```
+
+For each turn, `Conversation` builds a fresh snapshot of the system instruction, recent user/assistant pairs and the new message. [DirectHarness](../src/harness/direct.py) sends it through one `ILLMProvider` call. It streams visible reply text and has no tool loop or persistent memory. The [OpenAI-compatible adapter](../src/llm/openai_compatible.py) posts to `/chat/completions` under `base_url`. This works with [vLLM](https://docs.vllm.ai/en/stable/serving/online_serving/) and other servers that implement streaming Chat Completions. Use `llm.extra_body` for server-specific options such as chat template arguments. The [Anthropic adapter](../src/llm/anthropic.py) posts to `/messages` with the system prompt in a separate field.
+
+`history_turns` accepts 0 to 50 completed exchanges and defaults to 6. A cancelled, failed or incomplete turn adds nothing. **New conversation** clears this local context. Disconnecting discards it. Set the limit to 0 to send only the system instruction and the current request. The setting counts exchanges, so choose a limit that fits the model's context window.
+
+### Agent runtimes
+
+The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness rejects requests for actions. Other Codex sessions can still use their own HoloStar hooks.
+
+The [Hermes harness](../src/harness/hermes.py) starts a fresh `POST /v1/runs` with the current input and local history, then reads `GET /v1/runs/{id}/events`. The gateway profile controls tool access and may retain data independently of the console. Review that profile before enabling the microphone. HoloStark never grants approval. On an approval request it reports the event, requests `POST /v1/runs/{id}/stop` and ends the turn. Stopping remote work depends on gateway availability and receipt of the run ID. It cannot undo completed actions.
 
 ## Configuration
 
@@ -30,6 +75,7 @@ Run `uv run holostark doctor` to inspect the host. The launcher uses its own Pyt
 | Variable | Purpose and default |
 |---|---|
 | `HOLOSTARK_HOME` | Workspace for models, data and output. Defaults to the checkout for editable installs and a per-user data directory for wheels. |
+| `HOLOSTARK_CONFIG` | Optional console YAML path. The default harness is Codex. |
 | `LIVE_VOICE_PORT` | Console port. Defaults to `8097`. |
 | `HOLOSTARK_MIC` | Set to `off` to skip microphone models. The default is `auto`. |
 | `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Codex executable, model and reasoning effort. Defaults to `codex`, the CLI's configured model and `low`. |
@@ -38,8 +84,6 @@ Run `uv run holostark doctor` to inspect the host. The launcher uses its own Pyt
 | `HOLOSTARK_DRAMA3_VOICE` | Reference ID. Defaults to the first nonempty entry in `DRAMA3_REFERENCES` or `0011`. |
 | `HOLOSTARK_DRAMA3_API_KEY` | Optional bearer token for an authenticated speech server. |
 | `HOLOSTARK_PLUGINS` | Comma-separated list of trusted Python modules to import. |
-
-The [Codex adapter](../src/llm/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The adapter rejects requests for actions. Other Codex sessions can still use their own HoloStar hooks.
 
 ## Add a provider
 
@@ -73,7 +117,8 @@ A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The r
 ### Provider interfaces
 
 - **Speech** (`"speech"`) implements [`ISpeechProvider`](../src/tts/mask.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. Voice Lab uses `IVoiceEngine` for synthesis jobs and reference comparisons.
-- **Text** (`"text"`) implements [`ITextProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter.
+- **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
+- **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for speech and ends a successful turn with one `TurnCompleted`. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
 - **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../src/asr/mask.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. The server still checks the speaker and wake word.
 
 To replace speaker verification, set the `profile_factory` argument of `create_app` to a function that accepts a path and returns an [`ISpeakerProfile`](../src/asr/mask.py). To change how the server reports activity, set `events` to a zero-argument factory that returns an [`IEventSink`](../src/holostark/mask.py).
@@ -85,10 +130,10 @@ Release resources in a `finally` block inside each generator. Use `src.holostark
 Read the token from the `voice-token` meta tag on `/` and open a same-origin WebSocket to `/dialogue`. Within five seconds, send the token and the provider IDs listed by `GET /api/status`. For a text-only session, replace the placeholder in this example with the page token.
 
 ```json
-{"token":"<page-token>","text":"codex","speech":"off","asr":"gigaam"}
+{"token":"<page-token>","harness":"codex","speech":"off","asr":"gigaam"}
 ```
 
-Omitting a provider field selects the first registered factory of that type. Use `"speech":"drama3"` for spoken replies. Wait for `ready` before sending commands.
+The assistant IDs come from `providers.text`. Older clients may send `text` in place of `harness` in the handshake. Omitting a provider field selects the first registered factory of that type. Use `"speech":"drama3"` for spoken replies. Wait for `ready` before sending commands.
 
 | Client message | Server behavior |
 |---|---|
@@ -98,8 +143,10 @@ Omitting a provider field selects the first registered factory of that type. Use
 | `{"type":"mute"}` | Stops microphone capture and sends `muted`. |
 | `{"type":"cancel"}` or `{"type":"reset"}` | Sends `cancelled`. A reset also clears conversation history. |
 
+An `activity` event carries a fixed `stage` value of `tool_started`, `tool_completed`, `subagent_started` or `approval_required`. These events stay out of speech and conversation history. An approval request ends with an `error`.
+
 The first `audio` event gives the sample rate in `rate`. Binary audio frames can then arrive between text events. Clear queued audio on each new `turn`. A synthesis failure produces a `speech_error` event. To warm up a voice separately, send `POST /api/warmup?speech=ID` with the page token in the `X-Voice-Token` header.
 
 ## Data flow
 
-Each connection keeps up to six completed user and assistant exchanges in memory. The built-in GigaAM and WeSpeaker providers process audio locally. The text provider receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. HoloStar receives only turn status metadata. Keep the server ports private.
+The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. HoloStar receives only activity and turn status metadata. Resetting local context has no effect on a provider's own storage. Keep the server ports private.

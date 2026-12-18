@@ -6,7 +6,8 @@ import sys
 
 import pytest
 
-from src.llm.codex import CodexProvider
+from src.harness.codex import CodexHarness
+from src.harness.mask import AgentRequest, ApprovalRequired, TextDelta, TurnCompleted
 from src.holostark.errors import ProviderError
 
 
@@ -109,26 +110,39 @@ async def test_stream(cli, monkeypatch, mode, expected):
     monkeypatch.setenv("FAKE_MODE", mode)
     if mode == "fallback":
         monkeypatch.setenv("HOLOSTARK_CODEX_EFFORT", "medium")
-    assert [s async for s in CodexProvider().stream(MESSAGES)] == expected
+    events = [event async for event in CodexHarness().stream(AgentRequest(MESSAGES))]
+    assert isinstance(events[-1], TurnCompleted)
+    assert events[:-1] == [TextDelta(text) for text in expected]
     assert_reaped(cli)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("mode", ["invalid", "error", "approval", "unsafe", "hang"])
+@pytest.mark.parametrize("mode", ["invalid", "error", "unsafe", "hang"])
 async def test_fail_closed(cli, monkeypatch, mode):
     monkeypatch.setenv("FAKE_MODE", mode)
     with pytest.raises(ProviderError) as error:
-        await anext(CodexProvider(timeout=1).stream(MESSAGES))
+        await anext(CodexHarness(timeout=1).stream(AgentRequest(MESSAGES)))
     assert "xyz" not in str(error.value)
     assert_reaped(cli)
+
+
+@pytest.mark.anyio
+async def test_approval_stops_child_before_emitting_metadata(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "approval")
+    async with aclosing(CodexHarness().stream(AgentRequest(MESSAGES))) as stream:
+        assert isinstance(await anext(stream), ApprovalRequired)
+        assert_reaped(cli)
+        with pytest.raises(ProviderError) as error:
+            await anext(stream)
+        assert "xyz" not in str(error.value)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("cancel", [True, False])
 async def test_first_delta_before_completion_and_shutdown(cli, monkeypatch, cancel):
     monkeypatch.setenv("FAKE_MODE", "pause")
-    async with aclosing(CodexProvider().stream(MESSAGES)) as stream:
-        assert await asyncio.wait_for(anext(stream), 2) == "Привет"
+    async with aclosing(CodexHarness().stream(AgentRequest(MESSAGES))) as stream:
+        assert await asyncio.wait_for(anext(stream), 2) == TextDelta("Привет")
         if cancel:
             task = asyncio.create_task(anext(stream))
             await asyncio.sleep(.01)

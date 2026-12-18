@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+/configs/**/*.yaml
+/configs/**/*.yml
+!/configs/**/*.example.yaml
 *.pem
 *.key
 .claude/

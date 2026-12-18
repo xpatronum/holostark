@@ -110,6 +110,14 @@ class InboxTest(unittest.TestCase):
         self.assertTrue(self.path.with_suffix(".invalid").exists())
 
     @patch.object(store, "save")
+    def test_quarantine_untrusted_voice_stage(self, save):
+        self.path.write_text(json.dumps(record(source="voice", thread=uuid.uuid4().hex,
+                                              event="tool_started:SECRET")))
+        self.drain(frame() | {"default": "demo"})
+        save.assert_not_called()
+        self.assertTrue(self.path.with_suffix(".invalid").exists())
+
+    @patch.object(store, "save")
     def test_wait_for_session_metadata(self, save):
         with patch.object(store.time, "time", return_value=1):
             self.drain({"main": [], "runs": []})

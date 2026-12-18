@@ -96,7 +96,11 @@ def test_project_history_only_merged_with_compatibility_symlink(tmp_path, monkey
     assert frame["runs"] == [{"project": old}, {"project": "other"}]
 
 
-def test_ingest_voice_stage_ignores_extra_fields(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stage", [
+    "inspect", "done", "blocked", "interrupted",
+    "tool_started", "tool_completed", "subagent_started", "approval_required",
+])
+def test_ingest_voice_stage_ignores_extra_fields(tmp_path, monkeypatch, stage):
     import json
     pytest.importorskip("rethinkdb")
     from tools.holostar import store
@@ -106,13 +110,15 @@ def test_ingest_voice_stage_ignores_extra_fields(tmp_path, monkeypatch):
     events = board.VoiceEvents()
     events("private prompt")
     assert not list(tmp_path.iterdir())
-    events("interrupted")
+    events(stage)
     item, = tmp_path.glob("*.json")
     payload = json.loads(item.read_text())
-    payload.update(prompt="secret", project="untrusted", role="main")
+    assert set(payload) == {"id", "at", "source", "event", "thread"}
+    payload.update(prompt="secret", project="untrusted", role="main", tool="secret",
+                   arguments={"secret": True}, result="secret")
     item.write_text(json.dumps(payload))
     store.drain(None, dict(default="correct", main=[], runs=[]), tmp_path)
     row = save.call_args.args[2]
-    assert row["source"] == "voice" and row["event"] == "interrupted"
+    assert row["source"] == "voice" and row["event"] == stage
     assert row["role"] == "HoloStark" and row["project"] == "correct"
     assert "secret" not in str(row) and not item.exists()

@@ -5,7 +5,10 @@ from contextlib import aclosing, suppress
 import re
 import time
 
-from src.llm.mask import ITextProvider
+from src.harness.mask import (
+    AgentRequest, ApprovalRequired, IAgentHarness, SubagentStarted, TextDelta,
+    ToolCompleted, ToolStarted, TurnCompleted,
+)
 from src.tts.mask import ISpeechProvider
 from .errors import ProviderError
 from .mask import IEventSink, IOutput
@@ -57,10 +60,10 @@ class Phrases:
 
 
 class Conversation:
-    def __init__(self, socket: IOutput, text: ITextProvider, speech: ISpeechProvider | None,
-                 milestone: IEventSink):
-        self.socket, self.text, self.speech = socket, text, speech
-        self.history = deque(maxlen=12)
+    def __init__(self, socket: IOutput, harness: IAgentHarness, speech: ISpeechProvider | None,
+                 milestone: IEventSink, history_turns: int = 6):
+        self.socket, self.harness, self.speech = socket, harness, speech
+        self.history = deque(maxlen=history_turns * 2)
         self.milestone = milestone
         self.task = None
         self.lock = asyncio.Lock()
@@ -68,6 +71,17 @@ class Conversation:
     async def cancel(self, notify=True):
         async with self.lock:
             await self._cancel(notify)
+
+    async def reset(self):
+        async with self.lock:
+            await self._cancel(True)
+            self.history.clear()
+
+    async def close(self):
+        async with self.lock:
+            await self._cancel(False)
+            self.history.clear()
+            await self.harness.close()
 
     async def _cancel(self, notify):
         if self.task:
@@ -86,6 +100,35 @@ class Conversation:
             await self.socket.send_json({"type": "turn", "text": query.strip()})
             self.task = asyncio.create_task(self._answer(query.strip()))
 
+    async def _text(self, user):
+        messages = [{"role": "system", "content": SYSTEM}, *self.history, user]
+        request = AgentRequest([m.copy() for m in messages])
+        completed = False
+        try:
+            async with aclosing(self.harness.stream(request)) as stream:
+                async for event in stream:
+                    if completed:
+                        raise ProviderError("Провайдер прислал данные после завершения ответа.")
+                    if isinstance(event, TurnCompleted):
+                        completed = True
+                    elif isinstance(event, TextDelta):
+                        if event.text:
+                            yield event.text
+                    elif type(event) in (ToolStarted, ToolCompleted, SubagentStarted, ApprovalRequired):
+                        stage = type(event).stage
+                        self.milestone(stage)
+                        await self.socket.send_json({"type": "activity", "stage": stage})
+                        if isinstance(event, ApprovalRequired):
+                            raise ProviderError("Ассистент запросил разрешение. Подтверждение не отправлено.")
+                    else:
+                        raise ProviderError("Неизвестное событие ассистента.")
+            if not completed:
+                raise ProviderError("Ответ ассистента прерван.")
+        finally:
+            if not completed:
+                with suppress(Exception):
+                    await self.harness.cancel()
+
     async def _answer(self, query):
         send = self.socket.send_json
         start = time.monotonic()
@@ -97,12 +140,9 @@ class Conversation:
         worker = asyncio.create_task(self._speak(queue, start)) if self.speech else None
         try:
             async with asyncio.timeout(150):
-                messages = [{"role": "system", "content": SYSTEM}, *self.history, user]
-                async with aclosing(self.text.stream(messages)) as stream:
+                async with aclosing(self._text(user)) as stream:
                     length = 0
                     async for delta in stream:
-                        if not delta:
-                            continue
                         length += len(delta)
                         if length > 8000:
                             raise ProviderError("Слишком длинный ответ. Уточните вопрос.")
@@ -120,8 +160,8 @@ class Conversation:
                         await queue.put(phrase)
                     await queue.put(None)
                     await worker
-                self.history.extend([user, {"role": "assistant", "content": answer}])
                 await send({"type": "done"})
+                self.history.extend([user, {"role": "assistant", "content": answer}])
                 self.milestone("done")
         except asyncio.CancelledError:
             self.milestone("interrupted")

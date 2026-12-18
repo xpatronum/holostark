@@ -19,6 +19,7 @@ from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
 from src.holostark.board import VoiceEvents, install_board
+from src.holostark.config import load_config
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
 from src.holostark.mask import IEventSink, IRegistry
@@ -42,6 +43,9 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @asynccontextmanager
     async def lifespan(app):
+        config = load_config()
+        app.state.providers = providers or build_registry(config)
+        app.state.history_turns = config.history_turns
         enable_mic = os.getenv("HOLOSTARK_MIC", "auto") != "off" and (
             profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file())
         if enable_mic and profile_factory is None:
@@ -56,7 +60,6 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice") as executor:
             app.state.executor = executor
             app.state.profile = (profile_factory or VoiceProfile)(path) if enable_mic else None
-            app.state.providers = providers or build_registry()
             command = windows_command() if native and enable_mic else None
             app.state.devices = await asyncio.to_thread(endpoints, command)
             app.state.command = command if app.state.devices else None

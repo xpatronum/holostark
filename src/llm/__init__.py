@@ -1,1 +1,1 @@
-"""Streaming conversation providers."""
+"""Streaming inference protocols."""

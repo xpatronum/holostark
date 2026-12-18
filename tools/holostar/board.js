@@ -108,8 +108,13 @@ const eventLabels = new Map(Object.entries({
   inspect:'Изучение задачи',design:'Проектирование',implement:'Реализация',verify:'Проверка',review:'Ревью',
   evaluate:'Оценка результата',done:'Работа завершена',blocked:'Нужна помощь'
 }));
+const voiceLabels = new Map(Object.entries({
+  inspect:'Подготовка ответа',done:'Ответ готов',blocked:'Ошибка ответа',interrupted:'Ответ прерван',
+  tool_started:'Вызов инструмента',tool_completed:'Вызов инструмента завершён',
+  subagent_started:'Сабагент запущен',approval_required:'Требуется подтверждение'
+}));
 const sources = new Map([['history','История Codex'],['hook','Хук Codex'],['agent','Агент'],['voice','HoloStark']]);
-const eventText = e=>eventLabels.get(e.event)||e.event;
+const eventText = e=>(e.source==='voice'?voiceLabels:eventLabels).get(e.event)||e.event;
 const eventName = e=>nameOf(e.role||'thread-'+e.thread,e);
 function renderEvents(query) {
   const events=data.events.filter(e=>[eventName(e),eventText(e),e.event,e.role,e.source,sources.get(e.source),

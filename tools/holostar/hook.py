@@ -14,6 +14,10 @@ EVENTS = frozenset({
     "SessionStart", "SessionEnd", "UserPromptSubmit", "SubagentStart",
     "SubagentStop", "Stop", "Interrupt",
 })
+VOICE_STAGES = (
+    "inspect", "done", "blocked", "interrupted",
+    "tool_started", "tool_completed", "subagent_started", "approval_required",
+)
 ROLES = frozenset({
     "default", "worker", "explorer", "researcher", "architect",
     "engineer", "critic", "experimenter", "audio-evaluator",

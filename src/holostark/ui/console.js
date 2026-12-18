@@ -73,6 +73,10 @@ function update() {
   $("clear").disabled=!info;
   $("privacy").textContent=$("text").value==="codex"?
     "Codex получает текст и контекст диалога. Команды отключены.":
+    $("text").value==="hermes"?
+    "Hermes получает текст и контекст. Профиль шлюза может хранить историю и запускать инструменты.":
+    $("text").value==="direct"?
+    "Запрос и контекст идут напрямую на настроенный сервер модели. Инструменты отключены.":
     "Текст и контекст отправляются выбранному провайдеру.";
 }
 function scroll(){ $("thread").scrollTop=$("thread").scrollHeight }
@@ -128,7 +132,12 @@ function handle(e){
     $("similarity").textContent="СХОДСТВО  "+(e.score==null?"—":e.score.toFixed(3));
     notice(e.wake?"":e.matched?"Голос совпал. Начните со слова «Джарвис».":"Голос не совпал. Фраза пропущена.");
   } else if(!rejecting && replying){
-    if(e.type==="delta"){
+    if(e.type==="activity"){
+      $("timing").textContent=({
+        tool_started:"Запущен инструмент…",tool_completed:"Инструмент завершил работу",
+        subagent_started:"Запущен субагент…",approval_required:"Запрошено разрешение"
+      })[e.stage]||"Жду ответ…";
+    } else if(e.type==="delta"){
       if(first===null){first=e.ms;$("timing").textContent="Текст · "+seconds(first)}
       const bottom=$("thread").scrollHeight-$("thread").clientHeight-$("thread").scrollTop<70;
       response.textContent+=e.text;
@@ -154,7 +163,7 @@ function connect() {
   socket.binaryType="arraybuffer";
   update();
   ready=new Promise((resolve,reject)=>{
-    socket.onopen=()=>socket.send(JSON.stringify({token,text:$("text").value,
+    socket.onopen=()=>socket.send(JSON.stringify({token,harness:$("text").value,
       speech:$("speech").value,asr:$("asr").value}));
     socket.onmessage=({data})=>{
       if(socket!==ws)return;

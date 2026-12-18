@@ -1,0 +1,10 @@
+# Sends the current message and recent conversation to Anthropic.
+history_turns: 6
+harness:
+  type: direct
+llm:
+  type: anthropic
+  base_url: https://api.anthropic.com/v1
+  model: claude-sonnet-4-6
+  api_key: ${ANTHROPIC_API_KEY}
+  max_tokens: 1024
