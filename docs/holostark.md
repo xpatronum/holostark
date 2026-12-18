@@ -1,43 +1,51 @@
-# HoloStark · Потоковый диалог
+# HoloStark streaming conversations
 
-[Ассистент](http://127.0.0.1:8097/) · [Профиль](http://127.0.0.1:8097/profile) · [Лаборатория Drama 3](http://127.0.0.1:8095/) · [Доска HoloStar](http://127.0.0.1:8097/#board)
+[Voice console](http://127.0.0.1:8097/) · [Voice profile](http://127.0.0.1:8097/profile) · [Voice Lab](http://127.0.0.1:8095/) · [HoloStar dashboard](http://127.0.0.1:8097/#board)
 
-## Состав проекта
+## How a turn works
 
-В `src/holostark/app.py` создаётся FastAPI-приложение. Функция `build_registry()` регистрирует фабрики. Открытие страницы читает их названия через `/api/status` без загрузки моделей. Встроенный синтез выполняет только Drama 3.
+The FastAPI application in [app.py](../src/holostark/app.py) calls [`build_registry()`](../src/holostark/registry.py) to register provider factories. The console reads the provider names from `GET /api/status` without loading the models. Drama 3 is the built-in speech provider.
 
 ```text
-Клавиатура ──────────────────────────────────────┐
-Микрофон → AEC → VAD → GigaAM → WeSpeaker → имя ─┤
-                                                ↓
-                         Conversation → ITextProvider
-                             ↓             ↓
-                          браузер ← текст по частям
-                             ↑             ↓
-                           PCM16 ← ISpeechProvider ← фразы
+Keyboard ─────────────────────────────────────────────────────────────┐
+Microphone → Echo cancellation → VAD → GigaAM → WeSpeaker → Wake word ┤
+                                                                      ↓
+                                                                Conversation
+                                                                      ↓
+                                                               ITextProvider
+                                                                      ↓
+Browser ←─────────────────────────────────────────────────────── Text deltas
+   ↑                                                                  ↓
+   └── PCM16 audio ← ISpeechProvider ← Bounded queue ← Complete phrases
 ```
 
-`Conversation` одновременно читает текст и передаёт фразы в ограниченную очередь озвучки. Каждый ответ принадлежит одному соединению. Ошибка синтеза оставляет текст доступным. При отмене закрываются генераторы, прерывается процесс Codex, браузер очищает очередь звука. Прерванная реплика не попадает в историю.
+Each WebSocket connection owns one [`Conversation`](../src/holostark/conversation.py). As text arrives, the server sends it to the browser and queues complete phrases for synthesis. The browser keeps receiving text if synthesis fails.
 
-## Настройки
+A new request cancels the previous turn. Cancellation closes the provider streams, stops the Codex process and clears the browser's audio queue. Only completed turns enter the conversation history.
 
-Параметры передаются через окружение процесса при запуске. Инструкции для [Drama 3](drama3.md), [микрофона](live-voice.md) и [HoloStar](../tools/holostar/README.md) описывают установку каждого компонента.
+## Configuration
 
-| Переменная | Назначение |
+Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md), [microphone input](live-voice.md) and [HoloStar](../tools/holostar/README.md).
+
+| Variable | Purpose and default |
 |---|---|
-| `VOICE_PYTHON`, `LIVE_VOICE_PORT` | Скрипт запуска выбирает `VOICE_PYTHON`, затем Python активного venv, затем `python3` из `PATH`. Порт по умолчанию — 8097 |
-| `HOLOSTARK_MIC=off` | Запуск без моделей микрофона |
-| `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Исполняемый файл, модель и уровень рассуждения. По умолчанию `codex`, модель CLI и `low` |
-| `HOLOSTARK_DRAMA3_BASE_URL` | Базовый URL audio.cpp с `/v1`. По умолчанию `http://127.0.0.1:18095/v1`. Для локального порта можно задать `DRAMA3_NATIVE_PORT` |
-| `HOLOSTARK_DRAMA3_MODEL`, `HOLOSTARK_DRAMA3_VOICE` | Модель `drama-3` и ID голосового референса. По умолчанию первый из `DRAMA3_REFERENCES` или `0011` |
-| `HOLOSTARK_DRAMA3_API_KEY` | Необязательный ключ для защищённого сервера синтеза |
-| `HOLOSTARK_PLUGINS` | Список импортируемых Python-модулей через запятую |
+| `VOICE_PYTHON` | The launcher checks this interpreter first, then the active virtual environment, then `python3` on `PATH`. |
+| `LIVE_VOICE_PORT` | Console port. Defaults to `8097`. |
+| `HOLOSTARK_MIC` | Set to `off` to skip microphone models. The default is `auto`. |
+| `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Codex executable, model and reasoning effort. Defaults to `codex`, the CLI's configured model and `low`. |
+| `HOLOSTARK_DRAMA3_BASE_URL` | audio.cpp URL including `/v1`. Defaults to `http://127.0.0.1:18095/v1`. Set `DRAMA3_NATIVE_PORT` to change the default local port. |
+| `HOLOSTARK_DRAMA3_MODEL` | Model ID sent to audio.cpp. Defaults to `drama-3`. |
+| `HOLOSTARK_DRAMA3_VOICE` | Reference ID. Defaults to the first nonempty entry in `DRAMA3_REFERENCES` or `0011`. |
+| `HOLOSTARK_DRAMA3_API_KEY` | Optional bearer token for an authenticated speech server. |
+| `HOLOSTARK_PLUGINS` | Comma-separated list of trusted Python modules to import. |
 
-[Codex App Server](https://developers.openai.com/codex/app-server/) запускается через stdio во временной папке. Провайдер получает видимый ответ через `item/agentMessage/delta`. Включён режим чтения. Shell, MCP, плагины, хуки вложенного процесса и делегирование отключены. Запросы на действия отклоняются. Обычные Codex-сессии на доске используют свои хуки.
+The [Codex adapter](../src/llm/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The adapter rejects requests for actions. Other Codex sessions can still use their own HoloStar hooks.
 
-## Подключить свой модуль
+## Add a provider
 
-Интерфейсы находятся в `mask.py` соответствующих пакетов. Реализация наследует нужный интерфейс. Фабрика без аргументов создаёт экземпляр по запросу. Сетевые адреса и ключи остаются в настройках сервера. Для примера создайте `local_voice.py` в корне проекта. Он добавит второй голос через тот же сервер Drama 3.
+Each package defines its interfaces in `mask.py`. Implement the relevant interface and register a factory that takes no arguments. The server calls the factory on demand. Keep endpoints and credentials in the server configuration.
+
+For example, to offer a second voice on the same Drama 3 server, register reference `0012` in audio.cpp and create `local_voice.py` at the repository root.
 
 ```python
 from src.holostark.mask import IRegistry
@@ -54,33 +62,44 @@ def register(registry: IRegistry) -> None:
     registry.add("speech", "second", "Drama 3 · 0012", SecondReference)
 ```
 
-Убедитесь, что референс `0012` зарегистрирован в audio.cpp. Запустите консоль с плагином.
+Start the console with the plugin enabled, then reload the page and select **Drama 3 · 0012** in the speech output menu.
 
-```sh
+```bash
 HOLOSTARK_PLUGINS=local_voice bash scripts/run_holostark.sh
 ```
 
-После обновления страницы новый голос появится в списке. Идентификаторы уникальны внутри типа. Строка `off` зарезервирована для отключения звука. Загружайте только доверенные модули, поскольку код импорта и фабрики выполняются внутри сервера.
+A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The registry reserves `off` for disabling speech. Only load trusted modules. Both the import and the factory run inside the server process.
 
-- `"speech"` принимает [ISpeechProvider](../src/tts/mask.py). Свойство `sample_rate` задаёт частоту в Гц. Метод `stream(text)` — асинхронный генератор байтов mono PCM16 little-endian. Каждый блок содержит целое число отсчётов. Для отдельной лаборатории с заданиями и сравнением референсов служит `IVoiceEngine`.
-- `"text"` принимает [ITextProvider](../src/llm/mask.py). Асинхронный генератор `stream(messages)` выдаёт приращения ответа. Скрытые рассуждения, служебные сообщения и результаты инструментов отфильтровывает адаптер.
-- `"asr"` принимает [IRecognitionProvider](../src/asr/mask.py). Выделенный поток вызывает `start()`, отправляет mono float32 16 кГц через `push(samples)` и получает итог через `finish()`. Метод `close()` освобождает сессию. Сервер по-прежнему проверяет говорящего и обращение.
-- Для замены профиля на сервере передайте в `create_app` аргумент `profile_factory`, который принимает путь и возвращает `ISpeakerProfile`. Для замены публикации статусов передайте `events` — фабрику `IEventSink` без аргументов.
+### Provider interfaces
 
-Внутри генератора освобождайте ресурсы в `finally`. Для безопасных сообщений об ошибках используйте `src.holostark.errors.ProviderError` без ключей и тел запросов.
+- **Speech** (`"speech"`) implements [`ISpeechProvider`](../src/tts/mask.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. Voice Lab uses `IVoiceEngine` for synthesis jobs and reference comparisons.
+- **Text** (`"text"`) implements [`ITextProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter.
+- **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../src/asr/mask.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. The server still checks the speaker and wake word.
 
-## Интерфейс WebSocket
+To replace speaker verification, set the `profile_factory` argument of `create_app` to a function that accepts a path and returns an [`ISpeakerProfile`](../src/asr/mask.py). To change how the server reports activity, set `events` to a zero-argument factory that returns an [`IEventSink`](../src/holostark/mask.py).
 
-Клиент читает токен из метатега `voice-token` страницы `/`. Для `/dialogue` нужен тот же Origin. Первое сообщение содержит `token` и идентификаторы `text`, `speech`, `asr` из `/api/status`. Пропущенные поля получают первую фабрику соответствующего типа. После `ready` клиент отправляет команды.
+Release resources in a `finally` block inside each generator. Use `src.holostark.errors.ProviderError` for messages that are safe to show in the browser. Keep credentials and request bodies out of error messages.
 
-| Запрос | Результат |
+## WebSocket protocol
+
+Read the token from the `voice-token` meta tag on `/` and open a same-origin WebSocket to `/dialogue`. Within five seconds, send the token and the provider IDs listed by `GET /api/status`. For a text-only session, replace the placeholder in this example with the page token.
+
+```json
+{"token":"<page-token>","text":"codex","speech":"off","asr":"gigaam"}
+```
+
+Omitting a provider field selects the first registered factory of that type. Use `"speech":"drama3"` for spoken replies. Wait for `ready` before sending commands.
+
+| Client message | Server behavior |
 |---|---|
-| `{"type":"ask","text":"Привет"}` | `turn`, фрагменты `delta`, `text_done`, `done` |
-| `{"type":"mic","source":"browser"}` | После `listening` браузер отправляет двоичные кадры PCM16 16 кГц и получает `meter`, `result` |
-| `{"type":"mic","source":"windows"}` | Захват микрофона и системного звука через WASAPI |
-| `{"type":"mute"}` | Завершение записи, `muted` |
-| `{"type":"cancel"}` или `{"type":"reset"}` | `cancelled`, при сбросе очищается контекст |
+| `{"type":"ask","text":"Hello"}` | Sends `turn`, a sequence of `delta` events, `text_done` and finally `done`. |
+| `{"type":"mic","source":"browser"}` | Sends `listening`. The client then streams binary mono PCM16 frames at 16 kHz and receives `meter` and `result` events. |
+| `{"type":"mic","source":"windows"}` | Captures microphone input and system playback through WASAPI on the host. |
+| `{"type":"mute"}` | Stops microphone capture and sends `muted`. |
+| `{"type":"cancel"}` or `{"type":"reset"}` | Sends `cancelled`. A reset also clears conversation history. |
 
-Первый `audio` задаёт `rate`. Дальше двоичные блоки могут чередоваться с текстом. Проигрыватель останавливает очередь при новом `turn`. При ошибке синтеза приходит `speech_error`. Кнопка прогрева отдельно вызывает `POST /api/warmup?speech=ID` с заголовком `X-Voice-Token`.
+The first `audio` event gives the sample rate in `rate`. Binary audio frames can then arrive between text events. Clear queued audio on each new `turn`. A synthesis failure produces a `speech_error` event. To warm up a voice separately, send `POST /api/warmup?speech=ID` with the page token in the `X-Voice-Token` header.
 
-В памяти одного соединения хранятся до шести завершённых пар реплик. Встроенные GigaAM и WeSpeaker обрабатывают звук локально. В текстовую модель поступают подтверждённая голосовая команда или явно введённый текст и контекст. Синтезатор получает фразы ответа. HoloStar получает только метаданные этапов. Не публикуйте порты сервера в сеть.
+## Data flow
+
+Each connection keeps up to six completed user and assistant exchanges in memory. The built-in GigaAM and WeSpeaker providers process audio locally. The text provider receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. HoloStar receives only turn status metadata. Keep the server ports private.

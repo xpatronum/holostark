@@ -1,6 +1,6 @@
 # HoloStark · AI Voice
 
-HoloStark streams a conversation from a keyboard or a speaker-verified microphone to [Drama 3](docs/drama3.md) through audio.cpp. Text appears as it arrives. Speech starts at the first sentence and plays while the assistant continues its answer.
+HoloStark is a voice assistant with streaming text and speech. Type a message or speak into a microphone. The console displays the reply as it arrives, and [Drama 3](docs/drama3.md) starts speaking the first sentence through audio.cpp while the assistant writes the rest.
 
 [Voice console](http://127.0.0.1:8097/) · [Voice Lab](http://127.0.0.1:8095/) · [Voice profile](http://127.0.0.1:8097/profile) · [HoloStar](http://127.0.0.1:8097/#board)
 
@@ -15,18 +15,20 @@ codex login status
 HOLOSTARK_MIC=off VOICE_PYTHON="$PWD/.venv/bin/python" bash scripts/run_holostark.sh
 ```
 
-Open [the console](http://127.0.0.1:8097/). Keyboard mode starts with speech disabled. Type a message to test the dialogue before loading any audio models.
+Open [the console](http://127.0.0.1:8097/). Keyboard mode starts with speech disabled. Type a message in English to try the assistant before loading any audio models.
+
+The web interface and voice enrollment prompts are currently in Russian. The guides use English names for the controls.
 
 ## Enable voice
 
 1. Follow [Drama 3 setup](docs/drama3.md) to build audio.cpp, download the GGUF weights, supply a reference WAV with its transcript and start Voice Lab. A remote audio.cpp endpoint can also be configured with `HOLOSTARK_DRAMA3_BASE_URL`.
-2. Select Drama 3 under **Озвучка**. The warm-up button runs one short synthesis without playback. The console reports the time to the first text and audio packets.
-3. For microphone input, install the [GigaAM v4 and WeSpeaker dependencies](docs/live-voice.md), restart without `HOLOSTARK_MIC=off`, then record three samples in the profile page. Start a request with “Джарвис”. A verified new request interrupts the previous answer. The stop button can cancel a turn directly.
+2. Select **Drama 3** in the speech output menu, marked with a speaker icon. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
+3. For microphone input, follow the [GigaAM v4 and WeSpeaker setup guide](docs/live-voice.md). Restart without `HOLOSTARK_MIC=off`, then record three samples on the profile page. Start a request with “Jarvis”. A new request that matches your voice profile interrupts the previous answer. You can also press the stop button to cancel a turn.
 4. Optionally install [HoloStar](tools/holostar/README.md) to view Codex hooks, named agents and voice lifecycle events in RethinkDB.
 
 ## Optional systemd user services
 
-After setting up [Voice Lab](docs/drama3.md#служба-systemd) or [HoloStar](tools/holostar/README.md), pass whichever service names you need. The installer finds the checkout automatically.
+After setting up [Voice Lab](docs/drama3.md#systemd-user-service) or [HoloStar](tools/holostar/README.md#systemd-user-service), pass whichever service names you need. The installer finds the checkout automatically.
 
 ```bash
 python3 scripts/install_services.py holostark-drama3 holostar

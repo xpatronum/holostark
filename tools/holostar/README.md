@@ -1,29 +1,38 @@
 # HoloStar
 
-[В HoloStark](http://localhost:8097/board/) · [Открыть отдельно](http://localhost:8094) · [Локальный API](http://localhost:8094/api/board)
+[Open in HoloStark](http://127.0.0.1:8097/#board) · [Open standalone](http://127.0.0.1:8094) · [Local API](http://127.0.0.1:8094/api/board)
 
-Встроенная доска использует тот же сервис HoloStar и ту же базу. Голосовой сервер
-отдаёт интерфейс и пересылает запросы `/board/api/board` на `127.0.0.1:8094/api/board`.
-При отключении сервиса маршрут возвращает HTTP 503. Встроенная доска и отдельная
-страница сохраняют браузерные псевдонимы раздельно.
+HoloStar tracks Codex agents and voice responses on a local dashboard. The embedded
+and standalone views share one HoloStar service and one RethinkDB database. Each
+view stores its own role aliases in your browser.
 
-По центру экрана — координатор J.A.R.V.I.S. Нажми на него или на агента, чтобы
-увидеть подробности. Карандаш меняет имя роли в текущем браузере. На вкладке
-«Запуски» можно искать задачи. «События» показывает 40 последних событий выбранного
-проекта с указанием источника. Пауза останавливает обновление вкладки.
+The dashboard currently uses Russian labels. This guide gives their English
+equivalents. Select J.A.R.V.I.S., the coordinator in the center, or any agent to
+see details. Use the pencil icon to rename a role in this browser. Search for
+tasks under **Runs**. **Events** shows the selected project's 40 most recent
+events and their sources. **Pause** stops updates in the current tab.
 
-## Установка в Linux и WSL
+## Install on Linux or WSL
 
-Нужны Python 3.11+ с venv и запущенный Docker Compose. Из корня репозитория запусти
+You need Python 3.11 or later with `venv`, a running Docker engine and Docker
+Compose. Run these commands from the repository root.
 
 ```bash
 bash scripts/setup_holostar.sh
 ~/.local/share/holostar/venv/bin/python -m tools.holostar.server
 ```
 
-Установщик создаёт пароль при первом запуске, устанавливает Python-окружение, обработчик событий и команду `~/.local/bin/holostar`. Повторный запуск обновляет их из текущей рабочей копии. Настройки Codex он не меняет. До первого запуска Codex доска принимает события голоса без истории агентов.
+The setup script creates a database password on first use and starts RethinkDB.
+It installs the Python environment, the event handler and the
+`~/.local/bin/holostar` command. Run it again to update them from your checkout.
+It leaves your Codex settings unchanged. The dashboard can receive voice events
+even before your first Codex session.
 
-Для запуска через systemd останови ручной процесс. Установщик сам определит корень репозитория и запишет его в локальный файл службы. Если ты правил этот файл вручную, сохрани свои настройки перед его заменой.
+### systemd user service
+
+Stop the foreground server before starting the service. The installer detects
+the repository root and writes it into the local unit file. Save any manual
+edits to that file before replacing it.
 
 ```bash
 python3 scripts/install_services.py holostar
@@ -32,55 +41,104 @@ systemctl --user start holostar
 systemctl --user status holostar
 ```
 
-Для остановки выполни `systemctl --user stop holostar`, затем `docker compose -f tools/holostar/compose.yaml stop`.
+Use `systemctl --user edit holostar` for local overrides so they survive a
+reinstall. If you move the checkout, rerun the installer and `daemon-reload`,
+then run `systemctl --user restart holostar`. To keep the project linked to
+its history, create a symlink at the old path pointing to the new checkout.
+Set the service's `HOLOSTAR_PROJECT_ALIAS` environment variable to the absolute
+path of that symlink.
 
-После переноса проекта повтори установку службы и `daemon-reload`, затем выполни `systemctl --user restart holostar`. Чтобы сохранить связь с историей, оставь символьную ссылку со старого пути на новый и задай для службы `HOLOSTAR_PROJECT_ALIAS` с абсолютным путём этой ссылки. Добавляй настройки через `systemctl --user edit holostar`, чтобы они сохранялись при переустановке.
+To stop both the dashboard and the database, run
 
-## Данные и интерфейсы
+```bash
+systemctl --user stop holostar
+docker compose -f tools/holostar/compose.yaml stop
+```
 
-RethinkDB принимает подключения на 127.0.0.1:28015. Веб-админка отключена.
-Пароль хранится вне проекта в файле `~/.config/holostar/db.conf` с правами 0600,
-в формате `initial-password=<секрет>`. Сохраняй этот файл вместе с томом
-`holostar_holostar_data`. Параметр начального пароля применяется при создании базы.
-Не публикуй HTTP-порт или порт драйвера через туннели.
+## Data and API
 
-- Сборщик раз в 1,5 секунды читает метаданные Codex из локальных
-  `state_5.sqlite` и `thread_history_1.sqlite` в режиме только чтения.
-  Схема проверена с CLI 0.177.3. Файлы с диалогами, текст команд и их вывод не требуются.
-  Сохраняются названия проектов, короткие имена задач, идентификаторы сессий, модели,
-  метки времени, типы действий и состояния. Статус «Нет активности» означает,
-  что ход открыт и пять минут не было событий.
-- В RethinkDB таблица `holostar.boards` содержит текущий снимок, а
-  `holostar.events` — журнал. Повторный импорт одного перехода не создаёт дубликатов.
-  Записи из истории и события от хуков или агентов различаются по полю `source`.
-  Браузер опрашивает API каждые две секунды. API читает данные из RethinkDB.
-- Прямой обмен из терминала агента работает через `~/.local/bin/holostar` с
-  `CODEX_THREAD_ID` текущего процесса. Без аргументов выводит состав команды
-  текущей сессии и последние события. Аргумент `inspect`, `design`, `implement`,
-  `verify`, `review`, `evaluate`, `done` или `blocked` также публикует этап.
-  Копии `agent.py`, `collector.py`, `store.py` и `hook.py` для этой команды
-  находятся в `~/.local/share/holostar/holostar/`.
+The voice server hosts the embedded dashboard and forwards `/board/api/board`
+requests to `127.0.0.1:8094/api/board`. This route returns HTTP 503 when HoloStar
+is unavailable. The browser polls the API every two seconds. The API reads from
+RethinkDB.
 
-## Статусы голоса
+RethinkDB listens on `127.0.0.1:28015` with its web admin interface disabled.
+Keep both the HTTP and database driver ports private. Do not expose them through
+tunnels.
 
-HoloStark отправляет в ту же локальную очередь начало, завершение, ошибку и прерывание ответа. Встроенный сборщик записывает их в `holostar.events` с источником `voice`. Для этого достаточно запущенного HoloStar и общей папки `~/.local/state/holostar/inbox`. Каждое голосовое подключение получает отдельный случайный ID. Тексты и аудио в эти события не попадают.
+The database password lives outside the repository in `~/.config/holostar/db.conf`
+with permissions `0600`. The file contains `initial-password=<secret>`. RethinkDB
+uses that setting when it creates the database. Back up the file together with
+the `holostar_holostar_data` volume.
 
-## Хуки Codex
+### Codex metadata
 
-У Windows и WSL отдельные профили Codex. Подтверждение доверия действует
-внутри своего профиля. [Документация Codex](https://learn.chatgpt.com/docs/hooks).
+Every 1.5 seconds, the collector opens the local Codex files `state_5.sqlite`
+and `thread_history_1.sqlite` in read-only mode. The schema was tested with
+Codex CLI 0.177.3. The collector reads metadata without needing conversation
+files, command text or command output.
 
-Для WSL добавь правила из [hooks.example.json](hooks.example.json) в `~/.codex/hooks.json`. Если уже настроены другие хуки, объедини списки для соответствующих событий. В Codex открой `/hooks`, проверь команды с `$HOME/.local/share/holostar/hook.py` и подтверди доверие. Новые сессии подхватят правила.
+HoloStar stores project names, short task names, session IDs, models, timestamps,
+action types and states. **Idle** means a turn is still open and has gone five
+minutes without an event.
 
-Для Windows используется отдельный профиль. Укажи в нём команду вызова `hook.py` через Python и проверь обработчики в Settings → Hooks. Чтобы доска в WSL читала события Windows, задай для службы `HOLOSTAR_WINDOWS_INBOX` с путём WSL к каталогу `%USERPROFILE%\.local\state\holostar\inbox`. В меню проектов появится «Windows».
+The `holostar.boards` table holds the current snapshot. The `holostar.events`
+table holds the event log. Importing the same state transition twice produces
+one entry. The `source` field distinguishes events imported from Codex history
+from those sent by hooks, agents or the voice server.
 
-Обработчик сохраняет только разрешённые поля, публикует JSON атомарно в
-`~/.local/state/holostar/inbox` и завершает работу. Сборщик удаляет файл
-после подтверждённой записи в RethinkDB. События остаются в очереди, если
-база временно недоступна. Хуки можно отключить в том же меню.
-Записи «История Codex» и «Агент» работают независимо от состояния доверия хуков.
+### Agent status
 
-## Тесты
+Run `~/.local/bin/holostar` in an agent's terminal to see the current team and
+recent events. The command uses the process's `CODEX_THREAD_ID` to identify the
+session. Pass one stage to publish a milestone as well. The supported stages
+are `inspect`, `design`, `implement`, `verify`, `review`, `evaluate`, `done` and
+`blocked`.
+
+The installer places copies of `agent.py`, `collector.py`, `store.py` and `hook.py`
+in `~/.local/share/holostar/holostar/`.
+
+### Voice events
+
+HoloStark sends an event when a response starts, finishes, fails or gets
+interrupted. Start HoloStar and make sure both services share the local inbox
+at `~/.local/state/holostar/inbox`. The collector writes these events to
+`holostar.events` with `source` set to `voice`. Each voice connection gets a
+random ID. Events contain no text or audio.
+
+## Codex hooks
+
+Windows and WSL use separate Codex profiles. Each profile needs its own
+[hook approvals](https://learn.chatgpt.com/docs/hooks).
+
+### WSL
+
+1. Add the rules from [hooks.example.json](hooks.example.json) to
+   `~/.codex/hooks.json`. If you already use hooks, merge the lists for each
+   event to keep your existing handlers.
+2. Open `/hooks` in Codex. Review the commands that run
+   `$HOME/.local/share/holostar/hook.py` and approve them.
+3. Start a new session to use the rules.
+
+### Windows
+
+Configure the Windows Codex profile to run `hook.py` with Python. Review the
+handlers under **Settings → Hooks**. To collect Windows events in WSL, set
+`HOLOSTAR_WINDOWS_INBOX` for the HoloStar service to the WSL path for
+`%USERPROFILE%\.local\state\holostar\inbox`. Restart the service. **Windows**
+will appear in the project menu.
+
+### Event delivery
+
+The handler keeps only allowlisted fields, writes each JSON file atomically to
+`~/.local/state/holostar/inbox` and exits. The collector removes the file once
+RethinkDB confirms the write. Events stay queued while the database is
+unavailable.
+
+You can disable hooks in the same menu where you approved them. **Codex history**
+and **Agent** events work independently of hook approvals.
+
+## Tests
 
 ```sh
 ~/.local/share/holostar/venv/bin/python -B -m unittest discover -s tools/holostar -v
