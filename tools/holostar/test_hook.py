@@ -31,7 +31,7 @@ class HookTest(unittest.TestCase):
             input=raw, env={**os.environ, "HOLOSTAR_INBOX": str(self.inbox)},
             capture_output=True, timeout=3, check=True,
         )
-        self.assertEqual(proc.stdout, b"{}\n")
+        self.assertEqual(proc.stdout, b"{}" + os.linesep.encode())
         self.assertEqual(proc.stderr, b"")
 
     def test_subagent_allowlist(self):
@@ -43,8 +43,9 @@ class HookTest(unittest.TestCase):
             tool_response="SECRET", last_assistant_message="SECRET", extra="SECRET",
         ))
         [file] = self.inbox.iterdir()
-        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.inbox.stat().st_mode & 0o777, 0o700)
+        if os.name == "posix":
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.inbox.stat().st_mode & 0o777, 0o700)
         content = file.read_text()
         self.assertNotIn("SECRET", content)
         event = json.loads(content)

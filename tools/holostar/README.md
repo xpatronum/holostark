@@ -12,30 +12,29 @@ see details. Use the pencil icon to rename a role in this browser. Search for
 tasks under **Runs**. **Events** shows the selected project's 40 most recent
 events and their sources. **Pause** stops updates in the current tab.
 
-## Install on Linux or WSL
+## Install HoloStar
 
-You need Python 3.11 or later with `venv`, a running Docker engine and Docker
-Compose. Run these commands from the repository root.
+Start with the [HoloStark setup](../../README.md#start-with-the-keyboard). You also need a running Docker engine and Docker Compose. From the repository root, run
 
 ```bash
-bash scripts/setup_holostar.sh
-~/.local/share/holostar/venv/bin/python -m tools.holostar.server
+uv run holostark setup board
+uv run holostark run board
 ```
 
 The setup script creates a database password on first use and starts RethinkDB.
-It installs the Python environment, the event handler and the
-`~/.local/bin/holostar` command. Run it again to update them from your checkout.
+It installs the board extra, the event handler and the
+`~/.local/bin/holostar` command (`holostar.cmd` on Windows). Run it again to update them from your checkout.
 It leaves your Codex settings unchanged. The dashboard can receive voice events
 even before your first Codex session.
 
 ### systemd user service
 
-Stop the foreground server before starting the service. The installer detects
+On Linux or WSL with systemd, stop the foreground server before starting the service. The installer detects
 the repository root and writes it into the local unit file. Save any manual
 edits to that file before replacing it.
 
 ```bash
-python3 scripts/install_services.py holostar
+uv run holostark service board
 systemctl --user daemon-reload
 systemctl --user start holostar
 systemctl --user status holostar
@@ -141,5 +140,5 @@ and **Agent** events work independently of hook approvals.
 ## Tests
 
 ```sh
-~/.local/share/holostar/venv/bin/python -B -m unittest discover -s tools/holostar -v
+uv run --locked --group dev python -m pytest -q tools/holostar
 ```

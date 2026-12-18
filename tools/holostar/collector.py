@@ -8,7 +8,7 @@ import time
 import tomllib
 
 HERE = Path(__file__).resolve().parent
-PROJECT = HERE.parents[1]
+PROJECT = Path(os.environ.get("HOLOSTARK_HOME") or HERE.parents[1])
 HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser().resolve()
 LIVE = {"running", "starting"}
 TERMINAL = {"completed", "failed", "interrupted"}
@@ -92,7 +92,7 @@ def read_turns(db, thread, roles, now):
 def snapshot(home, project, selected=None):
     now = int(time.time() * 1000)
     config_path = home / "config.toml"
-    config = tomllib.loads(config_path.read_text()) if config_path.is_file() else {}
+    config = tomllib.loads(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
     limit = config.get("agents", {}).get("max_concurrent_threads_per_session")
     if not all((home / name).is_file() for name in ("state_5.sqlite", "thread_history_1.sqlite")):
         # Voice telemetry also works before the first local CLI conversation.

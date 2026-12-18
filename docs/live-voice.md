@@ -11,33 +11,40 @@ The interface and enrollment prompts are currently in Russian. During enrollment
 
 ## Install the microphone dependencies
 
-Start with the [console setup](../README.md#start-with-the-keyboard). In the same Python environment, install compatible CPU builds of `torch` and `torchaudio`, plus `onnxruntime`. Use `VOICE_PYTHON` to select that interpreter when starting the console.
+Start with the [console setup](../README.md#start-with-the-keyboard). Install Git, CMake and a C++ toolchain. From the repository root, run
 
-Streaming recognition requires a local [audio.cpp](https://github.com/0xShug0/audio.cpp) source tree with GigaAM v4 support. From the repository root, build the CPU library separately from the Drama 3 server.
-
-```bash
-scripts/setup_live_gigaam.sh
+```sh
+uv run holostark setup mic
 ```
 
-The first build uses `.models/audio.cpp/src` from the [Drama 3 installer](drama3.md). To use another checkout, set `AUDIOCPP_SRC` to its source directory. Subsequent builds reuse the source directory in the CMake cache unless you override it.
+This installs the `mic` extra, builds the CPU recognizer and downloads the three models below. The installer verifies each model's SHA-256 checksum and preserves existing files on a mismatch. This setup works independently of Drama 3. The first build fetches a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout if necessary. Set `AUDIOCPP_SRC` to use your own checkout with GigaAM v4 support. Subsequent builds reuse the CMake source directory.
 
-Place the following files at the listed paths relative to the repository root.
+For manual model management, add `--no-download` and place the files at the following paths under the [workspace](../README.md#python-environments).
 
 | Source | Destination |
 |---|---|
 | [GigaAM v4 GGUF](https://huggingface.co/amx-community/GigaAM-v4-GGUF) | `.models/speaker-probe/gigaam-v4-rnnt-q8_0.gguf` |
 | `voxceleb_resnet34_LM.onnx` from [WeSpeaker ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/tree/f0c48c298fd835726c27956a5d617bad7115627e) | `.models/Wespeaker--resnet34/model.onnx` |
 | `silero_vad_v6.onnx` from faster-whisper 1.2.1 | `.models/speaker-probe/silero_vad_v6.onnx` |
-| `libspeexdsp.so.1` from `libspeexdsp1`, needed only for Windows capture | `.models/speaker-probe/libspeexdsp.so.1` |
 
-For Windows capture, run `scripts/setup_voice_capture.sh` from WSL. The script uses `py.exe` to install PyAudioWPatch, NumPy and soxr in your Windows local application data directory. It lists the available devices without recording audio.
+### Optional WASAPI capture
 
-## Start the console in WSL
+For Windows playback audio, run `uv run holostark setup capture`. In WSL this uses `py.exe` and `wslpath` to install PyAudioWPatch, NumPy and soxr into an isolated folder under Windows local application data. On native Windows the same packages come from the `capture` extra in the active environment. The command lists the available devices without recording audio.
 
-If the keyboard-only server is still running, stop it first. Start a new session from the repository root with `HOLOSTARK_MIC` unset. The example uses the virtual environment from the console setup.
+For echo cancellation, put SpeexDSP under `.models/speaker-probe/`. Use `libspeexdsp.so.1` from `libspeexdsp1` in WSL or `libspeexdsp.dll` on native Windows. Browser capture remains available without this library.
+
+## Start the console
+
+Stop any keyboard-only server first. Start the console without `--no-mic` and leave `HOLOSTARK_MIC` unset.
+
+```sh
+uv run holostark run
+```
+
+On Linux or WSL, you can also run the console in a detached tmux session.
 
 ```bash
-tmux new-session -d -s jarvis-live 'exec env -u HOLOSTARK_MIC VOICE_PYTHON="$PWD/.venv/bin/python" bash scripts/run_holostark.sh'
+tmux new-session -d -s jarvis-live 'exec uv run holostark run'
 ```
 
 Once the server is ready, check its status.
@@ -97,5 +104,5 @@ curl -fsS http://127.0.0.1:8095/v1/audio/speech -H 'Content-Type: application/js
 After installing the [test dependencies](../README.md#tests), run the microphone and profile tests with fixtures. These tests do not record from your microphone.
 
 ```bash
-.venv/bin/python -m pytest -q tests/test_live_voice.py tests/test_live_gigaam.py tests/test_voice_profile.py
+uv run --locked --group dev python -m pytest -q tests/test_live_voice.py tests/test_live_gigaam.py tests/test_voice_profile.py
 ```

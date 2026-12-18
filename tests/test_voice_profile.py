@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 
 import numpy as np
@@ -44,7 +45,8 @@ def test_private_profile_roundtrip_and_reset(ready):
     p = ready
     assert isinstance(p, vp.ISpeakerProfile)
     assert p.status()["count"] == 3 and p.status()["ready"]
-    assert stat.S_IMODE(p.path.stat().st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE(p.path.stat().st_mode) == 0o600
     assert set(json.loads(p.path.read_text())) == {"vectors", "threshold", "encoder"}
     auto = p.status()["auto_threshold"]
     assert 0.35 <= auto <= 0.52

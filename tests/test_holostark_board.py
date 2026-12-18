@@ -85,7 +85,12 @@ def test_project_history_only_merged_with_compatibility_symlink(tmp_path, monkey
                  main=[{"project": old}], runs=[{"project": new}, {"project": "other"}])
     store.preserve_project_history(frame, project)
     assert frame["default"] == new
-    legacy.symlink_to(project, target_is_directory=True)
+    try:
+        legacy.symlink_to(project, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("This Windows account cannot create directory symlinks")
+        raise
     store.preserve_project_history(frame, project)
     assert frame["default"] == old and frame["projects"] == {old: "holostark"}
     assert frame["runs"] == [{"project": old}, {"project": "other"}]

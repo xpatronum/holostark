@@ -4,7 +4,8 @@ Description=HoloStar local Codex telemetry and dashboard
 [Service]
 Type=simple
 WorkingDirectory=@PROJECT_ROOT@
-ExecStart=%h/.local/share/holostar/venv/bin/python -B -m tools.holostar.server --port 8094
+Environment="HOLOSTARK_HOME=@HOME@"
+ExecStart=":@PYTHON@" -m src.holostark run board
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

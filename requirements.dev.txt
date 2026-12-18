@@ -1,4 +1,0 @@
--r requirements.holostark.txt
-pytest>=8,<10
-soundfile>=0.12,<1
--r tools/holostar/requirements.txt

@@ -2,25 +2,15 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import json
-from pathlib import Path
-import shutil
 import subprocess
 
 from fastapi import WebSocketDisconnect
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def windows_command():
-    helper = ROOT / "scripts/voice_windows_capture.py"
-    if not helper.is_file() or not shutil.which("py.exe") or not shutil.which("wslpath"):
-        return None
-    winpath = subprocess.check_output(["wslpath", "-w", str(helper)], text=True).strip()
-    return ["py.exe", "-3", "-I", "-B", "-u", winpath]
+from src.holostark.launcher.capture import speex_library, windows_command as windows_command
 
 
 def endpoints(command):
-    if command:
+    if command and speex_library().is_file():
         try:
             return json.loads(subprocess.check_output([*command, "--list"], timeout=8,
                                                       stderr=subprocess.DEVNULL))

@@ -2,8 +2,6 @@
 
 import asyncio
 from contextlib import aclosing
-import os
-from pathlib import Path
 import sys
 
 import pytest
@@ -26,11 +24,8 @@ def cli(tmp_path, monkeypatch):
     wrapper = tmp_path / "fake-codex"
     monkeypatch.setenv("HOLOSTARK_CODEX_BIN", str(wrapper))
     monkeypatch.setenv("HOLOSTARK_CODEX_MODEL", "test-model")
-    marker = tmp_path / "pid"
-    monkeypatch.setenv("PID_PATH", str(marker))
-    wrapper.write_text(f"#!{sys.executable}\n" + r'''
+    wrapper.write_text(r'''
 import json, os, sys, time
-from pathlib import Path
 
 def read(method):
     msg = json.loads(input())
@@ -47,7 +42,6 @@ assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
 for f in ["shell_tool", "plugins", "apps", "hooks", "multi_agent"]:
     assert sys.argv[sys.argv.index(f)-1] == "--disable"
 assert "Вопрос?" not in str(sys.argv)
-Path(os.environ["PID_PATH"]).write_text(str(os.getpid()))
 read("initialize")
 send(id=1, result={})
 read("initialized")
@@ -88,14 +82,25 @@ else:
         notify("item/agentMessage/delta", itemId="b", delta="!")
     notify("item/completed", item={"id":"b", "type": "agentMessage", "text":"Привет!"})
     notify("turn/completed", turn={"status": "completed"})
-''')
-    wrapper.chmod(0o700)
-    return marker
+''', encoding="utf-8")
+    # Windows has no shebang support and POSIX shebangs split paths at spaces.
+    # Launch a real stdio child through this interpreter on every platform.
+    children = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def launch(binary, *args, **kwargs):
+        assert binary == str(wrapper)
+        child = await spawn(sys.executable, "-X", "utf8", binary, *args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    return children
 
 
-def assert_reaped(marker: Path):
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(marker.read_text()), 0)
+def assert_reaped(children):
+    assert len(children) == 1
+    assert children[0].returncode is not None
 
 
 @pytest.mark.anyio

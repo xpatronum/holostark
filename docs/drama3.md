@@ -6,12 +6,17 @@ and its transcript. This zero-shot workflow requires no training. HoloStark runs
 in a separate process and uses the [Drama 3](https://huggingface.co/fishaudio/drama-3)
 [GGUF with a Q8 backbone and Q4_K_S experts](https://huggingface.co/Jmica/Drama-3-GGUF).
 
-## First-time setup in WSL 2
+## Native build requirements
 
-Install Git, a C++ compiler, CMake, the CUDA Toolkit, Python with `venv`, and
-a version of pip that supports `--python`. The tested configuration uses
-CUDA 12.8, Python 3.12 and an RTX 5090 Laptop GPU. Run the commands below
-from the repository root.
+Start with the [console setup](../README.md#start-with-the-keyboard). Install Git, a C++ compiler and CMake. Use Visual Studio C++ Build Tools on Windows or Xcode Command Line Tools on macOS. Run all commands from the repository root.
+
+| Host | Automatic backend | Build requirements |
+|---|---|---|
+| Linux, WSL or Windows with a working NVIDIA driver | CUDA | CUDA Toolkit with `nvcc` on `PATH` or `CUDA_HOME` / `CUDA_PATH` set |
+| Apple Silicon | Metal | Apple toolchain with Metal support |
+| Other hosts | CPU | Enough system memory for the model and inference buffers |
+
+Use `uv run holostark doctor` to see the detected platform and `uv run holostark setup lab --dry-run` to preview a build. WSL is the tested environment for the full pipeline. Windows and macOS native builds depend on audio.cpp and the available Python wheels. CPU synthesis can be slow.
 
 ### Prepare a reference voice
 
@@ -30,25 +35,36 @@ per recording. Replace the sample text with an exact transcript of your audio.
 - All selected recordings must use the same language, either `english` or
   `russian`. To add pronunciation tests, create `validation.jsonl` with `audio`
   and `text` fields. Keep all WAV files inside the dataset directory.
-- Without overrides, Voice Lab reads `data/jarvis_ru/corpus_v1/train.jsonl`
-  and selects `0011,0012,0015`. For the single recording above, use the
-  environment variables in the next section.
+- A new installation uses `data/voice/train.jsonl` and reference `0011`.
+  Existing three-reference installations keep their previous dataset until
+  you create `data/voice` or set `DRAMA3_DATASET`.
 - To select a voice in the assistant, set `HOLOSTARK_DRAMA3_VOICE` in the
   console's environment. Otherwise the console uses the first ID in its own
   `DRAMA3_REFERENCES` variable or falls back to `0011`.
 
 ### Build and run Voice Lab
 
-The setup script builds the audio.cpp server and CLI, creates
-`.models/audio.cpp/venv`, downloads the 22.9 GiB GGUF file and verifies its
-SHA-256 checksum. It uses `python3` from `PATH` to create the environment.
-Set `DRAMA3_PYTHON` to choose another interpreter. The default CUDA architecture
-is `120`. If your GPU needs a different target, set `DRAMA3_CUDA_ARCH` before
-building. Free up GPU memory if another large model is running.
+The installer builds the pinned audio.cpp server and CLI, downloads the 22.9 GiB GGUF file and verifies its SHA-256 checksum. Use `--no-download` if you manage the weights separately and set `DRAMA3_MODEL` to your GGUF path.
 
-```bash
-scripts/setup_drama3.sh
-DRAMA3_DATASET="$PWD/data/voice" DRAMA3_REFERENCES=0011 scripts/run_drama3.sh
+```sh
+uv run holostark setup lab
+```
+
+By default, CUDA builds target the local GPU with CMake's `native` setting. Override this with `DRAMA3_CUDA_ARCH` if needed. Use `--backend cpu`, `--backend cuda` or `--backend metal` to select a build explicitly. The launcher checks the local CMake cache when starting Voice Lab. A runtime override via `DRAMA3_BACKEND` or `run lab --backend` must match a backend supported by the executable.
+
+For the single reference above, start Voice Lab from any supported shell.
+
+```sh
+uv run holostark run lab
+```
+
+To use another directory or more references, set `DRAMA3_DATASET` and
+`DRAMA3_REFERENCES` before launch. For example, in PowerShell you can use
+
+```powershell
+$env:DRAMA3_DATASET = "$PWD/data/custom"
+$env:DRAMA3_REFERENCES = "0011,0012"
+uv run holostark run lab
 ```
 
 Open [Voice Lab](http://127.0.0.1:8095/), select a reference, enter a phrase
@@ -60,22 +76,22 @@ Use `?job={id}` to reopen a comparison.
 
 ### systemd user service
 
-After running `scripts/setup_drama3.sh`, stop any manually started instance.
+On Linux or WSL with systemd, stop any foreground instance after setup.
 The installer detects the repository root and writes it to the local user
 unit. Save any manual changes to an existing unit before replacing it.
 
 ```bash
-python3 scripts/install_services.py holostark-drama3
+uv run holostark service lab
 systemctl --user daemon-reload
 ```
 
-For the sample dataset, run `systemctl --user edit holostark-drama3` and
-save the following override in the editor.
+For a custom dataset, run `systemctl --user edit holostark-drama3` and
+adapt this override to your recordings. The default example needs no override.
 
 ```ini
 [Service]
-Environment=DRAMA3_DATASET=data/voice
-Environment=DRAMA3_REFERENCES=0011
+Environment=DRAMA3_DATASET=data/custom
+Environment=DRAMA3_REFERENCES=0011,0012
 ```
 
 Start the service, check its health and inspect recent logs.
@@ -97,13 +113,10 @@ Voice Lab uses Whisper on the CPU only for pronunciation checks. Word error
 rate (WER) and character error rate (CER) measure how closely the transcript
 matches the requested text. Listen to the samples to judge voice similarity.
 
-If you do not already have the local Whisper weights, download them and
-restart Voice Lab.
+Install the evaluation extra and download the pinned Whisper weights, then restart Voice Lab. Add `--no-download` if you already have the weights at `.models/ASR--faster-whisper-large-v3` or in `DRAMA3_ASR_PATH`.
 
-```bash
-.models/audio.cpp/venv/bin/hf download Systran/faster-whisper-large-v3 \
-  --revision edaa852ec7e145841d8ffdb056a99866b5f0a478 \
-  --local-dir .models/ASR--faster-whisper-large-v3
+```sh
+uv run holostark setup evaluation
 ```
 
 ## API
@@ -158,6 +171,4 @@ curl -NfsS http://127.0.0.1:18095/v1/audio/speech \
 ## Runtime settings
 
 Both servers bind to `127.0.0.1`. Set `DRAMA3_PORT` for Voice Lab and
-`DRAMA3_NATIVE_PORT` for audio.cpp. By default, audio.cpp places the experts
-from 22 of the 40 layers on the CPU. If you run out of GPU memory, increase
-`DRAMA3_CPU_LAYERS` up to 40 and restart the service.
+`DRAMA3_NATIVE_PORT` for audio.cpp. The default number of expert layers placed on the CPU is 22 for CUDA, 0 for Metal and 40 for CPU. If you run out of GPU memory, increase `DRAMA3_CPU_LAYERS` up to 40 and restart the service.

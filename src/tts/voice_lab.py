@@ -4,6 +4,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from importlib.util import find_spec
 import json
 import logging
 from pathlib import Path
@@ -17,12 +18,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.holostark.launcher.platform import ROOT as PROJECT_ROOT
 from src.tts.evaluation import aggregate, error_rates
 from src.tts.mask import IVoiceEngine
 from src.tts.pauses import parse_pauses
 
 LOGGER = logging.getLogger(__name__)
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def validate_text(text: str) -> str:
@@ -79,7 +80,7 @@ def evaluation_prompts(dataset, language):
     prompts = {}
     manifest = dataset / "validation.jsonl"
     if manifest.is_file():
-        for index, line in enumerate(manifest.read_text().splitlines()):
+        for index, line in enumerate(manifest.read_text(encoding="utf-8").splitlines()):
             if not line.strip():
                 continue
             row = json.loads(line)
@@ -116,20 +117,20 @@ class JobManager:
         for path in sorted(settings.output.glob("*.json")):
             if not re.fullmatch(r"[0-9a-f]{32}", path.stem):
                 continue
-            row = json.loads(path.read_text())
+            row = json.loads(path.read_text(encoding="utf-8"))
             if row["status"] in {"queued", "running"}:
                 row.update(status="interrupted", message="Service restarted before completion")
             self.jobs[row["id"]] = row
         ratings = settings.output / "ratings.jsonl"
         if ratings.is_file():
-            for line in ratings.read_text().splitlines():
+            for line in ratings.read_text(encoding="utf-8").splitlines():
                 row = json.loads(line)
                 self.ratings[(row["job_id"], row["index"])] = row
 
     def save(self, job):
         target = self.settings.output / f"{job['id']}.json"
         temporary = target.with_suffix(".tmp")
-        temporary.write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n")
+        temporary.write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(target)
 
     def submit(self, request):
@@ -240,7 +241,7 @@ class JobManager:
             raise HTTPException(404, "No generated audio for this result")
         row = {**rating.model_dump(), "created_at": datetime.now(timezone.utc).isoformat()}
         with self.lock:
-            with (self.settings.output / "ratings.jsonl").open("a") as target:
+            with (self.settings.output / "ratings.jsonl").open("a", encoding="utf-8") as target:
                 target.write(json.dumps(row, ensure_ascii=False) + "\n")
             self.ratings[(rating.job_id, rating.index)] = row
         return row
@@ -276,7 +277,8 @@ def create_lab(settings_factory, engine_factory, discover, title):
         checkpoints = [{"id": row["id"], **row["metadata"]} for row in manager.checkpoints.values()]
         prompts = [{k: v for k, v in row.items() if k != "path"} for row in manager.prompts.values()]
         return {"checkpoints": checkpoints, "default_checkpoint": manager.default, "prompts": prompts,
-                "asr_available": (manager.settings.asr_path / "model.bin").is_file(),
+                "asr_available": ((manager.settings.asr_path / "model.bin").is_file()
+                                  and all(find_spec(name) for name in ("faster_whisper", "scipy"))),
                 "asr_model": manager.settings.asr_model,
                 "model_size": manager.checkpoints[manager.default]['metadata']['model_size'],
                 "supports_instruct": manager.checkpoints[manager.default]['metadata']['supports_instruct'],

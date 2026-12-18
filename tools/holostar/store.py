@@ -23,7 +23,7 @@ last_sync = 0
 
 
 def connect():
-    secret = DB_CONFIG.read_text().strip().removeprefix("initial-password=")
+    secret = DB_CONFIG.read_text(encoding="utf-8").strip().removeprefix("initial-password=")
     return r.connect(host="127.0.0.1", port=28015, db=DB, password=secret, timeout=2)
 
 

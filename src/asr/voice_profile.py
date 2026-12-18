@@ -9,10 +9,11 @@ from threading import RLock
 
 import numpy as np
 
+from src.holostark.launcher.platform import ROOT
 from .mask import ISpeakerProfile, ProfileStatus, Samples, Verification
 from .speaker import ENCODER_SHA256, SpeakerEncoder
 
-MODEL = Path(__file__).resolve().parents[2] / ".models/Wespeaker--resnet34/model.onnx"
+MODEL = ROOT / ".models/Wespeaker--resnet34/model.onnx"
 RATE = 16000
 REQUIRED = 3
 MAX_SAMPLES = 8

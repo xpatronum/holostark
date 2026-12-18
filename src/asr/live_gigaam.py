@@ -3,17 +3,17 @@
 import ctypes as ct
 from contextlib import ExitStack
 import os
-from pathlib import Path
 import weakref
 
 import numpy as np
 
+from src.holostark.launcher.native import mic_library
+from src.holostark.launcher.platform import ROOT, system_name
 from .mask import IRecognitionProvider, Samples
 
 
-ROOT = Path(__file__).resolve().parents[2] / ".models/speaker-probe"
-LIBRARY = ROOT / "live/bin/libaudiocpp.so"
-WEIGHTS = ROOT / "gigaam-v4-rnnt-q8_0.gguf"
+LIBRARY = mic_library(system_name())
+WEIGHTS = ROOT / ".models/speaker-probe/gigaam-v4-rnnt-q8_0.gguf"
 RATE = 16000
 _NOT_AVAILABLE = 7  # No new partial transcript in this event.
 
@@ -24,7 +24,7 @@ class _Backend(ct.Structure):
 
 def _load():
     if not LIBRARY.exists():
-        raise FileNotFoundError("Соберите audio.cpp через scripts/setup_live_gigaam.sh")
+        raise FileNotFoundError("Соберите audio.cpp через holostark setup mic")
     lib = ct.CDLL(str(LIBRARY))
     handle = ct.c_void_p
     out = ct.POINTER(handle)

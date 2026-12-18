@@ -1,6 +1,6 @@
-"""Fish Audio Drama 3 Voice Lab backed by one local audio.cpp CUDA server."""
+"""Fish Audio Drama 3 Voice Lab backed by one local audio.cpp server."""
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.client import HTTPConnection
 from io import BytesIO
 import json
@@ -8,19 +8,39 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
+from threading import Thread
 import time
 import wave
 
 from fastapi import HTTPException
 
+from src.holostark.launcher.native import MODEL_PATH, lab_server
+from src.holostark.launcher.platform import detect_host, system_name
 from src.tts.evaluation import error_rates
 from src.tts.mask import IVoiceEngine
 from src.tts.pauses import parse_pauses, render_pauses
 from src.tts.voice_lab import PROJECT_ROOT, create_lab, evaluation_prompts, validate_text
 
-GGUF = "drama-3-backbone-8bit-experts-Q4_K_S.gguf"
-SERVER = PROJECT_ROOT / ".models/audio.cpp/build/bin/audiocpp_server"
+SERVER = lab_server(system_name())
 HOST = "127.0.0.1"
+
+
+def _relay_cuda_logs(stderr):
+    """Keep native diagnostics while suppressing per-token GGML graph messages."""
+    with stderr:
+        for line in stderr:
+            if line.startswith(b"CUDA Graph id ") and line.rstrip().endswith(b" reused"):
+                continue
+            if not line.startswith(b"ggml_backend_cuda_graph_compute: CUDA graph warmup complete"):
+                sys.stderr.write(line.decode("utf-8", errors="replace"))
+
+
+def _device() -> str:
+    backend = os.getenv("DRAMA3_BACKEND") or detect_host().backend
+    if backend not in ("cpu", "metal", "cuda"):
+        raise ValueError("DRAMA3_BACKEND must be cpu, metal or cuda")
+    return "cuda:0" if backend == "cuda" else backend
 
 
 @dataclass
@@ -29,8 +49,8 @@ class Settings:
     dataset: Path
     output: Path
     asr_path: Path
-    references: tuple[str, ...] = ("0011", "0012", "0015")
-    device: str = "cuda:0"
+    references: tuple[str, ...] = ("0011",)
+    device: str = field(default_factory=_device)
     asr_device: str = "cpu"
     asr_model: str = "Systran/faster-whisper-large-v3"
     asr_revision: str = "edaa852ec7e145841d8ffdb056a99866b5f0a478"
@@ -48,15 +68,25 @@ class Settings:
         def path(name, default):
             return Path(os.getenv(name, str(PROJECT_ROOT / default))).expanduser().resolve()
 
+        device = _device()
+        layers = {"cpu": "40", "metal": "0", "cuda:0": "22"}
+        dataset = path("DRAMA3_DATASET", "data/voice")
+        references = "0011"
+        # Preserve the original three-reference lab on existing checkouts.
+        legacy = PROJECT_ROOT / "data/jarvis_ru/corpus_v1"
+        if not os.getenv("DRAMA3_DATASET") and not dataset.exists() and (legacy / "train.jsonl").is_file():
+            dataset = legacy
+            references = "0011,0012,0015"
         return cls(
-            model=path("DRAMA3_MODEL", f".models/Jmica--Drama-3-GGUF/{GGUF}"),
-            dataset=path("DRAMA3_DATASET", "data/jarvis_ru/corpus_v1"),
+            device=device,
+            model=path("DRAMA3_MODEL", MODEL_PATH),
+            dataset=dataset,
             output=path("DRAMA3_OUTPUT", "outputs/fish/drama3"),
             asr_path=path("DRAMA3_ASR_PATH", ".models/ASR--faster-whisper-large-v3"),
-            references=tuple(k.strip() for k in os.getenv("DRAMA3_REFERENCES", "0011,0012,0015").split(",")),
+            references=tuple(k.strip() for k in os.getenv("DRAMA3_REFERENCES", references).split(",")),
             executable=path("AUDIOCPP_SERVER", SERVER),
             port=int(os.getenv("DRAMA3_NATIVE_PORT", "18095")),
-            cpu_layers=int(os.getenv("DRAMA3_CPU_LAYERS", "22")),
+            cpu_layers=int(os.getenv("DRAMA3_CPU_LAYERS", layers[device])),
         )
 
     @staticmethod
@@ -116,10 +146,11 @@ def discover(settings):
 def native_config(settings, refs):
     if not 0 <= settings.cpu_layers <= 40 or not 1 <= settings.port <= 65535:
         raise ValueError("Invalid Drama 3 CPU expert layer count or native port")
+    backend = settings.device.partition(":")[0]
     presets = {key: {"voice_ref": str(row["path"]), "reference_text": row["metadata"]["reference_text"]}
                for key, row in refs.items()}
     return {
-        "host": HOST, "port": settings.port, "backend": "cuda", "device": 0, "threads": 8,
+        "host": HOST, "port": settings.port, "backend": backend, "device": 0, "threads": 8,
         "max_loaded_models": 1, "lazy_load": True, "idle_unload_ms": 600000,
         "log_request_body": False, "ui": False,
         "models": [{
@@ -130,7 +161,7 @@ def native_config(settings, refs):
                 "moe_cpu_expert_layers": settings.cpu_layers,
                 "moe_cpu_expert_mmap": True,
                 "fish_drama3.context_length": 2048,
-                "fish_drama3.perf_mode": "cuda_perf",
+                "fish_drama3.perf_mode": "cuda_perf" if backend == "cuda" else "off",
                 "fish_drama3.codec_encoder_chunk_samples": 65536,
                 "fish_drama3.reference_cache_dir": str(settings.output / "cache"),
             },
@@ -176,7 +207,7 @@ class DramaEngine(IVoiceEngine):
         if self.process is None or self.process.poll() is not None:
             settings = self.settings
             if not settings.model.is_file() or not settings.executable.is_file():
-                raise FileNotFoundError("Run scripts/setup_drama3.sh to build audio.cpp and download Drama 3")
+                raise FileNotFoundError("Run holostark setup lab to build audio.cpp and download Drama 3")
             config = native_config(settings, self.checkpoints)
             with socket.socket() as check:
                 check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -184,7 +215,10 @@ class DramaEngine(IVoiceEngine):
             config_path = settings.output / "audio.cpp.json"
             config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
             self.process = subprocess.Popen(
-                [str(settings.executable), "--config", str(config_path), "--no-ui"], cwd=settings.output)
+                [str(settings.executable), "--config", str(config_path), "--no-ui"], cwd=settings.output,
+                stderr=subprocess.PIPE if settings.device.startswith("cuda") else None)
+            if self.process.stderr is not None:
+                Thread(target=_relay_cuda_logs, args=(self.process.stderr,), daemon=True).start()
             try:
                 while self.process.poll() is None:
                     if time.perf_counter() - t > 120:

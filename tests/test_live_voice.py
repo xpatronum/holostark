@@ -96,7 +96,7 @@ def test_windows_pipe_closes_on_interruption():
     async def check():
         cmd = [sys.executable, "-c", "import sys; print('ok',flush=True);sys.stdin.buffer.read()"]
         async with capture(cmd) as stream:
-            assert await stream.readline() == b"ok\n"
+            assert await stream.readline() in (b"ok\n", b"ok\r\n")
         assert stream.at_eof()
     asyncio.run(check())
 

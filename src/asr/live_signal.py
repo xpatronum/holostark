@@ -4,15 +4,17 @@ from collections import deque
 from collections.abc import Callable
 import ctypes as ct
 from difflib import SequenceMatcher
-from pathlib import Path
 import re
 
 import numpy as np
 
+from src.holostark.launcher.capture import speex_library
+from src.holostark.launcher.platform import ROOT
+
 from .live_gigaam import GigaAM
 from .mask import IRecognitionProvider, ISpeakerProfile
 
-MODELS = Path(__file__).resolve().parents[2] / ".models/speaker-probe"
+MODELS = ROOT / ".models/speaker-probe"
 RATE = 16000
 FRAME = 512
 PHRASES = [
@@ -48,7 +50,7 @@ class Echo:
     """Process aligned mic and render frames in 10 ms blocks. Keep state between phrases."""
 
     def __init__(self):
-        lib = self.lib = ct.CDLL(str(MODELS / "libspeexdsp.so.1"))
+        lib = self.lib = ct.CDLL(str(speex_library()))
         ptr = ct.c_void_p
         lib.speex_echo_state_init.argtypes = [ct.c_int, ct.c_int]
         lib.speex_echo_state_init.restype = ptr

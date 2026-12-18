@@ -20,12 +20,12 @@ from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
 from src.holostark.board import VoiceEvents, install_board
 from src.holostark.registry import build_registry
+from src.holostark.launcher.platform import PROJECT, ROOT
 from src.holostark.mask import IEventSink, IRegistry
 from src.holostark.transport import install_dialogue
 
-ROOT = Path(__file__).resolve().parents[2]
-UI = ROOT / "src/asr/live_ui"
-CONSOLE = ROOT / "src/holostark/ui"
+UI = PROJECT / "src/asr/live_ui"
+CONSOLE = PROJECT / "src/holostark/ui"
 OUTPUT = ROOT / "outputs/live_voice"
 LIMITS = {"enroll": 25, "listen": 120, "noise": 20}
 log = logging.getLogger("uvicorn.error")
@@ -87,11 +87,11 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @app.get("/")
     def console():
-        return HTMLResponse((CONSOLE / "index.html").read_text().replace("VOICE_TOKEN", token))
+        return HTMLResponse((CONSOLE / "index.html").read_text(encoding="utf-8").replace("VOICE_TOKEN", token))
 
     @app.get("/profile")
     def page():
-        return HTMLResponse((UI / "index.html").read_text().replace("VOICE_TOKEN", token))
+        return HTMLResponse((UI / "index.html").read_text(encoding="utf-8").replace("VOICE_TOKEN", token))
 
     @app.get("/assets/{name}")
     def asset(name: str):

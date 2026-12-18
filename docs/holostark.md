@@ -25,11 +25,11 @@ A new request cancels the previous turn. Cancellation closes the provider stream
 
 ## Configuration
 
-Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md), [microphone input](live-voice.md) and [HoloStar](../tools/holostar/README.md).
+Run `uv run holostark doctor` to inspect the host. The launcher uses its own Python environment for every server. Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md), [microphone input](live-voice.md) and [HoloStar](../tools/holostar/README.md).
 
 | Variable | Purpose and default |
 |---|---|
-| `VOICE_PYTHON` | The launcher checks this interpreter first, then the active virtual environment, then `python3` on `PATH`. |
+| `HOLOSTARK_HOME` | Workspace for models, data and output. Defaults to the checkout for editable installs and a per-user data directory for wheels. |
 | `LIVE_VOICE_PORT` | Console port. Defaults to `8097`. |
 | `HOLOSTARK_MIC` | Set to `off` to skip microphone models. The default is `auto`. |
 | `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Codex executable, model and reasoning effort. Defaults to `codex`, the CLI's configured model and `low`. |
@@ -65,7 +65,7 @@ def register(registry: IRegistry) -> None:
 Start the console with the plugin enabled, then reload the page and select **Drama 3 · 0012** in the speech output menu.
 
 ```bash
-HOLOSTARK_PLUGINS=local_voice bash scripts/run_holostark.sh
+HOLOSTARK_PLUGINS=local_voice uv run holostark run
 ```
 
 A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The registry reserves `off` for disabling speech. Only load trusted modules. Both the import and the factory run inside the server process.

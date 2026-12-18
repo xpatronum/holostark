@@ -19,7 +19,7 @@ def settings(tmp_path):
                                 "language": "russian", "speaker": "jarvis_ru"}))
     (tmp_path / "train.jsonl").write_text("\n".join(rows))
     return Settings(tmp_path / "test.gguf", tmp_path, tmp_path / "out", tmp_path / "asr",
-                    references=("0012", "0011"))
+                    references=("0012", "0011"), device="cuda:0")
 
 
 def test_native_config(settings):
@@ -32,6 +32,7 @@ def test_native_config(settings):
     assert list(model["voice_presets"]) == ["0012", "0011"]
     assert model["voice_presets"]["0011"]["reference_text"] == "Образец 0011."
     assert model["session_options"]["moe_cpu_expert_layers"] == settings.cpu_layers
+    assert model["session_options"]["fish_drama3.perf_mode"] == "cuda_perf"
     settings.cpu_layers = 41
     with pytest.raises(ValueError):
         native_config(settings, refs)

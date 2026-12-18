@@ -1,0 +1,254 @@
+"""One entry point for the console, native runtimes and optional services."""
+import argparse
+from importlib.util import find_spec
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from . import capture, models, native, services
+from .platform import Host, PROJECT, ROOT, detect_host
+
+
+# Import probes only. Package names, versions and platform markers live in pyproject.toml.
+FEATURES = {
+    "lab": ("soundfile", "huggingface_hub"),
+    "mic": ("torch", "torchaudio", "onnxruntime"),
+    "capture": ("pyaudiowpatch", "soxr"),
+    "evaluation": ("faster_whisper", "scipy"),
+    "board": ("rethinkdb",),
+}
+BACKENDS = ("cpu", "cuda", "metal")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="holostark", description="HoloStark voice assistant")
+    actions = parser.add_subparsers(dest="action")
+    doctor = actions.add_parser("doctor", help="inspect the host without installing or starting anything")
+    doctor.add_argument("--json", action="store_true")
+    setup = actions.add_parser("setup", help="prepare one or more optional features")
+    setup.add_argument("features", nargs="+", choices=("voice", *FEATURES),
+                       help="voice selects lab, mic and Windows capture when available")
+    setup.add_argument("--no-download", action="store_true", help="skip model weights, still install packages and build")
+    setup.add_argument("--dry-run", action="store_true", help="show the plan without changing the environment")
+    run = actions.add_parser("run", help="start a local server (default: console)")
+    run.add_argument("target", nargs="?", choices=("console", "lab", "board"), default="console")
+    run.add_argument("--no-mic", action="store_true", help="disable microphone models in the console")
+    run.add_argument("--port", type=int)
+    for command in (setup, run):
+        command.add_argument("--backend", choices=BACKENDS, help="override automatic backend selection for Voice Lab")
+    service = actions.add_parser("service", help="install systemd user services without enabling them")
+    service.add_argument("names", nargs="+", choices=services.TEMPLATES)
+    return parser
+
+
+def _backend(host: Host, override: str | None = None, *, runtime: bool = False) -> str:
+    name = override or os.getenv("DRAMA3_BACKEND")
+    if not name and runtime:
+        name = native.built_backend(host.system)
+    name = name or host.backend
+    if name not in BACKENDS:
+        raise ValueError("DRAMA3_BACKEND must be cpu, metal or cuda")
+    if name == "metal" and host.system != "macos":
+        raise ValueError("Metal requires macOS. Select cpu or cuda on this host.")
+    return name
+
+
+def _missing(feature: str, host: Host) -> list[str]:
+    if feature == "capture" and host.system == "wsl":
+        return []  # The Windows interpreter has its own inventory.
+    return [name for name in FEATURES[feature] if find_spec(name) is None]
+
+
+def _require(features: list[str], host: Host) -> None:
+    missing = [name for feature in features for name in _missing(feature, host)]
+    if missing:
+        extras = ",".join(features)
+        raise RuntimeError(f"Missing {', '.join(missing)}. Run 'uv run holostark setup {' '.join(features)}' "
+                           f"from the checkout or install '.[{extras}]' in this Python environment.")
+
+
+def _sync(features: list[str], host: Host) -> None:
+    # Let uv handle its own project environment. Never change a system or foreign venv.
+    managed = Path(os.getenv("UV_PROJECT_ENVIRONMENT", ".venv"))
+    in_project = (PROJECT / managed).resolve() == Path(sys.prefix).resolve()
+    if in_project and sys.prefix != sys.base_prefix and (PROJECT / "uv.lock").is_file() and shutil.which("uv"):
+        cmd = ["uv", "sync", "--locked", "--inexact"]
+        for feature in features:
+            cmd.extend(["--extra", feature])
+        subprocess.run(cmd, check=True, cwd=PROJECT)
+    _require(features, host)
+
+
+def _doctor(host: Host, as_json: bool) -> None:
+    data = {
+        "platform": host.system,
+        "architecture": host.machine,
+        "python": sys.executable,
+        "workspace": str(ROOT),
+        "backend": _backend(host, runtime=True),
+        "build_backend": _backend(host),
+        "cuda_toolkit": str(host.cuda_root) if host.cuda_root else None,
+        "systemd": host.systemd,
+        "codex": shutil.which(os.getenv("HOLOSTARK_CODEX_BIN") or "codex"),
+        "cmake": shutil.which("cmake"),
+        "git": shutil.which("git"),
+        "docker": shutil.which("docker"),
+        "lab_server": Path(os.getenv("AUDIOCPP_SERVER", native.lab_server(host.system))).is_file(),
+        "lab_weights": Path(os.getenv("DRAMA3_MODEL", native.MODEL_PATH)).is_file(),
+        "mic_library": native.mic_library(host.system).is_file(),
+        "mic_weights": all((ROOT / ".models" / name).is_file() for name in models.MIC_FILES),
+        "capture": "WASAPI + browser" if capture.windows_command() and capture.speex_library().is_file() else "browser",
+        "missing_modules": {f: _missing(f, host) for f in FEATURES if f != "capture" or host.system == "windows"},
+    }
+    if as_json:
+        print(json.dumps(data, indent=2))
+    else:
+        for key, value in data.items():
+            if key != "missing_modules":
+                print(f"{key:16} {value if value is not None else 'not found'}")
+        for feature, missing in data["missing_modules"].items():
+            if missing:
+                print(f"setup {feature:10} missing {', '.join(missing)}")
+
+
+def _cuda_paths(host: Host) -> None:
+    if host.cuda_root:
+        os.environ["PATH"] = os.pathsep.join([str(host.cuda_root / "bin"), os.environ.get("PATH", "")])
+    if host.system in {"linux", "wsl"}:
+        dirs = [host.cuda_root / "lib64"] if host.cuda_root else []
+        if host.system == "wsl":
+            dirs.append(Path("/usr/lib/wsl/lib"))
+        paths = [str(d) for d in dirs if d.is_dir()]
+        if current := os.getenv("LD_LIBRARY_PATH"):
+            paths.append(current)
+        if paths:
+            os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
+
+
+def _features(requested: list[str], host: Host) -> list[str]:
+    """Expand the portable voice preset before checking prerequisites or syncing extras."""
+    if "voice" not in requested:
+        return list(dict.fromkeys(requested))
+    selected = ["lab", "mic"]
+    if host.system == "windows" or (host.system == "wsl" and capture.windows_command()):
+        selected.append("capture")
+    selected.extend(name for name in requested if name != "voice")
+    return list(dict.fromkeys(selected))
+
+
+def _setup(args, host: Host) -> None:
+    features = _features(args.features, host)
+    if args.backend and "lab" not in features:
+        raise ValueError("--backend only applies to lab")
+    backend = _backend(host, args.backend) if "lab" in features else None
+    if "capture" in features and host.system not in {"windows", "wsl"}:
+        raise ValueError("WASAPI requires Windows or WSL. Use 'holostark setup mic' and browser input here.")
+    if "capture" in features and host.system == "wsl" and not capture.windows_command():
+        raise ValueError("WSL capture needs py.exe, wslpath and Windows interop. Use browser input instead.")
+    print(f"{host.system} / {host.machine} | {ROOT}", flush=True)
+    for feature in features:
+        print(f"setup {feature}" + (f" ({backend})" if feature == "lab" else ""), flush=True)
+    if not args.no_download:
+        if backend:
+            print("Drama 3 weights: 22.9 GiB", flush=True)
+        if "mic" in features:
+            print("Microphone weights: GigaAM, WeSpeaker, Silero VAD", flush=True)
+        if "evaluation" in features:
+            print("Evaluation weights: Whisper large-v3", flush=True)
+    if args.dry_run:
+        return
+    if backend == "cuda":
+        _cuda_paths(host)
+        if not shutil.which("nvcc"):
+            raise RuntimeError("CUDA build needs nvcc. Set CUDA_HOME or use --backend cpu.")
+    tools = []
+    if backend or "mic" in features:
+        tools.append("cmake")
+        if backend or not os.getenv("AUDIOCPP_SRC"):
+            tools.append("git")
+    if "board" in features:
+        tools.append("docker")
+    for tool in tools:
+        if not shutil.which(tool):
+            raise RuntimeError(f"Install {tool} and make it available on PATH.")
+    _sync(features, host)
+    for feature in features:
+        if feature == "lab":
+            native.setup_lab(backend, download=not args.no_download)
+        elif feature == "mic":
+            native.setup_mic()
+            if not args.no_download:
+                models.mic_weights()
+        elif feature == "capture":
+            capture.setup_capture()
+        elif feature == "board":
+            services.setup_board()
+        elif feature == "evaluation" and not args.no_download:
+            models.whisper_weights()
+
+
+def _run(args, host: Host) -> None:
+    target = args.target
+    if args.no_mic and target != "console":
+        raise ValueError("--no-mic only applies to the console")
+    if args.backend and target != "lab":
+        raise ValueError("--backend only applies to lab")
+    if args.port is not None and not 1 <= args.port <= 65535:
+        raise ValueError("Port must be between 1 and 65535")
+    python = sys.executable
+    if target == "board":
+        _require(["board"], host)
+        cmd = [python, "-B", "-m", "tools.holostar.server", "--port", str(args.port or 8094)]
+    else:
+        if target == "lab":
+            _require(["lab"], host)
+            os.environ["DRAMA3_BACKEND"] = _backend(host, args.backend, runtime=True)
+            if os.environ["DRAMA3_BACKEND"] == "cuda":
+                _cuda_paths(host)
+            os.environ.setdefault("OMP_NUM_THREADS", "8")
+            app = "src.tts.drama3:app"
+            port = args.port or os.getenv("DRAMA3_PORT", "8095")
+            flags = []
+        else:
+            if args.no_mic:
+                os.environ["HOLOSTARK_MIC"] = "off"
+            os.environ.update(CUDA_VISIBLE_DEVICES="", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
+            os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), os.environ.get("PATH", "")])
+            app = "src.holostark.app:app"
+            port = args.port or os.getenv("LIVE_VOICE_PORT", "8097")
+            os.environ["LIVE_VOICE_PORT"] = str(port)
+            flags = ["--no-proxy-headers", "--ws", "auto", "--ws-max-size", "16384", "--ws-max-queue", "18"]
+        cmd = [python, "-B", "-m", "uvicorn", app, "--host", "127.0.0.1", "--port", str(port),
+               "--workers", "1", "--no-access-log", *flags]
+    os.environ["HOLOSTARK_HOME"] = str(ROOT)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    os.chdir(ROOT)
+    if host.system == "windows":
+        raise SystemExit(subprocess.call(cmd))
+    os.execv(python, cmd)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args((argv if argv is not None else sys.argv[1:]) or ["run"])
+    host = detect_host()
+    try:
+        if args.action == "doctor":
+            _doctor(host, args.json)
+        elif args.action == "setup":
+            _setup(args, host)
+        elif args.action == "service":
+            if not host.systemd:
+                raise RuntimeError("User services require Linux with systemd. Use 'holostark run' on this host.")
+            _require(args.names, host)
+            ROOT.mkdir(parents=True, exist_ok=True)
+            services.install_services(args.names)
+        else:
+            os.umask(0o077)
+            _run(args, host)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"holostark: {exc}\n")
+    return 0

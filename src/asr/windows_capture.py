@@ -1,8 +1,8 @@
-"""Windows-only WASAPI helper for a local WSL subprocess.
+"""WASAPI helper for Windows and WSL.
 
-Use py.exe -3 -I -B -u <Windows path to this script> with a dedicated stdin
-pipe. EOF (or a byte on that pipe) stops both inputs. stdout is raw PCM16LE
-16 kHz, interleaved mic and render reference, 320 pairs per write.
+Use a dedicated stdin pipe. EOF (or a byte on that pipe) stops both inputs.
+stdout is raw PCM16LE at 16 kHz with interleaved mic and render reference,
+320 pairs per write.
 """
 import argparse
 from collections import deque
@@ -14,9 +14,17 @@ import sys
 import threading
 import time
 
-if sys.platform == "win32":
-    sys.path.insert(0, str(Path(os.environ["LOCALAPPDATA"]) / "HoloStark" / "voice"
-                           / sys.implementation.cache_tag))
+# WSL starts py.exe with -I -S so only the isolated Windows target is visible.
+# Native Windows uses the caller's virtual environment with the capture extra.
+if sys.platform == "win32" and sys.flags.no_site:
+    target = Path(os.environ["LOCALAPPDATA"]) / "HoloStark" / "voice" / sys.implementation.cache_tag
+    if sys.argv[1:] == ["--inventory"]:
+        from importlib.metadata import distributions
+
+        installed = {pkg.name: pkg.version for pkg in distributions(path=[str(target)])}
+        print(json.dumps({"target": str(target), "installed": installed}))
+        sys.exit(0)
+    sys.path.insert(0, str(target))
 
 import numpy as np
 import soxr

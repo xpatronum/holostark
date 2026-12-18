@@ -4,7 +4,8 @@ Description=HoloStark Voice Lab with Fish Audio Drama 3 and audio.cpp
 [Service]
 Type=simple
 WorkingDirectory=@PROJECT_ROOT@
-ExecStart=bash scripts/run_drama3.sh
+Environment="HOLOSTARK_HOME=@HOME@"
+ExecStart=":@PYTHON@" -m src.holostark run lab
 KillMode=mixed
 TimeoutStopSec=45
 NoNewPrivileges=true

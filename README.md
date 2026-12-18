@@ -6,32 +6,72 @@ HoloStark is a voice assistant with streaming text and speech. Type a message or
 
 ## Start with the keyboard
 
-Use Python 3.11+ and a signed-in Codex CLI. Run these commands from the repository root in Linux or WSL.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and sign in to the Codex CLI. Run these commands from the repository root in a terminal or PowerShell. HoloStark requires Python 3.11 or later. Python 3.12 is the tested choice for the full voice stack.
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.holostark.txt
+```sh
+uv run --locked holostark doctor
 codex login status
-HOLOSTARK_MIC=off VOICE_PYTHON="$PWD/.venv/bin/python" bash scripts/run_holostark.sh
+uv run --locked holostark run --no-mic
 ```
 
-Open [the console](http://127.0.0.1:8097/). Keyboard mode starts with speech disabled. Type a message in English to try the assistant before loading any audio models.
+Open [the console](http://127.0.0.1:8097/) and type a message in English. The first command prepares a project environment from [uv.lock](uv.lock). Keyboard mode needs no model downloads, GPU, Docker, PyTorch or Whisper.
 
 The web interface and voice enrollment prompts are currently in Russian. The guides use English names for the controls.
 
+## Choose features
+
+For local speech input and output, use the same command on every platform. The `voice` preset selects Voice Lab and the microphone. It also sets up WASAPI on Windows or when Windows Python is reachable from WSL. The full setup includes a **22.9 GiB** model download.
+
+```sh
+uv run holostark setup voice --dry-run
+uv run holostark setup voice
+```
+
+For a smaller install, choose individual features below. `doctor --json` reports the OS, CPU architecture, selected backend, tool paths, installed models and missing Python modules. Add `--no-download` to skip model weights. A native build may still fetch source code.
+
+| Feature | Setup command | What it adds |
+|---|---|---|
+| [Voice Lab](docs/drama3.md) | `uv run holostark setup lab` | Builds the audio.cpp server and downloads 22.9 GiB of Drama 3 weights. Supply a reference WAV and transcript before starting. |
+| [Microphone](docs/live-voice.md) | `uv run holostark setup mic` | Builds the CPU recognizer and downloads GigaAM, WeSpeaker and Silero VAD. |
+| [Windows playback capture](docs/live-voice.md#choose-a-capture-mode) | `uv run holostark setup capture` | Adds WASAPI capture on Windows or WSL. Echo cancellation also needs SpeexDSP. |
+| [Pronunciation checks](docs/drama3.md#optional-pronunciation-checks) | `uv run holostark setup evaluation` | Adds CPU Whisper for Voice Lab. |
+| [HoloStar](tools/holostar/README.md) | `uv run holostark setup board` | Installs the hook helper and starts RethinkDB through Docker Compose. |
+
+Combine features in one command, for example `uv run holostark setup mic board`. Each setup keeps previously installed extras. To start a component, run one of these commands in its own terminal.
+
+```sh
+uv run holostark run
+uv run holostark run lab
+uv run holostark run board
+```
+
+The default command `uv run holostark` starts the console. For remote speech, set `HOLOSTARK_DRAMA3_BASE_URL` to an audio.cpp endpoint including `/v1`. You can skip the local Voice Lab setup in this case.
+
+### Platform selection
+
+The launcher detects Linux, WSL, Windows and macOS. Voice Lab selects CUDA when the NVIDIA driver reports a GPU, Metal on Apple Silicon and CPU otherwise. A CUDA build requires the CUDA Toolkit. Override the build with `uv run holostark setup lab --backend cpu`. The launcher remembers the backend from the local CMake build. Native builds require Git, CMake and a C++ toolchain. See [platform notes](docs/drama3.md#native-build-requirements).
+
+Browser input is the portable microphone option. Windows and WSL can also use WASAPI. On Apple Silicon the locked ONNX Runtime package for microphone input and evaluation requires macOS 14 or newer. Only Linux and WSL with systemd support the user service installer.
+
+### Python environments
+
+[pyproject.toml](pyproject.toml) defines the base dependencies and optional extras. [uv](https://docs.astral.sh/uv/concepts/projects/sync/) installs the selected extras into the project environment. The lockfile uses CPU builds of PyTorch on Linux and Windows for speaker verification. WSL installs the Windows helper dependencies into an isolated Windows directory.
+
+If you prefer pip, activate a Python virtual environment and run `python -m pip install -e .` for the console or `python -m pip install -e ".[lab,board]"` for specific extras. Run `holostark` directly in that environment. The CLI leaves external environments under your control. For microphone support with pip, install matching CPU builds of torch and torchaudio before adding the `mic` extra.
+
+Editable installs keep weights, profiles and generated audio under the checkout. Wheel installs use the user's local data directory. Set `HOLOSTARK_HOME` to select a different workspace.
+
 ## Enable voice
 
-1. Follow [Drama 3 setup](docs/drama3.md) to build audio.cpp, download the GGUF weights, supply a reference WAV with its transcript and start Voice Lab. A remote audio.cpp endpoint can also be configured with `HOLOSTARK_DRAMA3_BASE_URL`.
-2. Select **Drama 3** in the speech output menu, marked with a speaker icon. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
-3. For microphone input, follow the [GigaAM v4 and WeSpeaker setup guide](docs/live-voice.md). Restart without `HOLOSTARK_MIC=off`, then record three samples on the profile page. Start a request with “Jarvis”. A new request that matches your voice profile interrupts the previous answer. You can also press the stop button to cancel a turn.
-4. Optionally install [HoloStar](tools/holostar/README.md) to view Codex hooks, named agents and voice lifecycle events in RethinkDB.
+1. Start [Voice Lab](docs/drama3.md) or configure a remote endpoint. Select **Drama 3** in the speech output menu, marked with a speaker icon. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
+2. After [microphone setup](docs/live-voice.md), restart the console without `--no-mic` and record three samples on the profile page. Start a request with “Jarvis”. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
 
 ## Optional systemd user services
 
 After setting up [Voice Lab](docs/drama3.md#systemd-user-service) or [HoloStar](tools/holostar/README.md#systemd-user-service), pass whichever service names you need. The installer finds the checkout automatically.
 
 ```bash
-python3 scripts/install_services.py holostark-drama3 holostar
+uv run holostark service lab board
 systemctl --user daemon-reload
 ```
 
@@ -57,8 +97,7 @@ The console binds to loopback. Keep the ports private. Voice Lab stores synthesi
 ## Tests
 
 ```bash
-.venv/bin/python -m pip install -r requirements.dev.txt
-.venv/bin/python -m pytest -q tests tools/holostar
+uv run --locked --group dev python -m pytest -q
 ```
 
 Tests use mock providers. Optional local integration checks run when their CPU models and fixtures are available.
