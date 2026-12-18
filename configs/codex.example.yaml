@@ -1,0 +1,6 @@
+# The default when no config is supplied. Uses the local Codex CLI login.
+history_turns: 6
+harness:
+  type: codex
+  # model: your-codex-model
+  # effort: low

@@ -15,6 +15,8 @@ dependencies = [
     "httpx>=0.27,<1",
     "numpy>=1.26,<3",
     "packaging>=23",
+    "pydantic>=2.7,<3",
+    "pyyaml>=6,<7",
 ]
 
 [project.scripts]
@@ -48,9 +50,10 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.setuptools]
-packages = ["src.asr", "src.llm", "src.tts", "src.holostark", "src.holostark.launcher", "tools.holostar", "configs.tts"]
+packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "tools.holostar", "configs", "configs.tts"]
 
 [tool.setuptools.package-data]
+"configs" = ["*.example.yaml"]
 "src.asr" = ["live_ui/*"]
 "src.holostark" = ["ui/*"]
 "src.holostark.launcher" = ["*.cmake"]

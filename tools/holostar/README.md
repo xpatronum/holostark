@@ -100,7 +100,11 @@ in `~/.local/share/holostar/holostar/`.
 ### Voice events
 
 HoloStark sends an event when a response starts, finishes, fails or gets
-interrupted. Start HoloStar and make sure both services share the local inbox
+interrupted. Agent harnesses can also report `tool_started`, `tool_completed`,
+`subagent_started` and `approval_required`. The dashboard displays these events
+without granting approvals or recording tool names, arguments or results.
+
+Start HoloStar and make sure both services share the local inbox
 at `~/.local/state/holostar/inbox`. The collector writes these events to
 `holostar.events` with `source` set to `voice`. Each voice connection gets a
 random ID. Events contain no text or audio.

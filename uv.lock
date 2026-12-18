@@ -4,9 +4,9 @@ requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12' and ((python_full_version < '3.15' and platform_machine != 'aarch64' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_python_implementation != 'CPython' and sys_platform == 'linux') or sys_platform == 'win32') or python_full_version >= '3.15' and sys_platform == 'linux'",
     "python_full_version >= '3.12' and python_full_version < '3.15' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
+    "python_full_version >= '3.12' and sys_platform != 'linux' and sys_platform != 'win32'",
     "python_full_version < '3.12' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux') or sys_platform == 'win32')",
     "python_full_version < '3.12' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version >= '3.12' and sys_platform != 'linux' and sys_platform != 'win32'",
     "python_full_version < '3.12' and sys_platform != 'linux' and sys_platform != 'win32'",
 ]
 
@@ -482,6 +482,8 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "packaging" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
@@ -536,6 +538,8 @@ requires-dist = [
     { name = "onnxruntime", marker = "extra == 'mic'", specifier = ">=1.20,<2" },
     { name = "packaging", specifier = ">=23" },
     { name = "pyaudiowpatch", marker = "sys_platform == 'win32' and extra == 'capture'", specifier = "==0.2.12.9" },
+    { name = "pydantic", specifier = ">=2.7,<3" },
+    { name = "pyyaml", specifier = ">=6,<7" },
     { name = "rethinkdb", marker = "extra == 'board'", specifier = "==2.4.10.post1" },
     { name = "scipy", marker = "extra == 'evaluation'", specifier = ">=1.15,<2" },
     { name = "soundfile", marker = "extra == 'lab'", specifier = ">=0.13,<1" },

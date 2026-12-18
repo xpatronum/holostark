@@ -1,0 +1,10 @@
+# Sends the current message and recent conversation to OpenAI.
+history_turns: 6
+harness:
+  type: direct
+llm:
+  type: openai_compatible
+  base_url: https://api.openai.com/v1
+  model: gpt-4.1-mini
+  api_key: ${OPENAI_API_KEY}
+  max_tokens: 1024

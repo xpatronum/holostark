@@ -9,7 +9,7 @@ import signal
 import tempfile
 
 from src.holostark.errors import ProviderError
-from .mask import ITextProvider
+from .mask import AgentEvent, AgentRequest, ApprovalRequired, IAgentHarness, TextDelta, TurnCompleted
 
 
 _DISABLED = (
@@ -17,6 +17,10 @@ _DISABLED = (
     "multi_agent_v2", "image_generation", "view_image", "browser_use", "memories", "goals",
 )
 _FAILURE = "Codex CLI не ответил. Проверьте вход через codex login и доступность модели."
+
+
+class _ApprovalRequested(Exception):
+    """Unwind stdio and reap the child before reporting an approval event."""
 
 
 class _Rpc:
@@ -38,6 +42,8 @@ class _Rpc:
         event = json.loads(raw)
         if "id" in event and "method" in event:
             # Never grant an approval, answer a tool or supply credentials over RPC.
+            if str(event["method"]).endswith("/requestApproval"):
+                raise _ApprovalRequested
             raise ProviderError("Codex запросил действие. В голосовом режиме доступны только ответы.")
         if "error" in event:
             raise ProviderError(_FAILURE)
@@ -126,16 +132,16 @@ async def _close(process):
         await process.communicate()
 
 
-class CodexProvider(ITextProvider):
+class CodexHarness(IAgentHarness):
     """Reuse the local CLI login. No text is passed as a command argument."""
 
-    def __init__(self, *, timeout: float = 90):
+    def __init__(self, *, model: str | None = None, effort: str | None = None, timeout: float = 90):
         self.binary = os.getenv("HOLOSTARK_CODEX_BIN") or "codex"
-        self.model = os.getenv("HOLOSTARK_CODEX_MODEL") or None
-        self.effort = os.getenv("HOLOSTARK_CODEX_EFFORT") or "low"
+        self.model = model or os.getenv("HOLOSTARK_CODEX_MODEL") or None
+        self.effort = effort or os.getenv("HOLOSTARK_CODEX_EFFORT") or "low"
         self.timeout = timeout
 
-    async def stream(self, messages: list[dict[str, str]]) -> AsyncIterator[str]:
+    async def stream(self, request: AgentRequest) -> AsyncIterator[AgentEvent]:
         flags = [arg for feature in _DISABLED for arg in ("--disable", feature)]
         try:
             with tempfile.TemporaryDirectory(prefix="holostark-") as cwd:
@@ -147,11 +153,15 @@ class CodexProvider(ITextProvider):
                 )
                 try:
                     rpc = _Rpc(process, self.timeout)
-                    thread = await rpc.start(cwd, messages, self.model, self.effort)
+                    thread = await rpc.start(cwd, request.messages, self.model, self.effort)
                     async for delta in rpc.answer(thread):
-                        yield delta
+                        yield TextDelta(delta)
                 finally:
                     await _close(process)
+            yield TurnCompleted()
+        except _ApprovalRequested:
+            yield ApprovalRequired()
+            raise ProviderError("Codex запросил разрешение. Подтверждение не отправлено.") from None
         except FileNotFoundError:
             raise ProviderError("Не найден Codex CLI. Проверьте PATH или HOLOSTARK_CODEX_BIN.") from None
         except TimeoutError:

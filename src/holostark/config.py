@@ -1,0 +1,121 @@
+"""Server-side console settings. Browser input can only select registered IDs."""
+import os
+from pathlib import Path
+import re
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from pydantic import (BaseModel, ConfigDict, Field, JsonValue, SecretStr, ValidationError,
+                      field_validator, model_validator)
+import yaml
+
+from src.llm.openai_compatible import OpenAICompatibleProvider
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True,
+                              str_min_length=1, hide_input_in_errors=True, allow_inf_nan=False)
+
+
+class Endpoint(Settings):
+    base_url: str
+    api_key: SecretStr | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_url(cls, value):
+        url = urlsplit(value)
+        if (url.scheme not in ("http", "https") or not url.hostname or url.port == 0
+                or url.username is not None or url.query or url.fragment
+                or re.search(r"[\s\\?#]", value)):
+            raise ValueError("use an HTTP(S) base URL without credentials, query or fragment")
+        return value.rstrip("/")
+
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def resolve_key(cls, value):
+        if value is None:
+            return None
+        match = isinstance(value, str) and re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", value)
+        if not match:
+            raise ValueError("use ${ENV_VAR} or null for api_key")
+        key = os.getenv(match[1], "").strip()
+        if not key or not key.isascii() or not key.isprintable():
+            raise ValueError(f"missing or invalid environment variable {match[1]}")
+        return SecretStr(key)
+
+
+class Codex(Settings):
+    type: Literal["codex"]
+    model: str | None = None
+    effort: str | None = None
+
+
+class Hermes(Endpoint):
+    type: Literal["hermes"]
+    model: str | None = None
+
+
+class Direct(Settings):
+    type: Literal["direct"]
+
+
+class Model(Endpoint):
+    model: str
+    max_tokens: int = Field(default=1024, ge=1)
+
+
+class OpenAICompatible(Model):
+    type: Literal["openai_compatible"]
+    extra_body: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @field_validator("extra_body")
+    @classmethod
+    def check_fields(cls, value):
+        if OpenAICompatibleProvider.RESERVED.intersection(value):
+            raise ValueError("extra_body cannot override protocol fields or enable tools")
+        return value
+
+
+class Anthropic(Model):
+    type: Literal["anthropic"]
+
+
+class ConsoleConfig(Settings):
+    history_turns: int = Field(default=6, ge=0, le=50)
+    harness: Annotated[Codex | Hermes | Direct, Field(discriminator="type")]
+    llm: Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")] | None = None
+
+    @model_validator(mode="after")
+    def check_pair(self):
+        if isinstance(self.harness, Direct) != (self.llm is not None):
+            raise ValueError("supply llm only and always for the direct harness")
+        return self
+
+
+class _Loader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        result = super().construct_mapping(node, deep)
+        if len(result) != len(node.value):
+            raise yaml.YAMLError("duplicate key")
+        return result
+
+
+def load_config(path: str | Path | None = None) -> ConsoleConfig:
+    path = path or os.getenv("HOLOSTARK_CONFIG")
+    if not path:
+        return ConsoleConfig(harness=Codex(type="codex"))
+    try:
+        with Path(path).expanduser().open("rb") as file:
+            data = file.read(65537)
+        if len(data) > 65536:
+            raise ValueError("Console config exceeds 64 KiB.")
+        return ConsoleConfig.model_validate(yaml.load(data, Loader=_Loader))
+    except ValidationError as exc:
+        # Never echo the source YAML, credentials or arbitrary endpoint parameters.
+        error = exc.errors(include_input=False, include_context=False)[0]
+        field = ".".join(map(str, error["loc"])) or "config"
+        reason = error["msg"] if error["type"] != "union_tag_invalid" else "unknown type"
+        raise ValueError(f"Invalid console config ({field}): {reason}") from None
+    except (yaml.YAMLError, RecursionError, UnicodeError):
+        raise ValueError("Invalid console YAML. Check syntax and duplicate keys.") from None

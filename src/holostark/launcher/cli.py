@@ -36,6 +36,7 @@ def _parser() -> argparse.ArgumentParser:
     run = actions.add_parser("run", help="start a local server (default: console)")
     run.add_argument("target", nargs="?", choices=("console", "lab", "board"), default="console")
     run.add_argument("--no-mic", action="store_true", help="disable microphone models in the console")
+    run.add_argument("--config", type=Path, help="console YAML settings (overrides HOLOSTARK_CONFIG)")
     run.add_argument("--port", type=int)
     for command in (setup, run):
         command.add_argument("--backend", choices=BACKENDS, help="override automatic backend selection for Voice Lab")
@@ -194,6 +195,8 @@ def _run(args, host: Host) -> None:
     target = args.target
     if args.no_mic and target != "console":
         raise ValueError("--no-mic only applies to the console")
+    if args.config is not None and target != "console":
+        raise ValueError("--config only applies to the console")
     if args.backend and target != "lab":
         raise ValueError("--backend only applies to lab")
     if args.port is not None and not 1 <= args.port <= 65535:
@@ -213,6 +216,9 @@ def _run(args, host: Host) -> None:
             port = args.port or os.getenv("DRAMA3_PORT", "8095")
             flags = []
         else:
+            if config := args.config or os.getenv("HOLOSTARK_CONFIG"):
+                # Resolve against the caller's directory before switching to HOLOSTARK_HOME.
+                os.environ["HOLOSTARK_CONFIG"] = str(Path(config).expanduser().resolve(strict=True))
             if args.no_mic:
                 os.environ["HOLOSTARK_MIC"] = "off"
             os.environ.update(CUDA_VISIBLE_DEVICES="", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")

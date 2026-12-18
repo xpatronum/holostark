@@ -1,0 +1,96 @@
+"""Public examples, launch path resolution and fail-closed configuration."""
+import os
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from src.harness.codex import CodexHarness
+from src.harness.direct import DirectHarness
+from src.harness.hermes import HermesHarness
+from src.holostark.config import load_config
+from src.holostark.launcher import cli, platform
+from src.holostark.registry import build_registry
+from src.llm.anthropic import AnthropicProvider
+from src.llm.openai_compatible import OpenAICompatibleProvider
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "configs"
+
+
+@pytest.mark.parametrize("name, harness, model", [
+    ("codex", CodexHarness, None),
+    ("hermes", HermesHarness, None),
+    ("local-llm", DirectHarness, OpenAICompatibleProvider),
+    ("openai", DirectHarness, OpenAICompatibleProvider),
+    ("anthropic", DirectHarness, AnthropicProvider),
+])
+def test_examples(monkeypatch, name, harness, model):
+    for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "HERMES_API_KEY"):
+        monkeypatch.setenv(key, "private-value")
+    monkeypatch.delenv("HOLOSTARK_PLUGINS", raising=False)
+    config = load_config(EXAMPLES / f"{name}.example.yaml")
+    registry = build_registry(config)
+    assert config.history_turns == 6
+    assert "private-value" not in repr(config)
+    assert "private-value" not in str(registry.describe())
+    assert list(registry.describe()["text"]) == [config.harness.type]
+    first = registry.create("harness")
+    assert isinstance(first, harness)
+    assert first is not registry.create("harness")
+    if model:
+        assert isinstance(first.provider, model)
+        assert first.provider.api_key == (None if name == "local-llm" else "private-value")
+
+
+def test_default_and_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)
+    assert isinstance(build_registry().create("harness"), CodexHarness)
+    path = tmp_path / "optional.yaml"
+    path.write_text("harness: {type: codex, model: test-model, effort: medium}")
+    monkeypatch.setenv("HOLOSTARK_CONFIG", str(path))
+    harness = build_registry().create("harness")
+    assert (harness.model, harness.effort) == ("test-model", "medium")
+    monkeypatch.delenv("HERMES_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="HERMES_API_KEY"):
+        load_config(EXAMPLES / "hermes.example.yaml")
+
+
+@pytest.mark.parametrize("yaml", [
+    "harness: {type: direct}",
+    "harness: {type: private-value}",
+    "harness: {type: codex}\nhistory_turns: -1",
+    "harness: {type: codex}\nhistory_turns: true",
+    "harness: {type: codex}\nllm: {type: anthropic, model: x, base_url: https://llm/v1}",
+    "harness: {type: codex}\nharness: {type: direct}",
+    "harness: {type: codex}\ntypo: private-value",
+    "harness: {type: hermes, base_url: http://user:private-value@host/}",
+    "harness: {type: hermes, base_url: http://host/v1?secret=private-value}",
+    "harness: {type: hermes, base_url: http://host/v1, api_key: private-value}",
+    "harness: {type: direct}\nllm: {type: openai_compatible, base_url: http://host/v1, "
+    "model: m, extra_body: {messages: [private-value]}}",
+    "harness: !!python/object/apply:os.getenv [private-value]",
+    "harness: [private-value",
+])
+def test_bad_files_never_fall_back_to_default_or_echo_input(monkeypatch, tmp_path, yaml):
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml)
+    monkeypatch.setenv("HOLOSTARK_CONFIG", str(path))
+    with pytest.raises(ValueError) as error:
+        build_registry()
+    assert "private-value" not in str(error.value)
+
+
+def test_cli_resolves_config_before_chdir(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path / "workspace")
+    monkeypatch.setenv("HOLOSTARK_CONFIG", "missing.yaml")
+    monkeypatch.setattr(cli.os, "environ", os.environ.copy())
+    monkeypatch.setattr(cli.os, "execv", Mock())
+    path = tmp_path / "my server.yaml"
+    path.write_text("harness: {type: direct}")
+    host = platform.Host("linux", "x86_64")
+    cli._run(cli._parser().parse_args(["run", "--config", path.name]), host)
+    assert Path.cwd() == cli.ROOT
+    assert os.environ["HOLOSTARK_CONFIG"] == str(path)
+    with pytest.raises(ValueError, match="only applies to the console"):
+        cli._run(cli._parser().parse_args(["run", "lab", "--config", str(path)]), host)

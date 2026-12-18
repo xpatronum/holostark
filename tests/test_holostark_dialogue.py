@@ -199,6 +199,10 @@ def test_cancel_before_next_turn_and_continue_listening(lab):
         assert ws.receive_json()["type"] == "result"
         assert ws.receive_json()["type"] == "cancelled"
         assert model.closed and not voice.phrases
+        ws.send_json(dict(type="ask", text="resume"))
+        assert messages(ws)[-1] == "done"
+        assert all(m["content"] != "wait" for m in model.inputs[-1])
+        assert len(model.inputs[-1]) == 4
         ws.send_json(dict(type="mute"))
         assert ws.receive_json()["type"] == "muted"
         assert not client.get("/api/status").json()["busy"]

@@ -101,10 +101,10 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             if not isinstance(cfg, dict) or cfg.get("token") != token:
                 return await ws.close(code=1008)
             providers: IRegistry = app.state.providers
-            text = providers.create("text", cfg.get("text"))
             speech = cfg.get("speech")
             voice = None if speech == "off" else providers.create("speech", speech)
-            chat = Conversation(ws, text, voice, events())
+            harness = providers.create("harness", cfg.get("harness", cfg.get("text")))
+            chat = Conversation(ws, harness, voice, events(), app.state.history_turns)
             mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"), limit)
             await ws.send_json({"type": "ready"})
             while True:
@@ -125,8 +125,7 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
                 elif kind == "mute":
                     await mic.stop()
                 elif kind == "reset":
-                    await chat.cancel()
-                    chat.history.clear()
+                    await chat.reset()
                 else:
                     raise ProviderError("Неизвестная команда.")
         except (WebSocketDisconnect, OSError):
@@ -139,6 +138,6 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             if mic:
                 await mic.stop()
             if chat:
-                await chat.cancel(notify=False)
+                await chat.close()
             with suppress(OSError, RuntimeError):
                 await ws.close()

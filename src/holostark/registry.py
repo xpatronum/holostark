@@ -1,18 +1,23 @@
 """Factory registry. Only trusted server configuration can import plugin modules."""
 from collections.abc import Callable
+from functools import partial
 from importlib import import_module
 import os
 import re
 
 from src.asr.mask import IRecognitionProvider
-from src.llm.mask import ITextProvider
+from src.harness.direct import DirectHarness
+from src.harness.mask import IAgentHarness
+from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
+from .config import Codex, ConsoleConfig, Hermes, OpenAICompatible, load_config
 from .errors import ProviderError
 from .mask import IRegistry, Provider
 
 
 class Registry(IRegistry):
-    interfaces = {"text": ITextProvider, "speech": ISpeechProvider, "asr": IRecognitionProvider}
+    # Keep one assistant selector for existing clients and text plugins.
+    interfaces = {"text": (ILLMProvider, IAgentHarness), "speech": ISpeechProvider, "asr": IRecognitionProvider}
 
     def __init__(self):
         self._catalog: dict[str, dict[str, tuple[str, Callable[[], Provider]]]] = {
@@ -20,6 +25,8 @@ class Registry(IRegistry):
         }
 
     def add(self, kind: str, key: str, label: str, factory: Callable[[], Provider]) -> None:
+        if kind == "harness":
+            kind = "text"
         if (kind not in self.interfaces or not re.fullmatch(r"[a-z0-9_-]{1,48}", key)
                 or key == "off" or key in self._catalog[kind] or not callable(factory)
                 or not isinstance(label, str) or not label.strip()):
@@ -30,6 +37,9 @@ class Registry(IRegistry):
         return {kind: {k: v[0] for k, v in entries.items()} for kind, entries in self._catalog.items()}
 
     def create(self, kind: str, key: str | None = None) -> Provider:
+        if kind == "harness":
+            provider = self.create("text", key)
+            return DirectHarness(provider) if isinstance(provider, ILLMProvider) else provider
         entries = self._catalog.get(kind, {})
         if key is None:
             key = next(iter(entries), None)
@@ -45,14 +55,38 @@ class Registry(IRegistry):
         return provider
 
 
-def build_registry() -> Registry:
+def _register_harness(registry: IRegistry, config: ConsoleConfig) -> None:
+    from src.harness.codex import CodexHarness
+    from src.harness.hermes import HermesHarness
+    from src.llm.anthropic import AnthropicProvider
+    from src.llm.openai_compatible import OpenAICompatibleProvider
+
+    harness = config.harness
+    if isinstance(harness, Codex):
+        factory = partial(CodexHarness, model=harness.model, effort=harness.effort)
+        registry.add("harness", "codex", "Codex CLI", factory)
+        return
+    endpoint = harness if isinstance(harness, Hermes) else config.llm
+    options = endpoint.model_dump(exclude={"type", "api_key"})
+    if endpoint.api_key:
+        options["api_key"] = endpoint.api_key.get_secret_value()
+    if isinstance(endpoint, Hermes):
+        registry.add("harness", "hermes", "Hermes Agent", partial(HermesHarness, **options))
+    else:
+        if isinstance(endpoint, OpenAICompatible):
+            provider, label = OpenAICompatibleProvider, "OpenAI compatible"
+        else:
+            provider, label = AnthropicProvider, "Anthropic"
+        registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(provider(**options)))
+
+
+def build_registry(config: ConsoleConfig | None = None) -> Registry:
     """Composition root. Factories run only when the user selects a provider."""
     from src.asr.live_gigaam import GigaAM
-    from src.llm.codex import CodexProvider
     from src.tts.streaming import Drama3Provider
 
     registry = Registry()
-    registry.add("text", "codex", "Codex CLI", CodexProvider)
+    _register_harness(registry, config or load_config())
     registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", Drama3Provider)
     registry.add("asr", "gigaam", "GigaAM v4", GigaAM)
     for name in os.getenv("HOLOSTARK_PLUGINS", "").split(","):

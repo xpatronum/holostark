@@ -6,7 +6,9 @@ HoloStark is a voice assistant with streaming text and speech. Type a message or
 
 ## Start with the keyboard
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and sign in to the Codex CLI. Run these commands from the repository root in a terminal or PowerShell. HoloStark requires Python 3.11 or later. Python 3.12 is the tested choice for the full voice stack.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). HoloStark requires Python 3.11 or later. Python 3.12 is the tested choice for the full voice stack. Run commands from the repository root in a terminal or PowerShell.
+
+The default assistant uses a signed-in Codex CLI.
 
 ```sh
 uv run --locked holostark doctor
@@ -14,7 +16,15 @@ codex login status
 uv run --locked holostark run --no-mic
 ```
 
-Open [the console](http://127.0.0.1:8097/) and type a message in English. The first command prepares a project environment from [uv.lock](uv.lock). Keyboard mode needs no model downloads, GPU, Docker, PyTorch or Whisper.
+To use a running **local model** without Codex, copy [local-llm.example.yaml](configs/local-llm.example.yaml) to `configs/local.yaml` and set `base_url` and `model` to match your server. vLLM and other OpenAI-compatible servers share the same streaming adapter.
+
+```sh
+uv run --locked holostark run --no-mic --config configs/local.yaml
+```
+
+Open [the console](http://127.0.0.1:8097/) and type a message. The first `uv run` prepares a project environment from [uv.lock](uv.lock). The keyboard console needs no model downloads, GPU, Docker, PyTorch or Whisper. Your chosen model server has its own requirements.
+
+See [assistant configuration](docs/holostark.md#choose-an-assistant) for Codex, Hermes, OpenAI and Anthropic examples. By default the console keeps six completed exchanges per connection. Set `history_turns: 0` to disable local conversation history.
 
 The web interface and voice enrollment prompts are currently in Russian. The guides use English names for the controls.
 
@@ -82,7 +92,8 @@ The installer replaces the selected user units without starting or enabling them
 | Layer | Interface | Included implementation |
 |---|---|---|
 | Recognition and speaker matching | [IRecognitionProvider, ISpeakerProfile](src/asr/mask.py) | GigaAM v4, WeSpeaker |
-| Dialogue | [ITextProvider](src/llm/mask.py) | Codex CLI |
+| Agent harness | [IAgentHarness](src/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
+| Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Speech | [ISpeechProvider, IVoiceEngine](src/tts/mask.py) | Drama 3 PCM stream and Voice Lab |
 | Application | [IRegistry, IOutput, IEventSink](src/holostark/mask.py) | Factory registry, WebSocket, HoloStar |
 
@@ -90,7 +101,7 @@ Use `HOLOSTARK_PLUGINS` to register a trusted Python module without editing the 
 
 ## Data flow
 
-The default microphone path runs locally. Codex receives verified wake-word requests or explicitly typed messages together with the recent conversation. The default Codex adapter disables shell commands and tool integrations. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
+The default microphone path runs locally. The selected assistant receives verified wake-word requests or explicitly typed messages together with the recent conversation. The default Codex adapter disables shell commands and tool integrations. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
 
 The console binds to loopback. Keep the ports private. Voice Lab stores synthesis jobs locally. Weights, references, profiles, credentials and generated audio are excluded from Git. Bring your own reference audio with permission to use it.
 
