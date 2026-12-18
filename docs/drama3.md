@@ -64,21 +64,34 @@ DRAMA3_DATASET="$PWD/data/voice" DRAMA3_REFERENCES=0011 scripts/run_drama3.sh
 
 Скрипт установки собирает сервер и CLI, создаёт окружение
 `.models/audio.cpp/venv`, скачивает GGUF (22,9 ГиБ) и проверяет SHA-256.
-Для другой архитектуры GPU задайте `DRAMA3_CUDA_ARCH` перед сборкой, по умолчанию
-используется `120`. Если уже работает другая большая модель, освободите GPU.
+Для создания окружения установщик берёт `python3` из `PATH`. Другой интерпретатор
+можно указать в `DRAMA3_PYTHON`. Для другой архитектуры GPU задайте
+`DRAMA3_CUDA_ARCH` перед сборкой. По умолчанию используется `120`.
+Если уже работает другая большая модель, освободите GPU.
 
 ### Служба systemd
 
-Вместо ручного запуска можно установить пользовательскую службу.
-Проверьте пути `WorkingDirectory` и `ExecStart` в юните.
-Для своего набора добавьте в раздел `[Service]` строки
-`Environment=DRAMA3_DATASET=data/voice` и `Environment=DRAMA3_REFERENCES=0011`.
+После `scripts/setup_drama3.sh` остановите ручной запуск, если он ещё работает.
+Установщик определит корень репозитория и запишет его в локальный файл службы.
+Если вы правили файл службы вручную, сохраните свои настройки перед его заменой.
 
 ```bash
-install -Dm644 configs/tts/holostark-drama3.service ~/.config/systemd/user/holostark-drama3.service
+python3 scripts/install_services.py holostark-drama3
 systemctl --user daemon-reload
-systemctl --user start holostark-drama3
 ```
+
+Для набора из примера выполните `systemctl --user edit holostark-drama3`
+и сохраните в открывшемся редакторе отдельные настройки службы
+
+```ini
+[Service]
+Environment=DRAMA3_DATASET=data/voice
+Environment=DRAMA3_REFERENCES=0011
+```
+
+Запустите службу командой `systemctl --user start holostark-drama3`.
+После переноса проекта повторите установку службы и `daemon-reload`, затем
+выполните `systemctl --user restart holostark-drama3`. Настройки из `systemctl edit` сохранятся.
 
 Whisper нужен только для проверки произношения. Модель запускается на CPU.
 WER и CER оценивают совпадение текста, сходство тембра оценивается на слух.

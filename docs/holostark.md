@@ -25,7 +25,7 @@
 
 | Переменная | Назначение |
 |---|---|
-| `VOICE_PYTHON`, `LIVE_VOICE_PORT` | Python голосового сервера и порт. По умолчанию используется порт 8097 |
+| `VOICE_PYTHON`, `LIVE_VOICE_PORT` | Скрипт запуска выбирает `VOICE_PYTHON`, затем Python активного venv, затем `python3` из `PATH`. Порт по умолчанию — 8097 |
 | `HOLOSTARK_MIC=off` | Запуск без моделей микрофона |
 | `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Исполняемый файл, модель и уровень рассуждения. По умолчанию `codex`, модель CLI и `low` |
 | `HOLOSTARK_DRAMA3_BASE_URL` | Базовый URL audio.cpp с `/v1`. По умолчанию `http://127.0.0.1:18095/v1`. Для локального порта можно задать `DRAMA3_NATIVE_PORT` |

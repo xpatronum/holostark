@@ -24,6 +24,17 @@ Open [the console](http://127.0.0.1:8097/). Keyboard mode starts with speech dis
 3. For microphone input, install the [GigaAM v4 and WeSpeaker dependencies](docs/live-voice.md), restart without `HOLOSTARK_MIC=off`, then record three samples in the profile page. Start a request with “Джарвис”. A verified new request interrupts the previous answer. The stop button can cancel a turn directly.
 4. Optionally install [HoloStar](tools/holostar/README.md) to view Codex hooks, named agents and voice lifecycle events in RethinkDB.
 
+## Optional systemd user services
+
+After setting up [Voice Lab](docs/drama3.md#служба-systemd) or [HoloStar](tools/holostar/README.md), pass whichever service names you need. The installer finds the checkout automatically.
+
+```bash
+python3 scripts/install_services.py holostark-drama3 holostar
+systemctl --user daemon-reload
+```
+
+The installer replaces the selected user units without starting or enabling them. Keep local settings in `systemctl --user edit <service>` overrides. If you move the checkout, rerun these commands and restart the affected services.
+
 ## Extend the pipeline
 
 | Layer | Interface | Included implementation |

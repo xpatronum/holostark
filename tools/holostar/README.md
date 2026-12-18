@@ -23,16 +23,18 @@ bash scripts/setup_holostar.sh
 
 Установщик создаёт пароль при первом запуске, устанавливает Python-окружение, обработчик событий и команду `~/.local/bin/holostar`. Повторный запуск обновляет их из текущей рабочей копии. Настройки Codex он не меняет. До первого запуска Codex доска принимает события голоса без истории агентов.
 
-Для постоянного запуска через systemd останови ручной процесс и проверь путь в `tools/holostar/holostar.service`. По умолчанию выбран `%h/IProject/holostark`.
+Для запуска через systemd останови ручной процесс. Установщик сам определит корень репозитория и запишет его в локальный файл службы. Если ты правил этот файл вручную, сохрани свои настройки перед его заменой.
 
 ```bash
-install -Dm644 tools/holostar/holostar.service ~/.config/systemd/user/holostar.service
+python3 scripts/install_services.py holostar
 systemctl --user daemon-reload
 systemctl --user start holostar
 systemctl --user status holostar
 ```
 
-Для остановки выполни `systemctl --user stop holostar`, затем `docker compose -f tools/holostar/compose.yaml stop`. При переносе рабочего каталога можно сохранить историю. Оставь символьную ссылку со старого пути на новый и задай для службы `HOLOSTAR_PROJECT_ALIAS` с абсолютным путём этой ссылки.
+Для остановки выполни `systemctl --user stop holostar`, затем `docker compose -f tools/holostar/compose.yaml stop`.
+
+После переноса проекта повтори установку службы и `daemon-reload`, затем выполни `systemctl --user restart holostar`. Чтобы сохранить связь с историей, оставь символьную ссылку со старого пути на новый и задай для службы `HOLOSTAR_PROJECT_ALIAS` с абсолютным путём этой ссылки. Добавляй настройки через `systemctl --user edit holostar`, чтобы они сохранялись при переустановке.
 
 ## Данные и интерфейсы
 

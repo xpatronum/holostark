@@ -33,7 +33,7 @@ cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$build" --parallel "${DRAMA3_BUILD_JOBS:-8}" --target audiocpp_cli audiocpp_server
 
 if [[ ! -x "$venv/bin/python" ]]; then
-    "${DRAMA3_PYTHON:-/usr/bin/python3}" -m venv --without-pip "$venv"
+    "${DRAMA3_PYTHON:-python3}" -m venv --without-pip "$venv"
 fi
 python3 -m pip --python "$venv/bin/python" install -r requirements.drama3.txt
 if [[ ! -f "$weights/$gguf" ]]; then
