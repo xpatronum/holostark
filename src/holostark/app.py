@@ -46,6 +46,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         config = load_config()
         app.state.providers = providers or build_registry(config)
         app.state.history_turns = config.history_turns
+        app.state.speech_settings = config.speech
         enable_mic = os.getenv("HOLOSTARK_MIC", "auto") != "off" and (
             profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file())
         if enable_mic and profile_factory is None:

@@ -2,7 +2,6 @@
 import asyncio
 from collections import deque
 from contextlib import aclosing, suppress
-import re
 import time
 
 from src.harness.mask import (
@@ -10,6 +9,8 @@ from src.harness.mask import (
     ToolCompleted, ToolStarted, TurnCompleted,
 )
 from src.tts.mask import ISpeechProvider
+from .config import SpeechSettings
+from .speech import Phrases as Phrases, SpeechPipeline
 from .errors import ProviderError
 from .mask import IEventSink, IOutput
 
@@ -21,48 +22,12 @@ SYSTEM = (
 )
 
 
-class Phrases:
-    """Incremental sentence boundaries and a bounded fallback for unpunctuated text."""
-
-    def __init__(self):
-        self.pending = ""
-        self.code = False
-
-    def _clean(self, text):
-        spoken = []
-        for i, part in enumerate(text.split("```")):
-            if i:
-                self.code = not self.code
-            if not self.code:
-                spoken.append(part)
-        text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", " ".join(spoken))
-        text = re.sub(r"https?://\S+|\[[^\]]*\]|[*_`#<>|~]", " ", text)
-        return re.sub(r"\s+([,.!?…])", r"\1", " ".join(text.split())) if re.search(r"\w", text) else ""
-
-    def push(self, delta, final=False):
-        self.pending += delta
-        while self.pending:
-            match = re.search(r'[.!?…]+[»”"]*(?=\s|$)|\n', self.pending)
-            if match and match.end() <= 180:
-                end = match.end()
-            elif len(self.pending) > 180:
-                end = self.pending.rfind(" ", 60, 180)
-                if end < 0:
-                    end = 180
-            elif final:
-                end = len(self.pending)
-            else:
-                break
-            phrase = self._clean(self.pending[:end])
-            self.pending = self.pending[end:].lstrip()
-            if phrase:
-                yield phrase
-
-
 class Conversation:
     def __init__(self, socket: IOutput, harness: IAgentHarness, speech: ISpeechProvider | None,
-                 milestone: IEventSink, history_turns: int = 6):
+                 milestone: IEventSink, history_turns: int = 6, *, speech_settings: SpeechSettings | None = None):
         self.socket, self.harness, self.speech = socket, harness, speech
+        self._speech_settings = speech_settings or SpeechSettings()
+        self._pipeline: SpeechPipeline | None = None
         self.history = deque(maxlen=history_turns * 2)
         self.milestone = milestone
         self.task = None
@@ -85,6 +50,8 @@ class Conversation:
 
     async def _cancel(self, notify):
         if self.task:
+            if self._pipeline:
+                self._pipeline.cancel()
             self.task.cancel()
             with suppress(asyncio.CancelledError, OSError, RuntimeError):
                 await self.task
@@ -133,11 +100,11 @@ class Conversation:
         send = self.socket.send_json
         start = time.monotonic()
         user = {"role": "user", "content": query}
-        queue = asyncio.Queue(maxsize=24)
         parts = []
-        phrases = Phrases()
         self.milestone("inspect")
-        worker = asyncio.create_task(self._speak(queue, start)) if self.speech else None
+        voice = self._pipeline = (
+            SpeechPipeline(self.socket, self.speech, self._speech_settings, start) if self.speech else None
+        )
         try:
             async with asyncio.timeout(150):
                 async with aclosing(self._text(user)) as stream:
@@ -148,21 +115,17 @@ class Conversation:
                             raise ProviderError("Слишком длинный ответ. Уточните вопрос.")
                         await send({"type": "delta", "text": delta, "ms": round((time.monotonic()-start)*1000)})
                         parts.append(delta)
-                        if worker:
-                            for phrase in phrases.push(delta):
-                                await queue.put(phrase)
+                        if voice:
+                            await voice.push(delta)
                 answer = "".join(parts).strip()
                 if not answer:
                     raise ProviderError("Провайдер вернул пустой ответ.")
                 await send({"type": "text_done"})
-                if worker:
-                    for phrase in phrases.push("", final=True):
-                        await queue.put(phrase)
-                    await queue.put(None)
-                    await worker
-                await send({"type": "done"})
                 self.history.extend([user, {"role": "assistant", "content": answer}])
-                self.milestone("done")
+            if voice:
+                await voice.finish()
+            await send({"type": "done"})
+            self.milestone("done")
         except asyncio.CancelledError:
             self.milestone("interrupted")
             raise
@@ -173,28 +136,6 @@ class Conversation:
             with suppress(OSError, RuntimeError):
                 await send({"type": "error", "message": message})
         finally:
-            if worker and not worker.done():
-                worker.cancel()
-            if worker:
-                await asyncio.gather(worker, return_exceptions=True)
-
-    async def _speak(self, queue, start):
-        # A TTS failure should leave the text channel and its backpressure intact.
-        failed = started = False
-        while (phrase := await queue.get()) is not None:
-            if failed:
-                continue
-            try:
-                async with aclosing(self.speech.stream(phrase)) as stream:
-                    async for block in stream:
-                        if not block or len(block) % 2:
-                            raise ProviderError("Проверьте формат PCM16.")
-                        if not started:
-                            await self.socket.send_json({"type": "audio", "rate": self.speech.sample_rate,
-                                                         "ms": round((time.monotonic()-start)*1000)})
-                            started = True
-                        await self.socket.send_bytes(block)
-            except Exception as exc:
-                failed = True
-                message = str(exc) if isinstance(exc, ProviderError) else "Ошибка синтеза речи."
-                await self.socket.send_json({"type": "speech_error", "message": message})
+            if voice:
+                await voice.close()
+            self._pipeline = None

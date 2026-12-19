@@ -1,5 +1,10 @@
 # The default when no config is supplied. Uses the local Codex CLI login.
 history_turns: 6
+speech:
+  queue_size: 24
+  first_timeout: 30
+  chunk_timeout: 10
+  drain_timeout: 120
 harness:
   type: codex
   # model: your-codex-model

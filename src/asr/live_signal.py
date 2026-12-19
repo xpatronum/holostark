@@ -150,46 +150,55 @@ class Listener:
                 self.loud = self.loud + 1 if active else 0
                 if self.loud < 3:
                     continue
-                self.asr.start()
                 self.frames = list(self.history)
                 self.voiced = self.loud
-                self.pending = self.frames.copy()
+                if self.mode == "enroll":
+                    self.asr.start()
+                    self.pending = self.frames.copy()
             else:
                 self.frames.append(x)
-                self.pending.append(x)
+                if self.mode == "enroll":
+                    self.pending.append(x)
                 self.quiet = 0 if active else self.quiet + 1
                 self.voiced += int(active)
             if len(self.pending) >= 6:
                 self.text = self.asr.push(np.concatenate(self.pending))
                 self.pending.clear()
-            if self.mode != "enroll" and len(self.frames) >= 36 and len(self.frames) % 16 == 4:
+            if self.mode in ("listen", "noise") and len(self.frames) >= 36 and len(self.frames) % 16 == 4:
                 self.preview = self.profile.preview(np.concatenate(self.frames[-63:]))
             if self.quiet >= (30 if self.mode == "enroll" else 21) or len(self.frames) >= 405:
                 if self.voiced >= 10:
-                    events.append(self.finish())
+                    result = self.finish()
+                    if self.mode != "dialogue" or result["matched"]:
+                        events.append(result)
                 else:
                     self._reset()
-        show = self.mode == "enroll" or (
-            self.mode in ("listen", "dialogue") and self.preview is not None
-            and self.preview >= self.profile.status()["threshold"])
         if not self.done:
             events.append(dict(type="meter", db=level_db(samples), ref=ref, speech=bool(self.frames),
                                seconds=round(len(self.frames) * FRAME / RATE, 1),
-                               score=self.preview, text=self.text if show else ""))
+                               score=self.preview, text=self.text if self.mode == "enroll" else ""))
         return events
+
+    def _recognize(self, audio):
+        self.asr.start()
+        step = 6 * FRAME
+        for offset in range(0, len(audio), step):
+            self.asr.push(audio[offset:offset + step])
+        return self.asr.finish()
 
     def finish(self):
         if not self.frames:
             raise ValueError("Речи не слышно. Проверьте микрофон и повторите.")
-        if self.pending:
-            self.asr.push(np.concatenate(self.pending))
-        text = self.asr.finish()
         end = len(self.frames) - max(0, self.quiet - 5)
         audio = np.concatenate(self.frames[:end])
         duration = round(len(audio) / RATE, 2)
+        pending = self.pending
         self._reset()
         if self.mode == "enroll":
             self.done = True
+            if pending:
+                self.asr.push(np.concatenate(pending))
+            text = self.asr.finish()
             number = self.profile.status()["count"]
             if number >= len(PHRASES):
                 raise ValueError("Профиль заполнен.")
@@ -198,7 +207,8 @@ class Listener:
             return dict(type="enrolled", profile=self.profile.enroll(audio))
         result = self.profile.verify(audio)
         accepted = result["matched"] and self.mode in ("listen", "dialogue")
+        text = self._recognize(audio) if accepted else ""
         wake = accepted and is_call(text)
         if wake and self.mode == "listen":
             self.done = True
-        return dict(type="result", text=text if accepted else "", wake=wake, seconds=duration, **result)
+        return dict(type="result", text=text, wake=wake, seconds=duration, **result)
