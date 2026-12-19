@@ -43,6 +43,7 @@ For a smaller install, choose individual features below. `doctor --json` reports
 |---|---|---|
 | [Voice Lab](docs/drama3.md) | `uv run holostark setup lab` | Builds the audio.cpp server and downloads 22.9 GiB of Drama 3 weights. Supply a reference WAV and transcript before starting. |
 | [Microphone](docs/live-voice.md) | `uv run holostark setup mic` | Builds the CPU recognizer and downloads GigaAM, WeSpeaker and Silero VAD. |
+| [Jarvis wake word](docs/live-voice.md#optional-jarvis-wake-word) | `uv run holostark setup mic --wake-model ./jarvis-v2.gguf` | Installs the microphone and enables acoustic detection with a separately obtained [noncommercial model](https://creativecommons.org/licenses/by-nc-sa/4.0/). |
 | [Windows playback capture](docs/live-voice.md#choose-a-capture-mode) | `uv run holostark setup capture` | Adds WASAPI capture on Windows or WSL. Echo cancellation also needs SpeexDSP. |
 | [Pronunciation checks](docs/drama3.md#optional-pronunciation-checks) | `uv run holostark setup evaluation` | Adds CPU Whisper for Voice Lab. |
 | [HoloStar](tools/holostar/README.md) | `uv run holostark setup board` | Installs the hook helper and starts RethinkDB through Docker Compose. |

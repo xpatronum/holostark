@@ -31,6 +31,8 @@ def _parser() -> argparse.ArgumentParser:
     setup = actions.add_parser("setup", help="prepare one or more optional features")
     setup.add_argument("features", nargs="+", choices=("voice", *FEATURES),
                        help="voice selects lab, mic and Windows capture when available")
+    setup.add_argument("--wake-model", metavar="SOURCE",
+                       help="install Jarvis v2 (CC BY-NC-SA 4.0) with mic or voice from a file or hf://owner/repo")
     setup.add_argument("--no-download", action="store_true", help="skip model weights, still install packages and build")
     setup.add_argument("--dry-run", action="store_true", help="show the plan without changing the environment")
     run = actions.add_parser("run", help="start a local server (default: console)")
@@ -99,6 +101,7 @@ def _doctor(host: Host, as_json: bool) -> None:
         "docker": shutil.which("docker"),
         "lab_server": Path(os.getenv("AUDIOCPP_SERVER", native.lab_server(host.system))).is_file(),
         "lab_weights": Path(os.getenv("DRAMA3_MODEL", native.MODEL_PATH)).is_file(),
+        "wake_model": models.JarvisModel().path.is_file(),
         "mic_library": native.mic_library(host.system).is_file(),
         "mic_weights": all((ROOT / ".models" / name).is_file() for name in models.MIC_FILES),
         "capture": "WASAPI + browser" if capture.windows_command() and capture.speex_library().is_file() else "browser",
@@ -142,6 +145,11 @@ def _features(requested: list[str], host: Host) -> list[str]:
 
 def _setup(args, host: Host) -> None:
     features = _features(args.features, host)
+    if args.wake_model is not None:
+        if "mic" not in features or not args.wake_model:
+            raise ValueError("--wake-model requires mic or voice and a model source")
+        if args.no_download and args.wake_model.startswith("hf://"):
+            raise ValueError("--no-download requires a local file for --wake-model")
     if args.backend and "lab" not in features:
         raise ValueError("--backend only applies to lab")
     backend = _backend(host, args.backend) if "lab" in features else None
@@ -152,6 +160,8 @@ def _setup(args, host: Host) -> None:
     print(f"{host.system} / {host.machine} | {ROOT}", flush=True)
     for feature in features:
         print(f"setup {feature}" + (f" ({backend})" if feature == "lab" else ""), flush=True)
+    if args.wake_model:
+        print("Jarvis v2 wake word (CC BY-NC-SA 4.0, noncommercial)", flush=True)
     if not args.no_download:
         if backend:
             print("Drama 3 weights: 22.9 GiB", flush=True)
@@ -183,6 +193,8 @@ def _setup(args, host: Host) -> None:
             native.setup_mic()
             if not args.no_download:
                 models.mic_weights()
+            if args.wake_model:
+                models.JarvisModel().install(args.wake_model)
         elif feature == "capture":
             capture.setup_capture()
         elif feature == "board":

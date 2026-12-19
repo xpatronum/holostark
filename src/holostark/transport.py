@@ -1,6 +1,7 @@
 """Authenticated, same-origin WebSocket. The browser never decides speaker matches."""
 import asyncio
 from contextlib import suppress
+from functools import partial
 import json
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -61,7 +62,8 @@ class Microphone:
                 command = state.command if self.source == "windows" else None
                 if self.source == "windows" and not command:
                     raise ProviderError("Захват Windows недоступен. Выберите браузер.")
-                engine = await run(self.listener, state.profile, "dialogue", bool(command),
+                listener = partial(self.listener, wake_factory=state.wake_factory)
+                engine = await run(listener, state.profile, "dialogue", bool(command),
                                    lambda: state.providers.create("asr", self.asr))
                 iterator = self.packets(self.queue.get, command)
                 try:

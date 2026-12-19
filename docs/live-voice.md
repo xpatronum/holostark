@@ -17,7 +17,7 @@ Start with the [console setup](../README.md#start-with-the-keyboard). Install Gi
 uv run holostark setup mic
 ```
 
-This installs the `mic` extra, builds the CPU recognizer and downloads the three models below. The installer verifies each model's SHA-256 checksum and preserves existing files on a mismatch. This setup works independently of Drama 3. The first build fetches a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout if necessary. Set `AUDIOCPP_SRC` to use your own checkout with GigaAM v4 support. Subsequent builds reuse the CMake source directory.
+This installs the `mic` extra, builds the CPU recognizer and downloads the three models below. The installer verifies each model's SHA-256 checksum and preserves existing files on a mismatch. This setup works independently of Drama 3. The first build fetches a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout if necessary. Set `AUDIOCPP_SRC` to use your own checkout with GigaAM v4 and open_wake_word support. Subsequent builds reuse the CMake source directory.
 
 For manual model management, add `--no-download` and place the files at the following paths under the [workspace](../README.md#python-environments).
 
@@ -32,6 +32,22 @@ For manual model management, add `--no-download` and place the files at the foll
 For Windows playback audio, run `uv run holostark setup capture`. In WSL this uses `py.exe` and `wslpath` to install PyAudioWPatch, NumPy and soxr into an isolated folder under Windows local application data. On native Windows the same packages come from the `capture` extra in the active environment. The command lists the available devices without recording audio.
 
 For echo cancellation, put SpeexDSP under `.models/speaker-probe/`. Use `libspeexdsp.so.1` from `libspeexdsp1` in WSL or `libspeexdsp.dll` on native Windows. Browser capture remains available without this library.
+
+## Optional Jarvis wake word
+
+The standard microphone setup works without a wake model. It recognizes the name at the start of the transcript. For acoustic detection of “Джарвис”, obtain `jarvis-v2.gguf` separately. The weights include converted [openWakeWord](https://github.com/dscripka/openWakeWord#license) components and are distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) for **noncommercial use**. The Git repository contains no weights.
+
+From the checkout, run
+
+```sh
+uv run holostark setup mic --wake-model ./jarvis-v2.gguf
+uv run holostark doctor
+uv run holostark run
+```
+
+Use `setup voice` in place of `setup mic` to include Voice Lab. A public Hugging Face mirror can also supply the file. Replace `./jarvis-v2.gguf` with `hf://OWNER/REPOSITORY` using the publisher's repository ID. The installer expects `jarvis-v2.gguf` at the root of the default `main` branch. It accepts only SHA-256 `40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395`. For offline weight installation, use a local file with `--no-download` and provide the other microphone weights separately.
+
+Check for `wake_model True` in the doctor output, then [enroll your voice](#enroll-your-voice). Each new console process automatically uses the model at `.models/wakeword/jarvis-v2.gguf`. Move it out of that directory and restart to return to transcript-only activation. No training environment or Piper installation is needed.
 
 ## Start the console
 
@@ -77,6 +93,10 @@ Listening lasts up to two minutes or until the wake word and speaker checks pass
 ## How recognition works
 
 In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. GigaAM v4 RNN-T Q8_0 runs on the CPU through audio.cpp. Its 320 ms of lookahead is only part of the latency. The system also waits for the end of the utterance and verifies the speaker.
+
+With the optional model installed, the detector runs on the first 1.75 seconds of each utterance, including buffered audio before VAD fired. It uses the same audio.cpp CPU library as GigaAM and a detection threshold of 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. Outside enrollment, the server verifies the speaker before transcription. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. An unrelated phrase cannot trigger a command on the strength of a detector hit alone.
+
+A detected name can be as short as 0.32 seconds. For speech shorter than one second, the automatic speaker threshold for acknowledging the name is capped at 0.40. If the score falls below the normal threshold, only the name may reach the assistant. A manual speaker threshold always takes precedence. These settings trade some false activations for higher recall.
 
 WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. The automatic threshold is an initial estimate based on how similar your enrollment samples are. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
 

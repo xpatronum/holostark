@@ -89,7 +89,7 @@ class Profile:
 
 
 class Input:
-    def __init__(self, profile, mode, native, recognizer):
+    def __init__(self, profile, mode, native, recognizer, *, wake_factory=None):
         assert mode == "dialogue" and not native
         self.closed = False
 

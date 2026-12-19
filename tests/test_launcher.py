@@ -102,6 +102,48 @@ def test_model_install_validates_and_preserves_existing_data(monkeypatch, tmp_pa
     assert path.read_bytes() == b"keep" and fetch.call_count == 2
 
 
+def test_jarvis_install_local_and_hub(monkeypatch, tmp_path):
+    monkeypatch.setattr(models, "ROOT", tmp_path)
+    monkeypatch.setattr(models.JarvisModel, "digest", hashlib.sha256(b"valid").hexdigest())
+    model = models.JarvisModel()
+    local = tmp_path / "local.gguf"
+    local.write_bytes(b"valid")
+    fetch = Mock(return_value=BytesIO(b"valid"))
+    monkeypatch.setattr(models, "urlopen", fetch)
+    monkeypatch.setattr(cli, "_sync", Mock())
+    monkeypatch.setattr(cli.shutil, "which", lambda name: name)
+    monkeypatch.setattr(native, "setup_mic", Mock())
+    assert cli.main(["setup", "mic", "--no-download", "--wake-model", str(local)]) == 0
+    assert model.verified().read_bytes() == local.read_bytes()
+    fetch.assert_not_called()
+    model.path.unlink()
+    for _ in range(2):
+        model.install("hf://example/wake")
+    fetch.assert_called_once_with("https://huggingface.co/example/wake/resolve/main/jarvis-v2.gguf", timeout=90)
+    model.path.write_bytes(b"keep")
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        model.install(str(local))
+    assert model.path.read_bytes() == b"keep"
+
+
+def test_jarvis_rejects_invalid_source_and_corrupt_weights(monkeypatch, tmp_path):
+    monkeypatch.setattr(models, "ROOT", tmp_path)
+    fetch = Mock(return_value=BytesIO(b"bad"))
+    monkeypatch.setattr(models, "urlopen", fetch)
+    model = models.JarvisModel()
+    with pytest.raises(ValueError):
+        model.install("hf://example/../../repo")
+    with pytest.raises(SystemExit):
+        cli.main(["setup", "mic", "--no-download", "--wake-model", "hf://example/wake"])
+    with pytest.raises(SystemExit):
+        cli.main(["setup", "board", "--wake-model", "source.gguf"])
+    cli.main(["setup", "mic", "--dry-run", "--wake-model", "hf://example/wake"])
+    fetch.assert_not_called()
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        model.install("hf://example/wake")
+    assert not model.path.exists()
+
+
 def test_mic_does_not_download_drama(monkeypatch):
     setup = Mock()
     monkeypatch.setattr(cli, "_sync", Mock())

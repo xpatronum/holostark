@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 import logging
 import os
 from pathlib import Path
@@ -45,6 +46,9 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     async def lifespan(app):
         config = load_config()
         app.state.providers = providers or build_registry(config)
+        # Only server configuration can choose the detector. Create it on the mic worker.
+        app.state.wake_factory = (partial(app.state.providers.create, "wake")
+                                  if app.state.providers.describe().get("wake") else None)
         app.state.history_turns = config.history_turns
         enable_mic = os.getenv("HOLOSTARK_MIC", "auto") != "off" and (
             profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file())
@@ -179,7 +183,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     raise ValueError("Сначала запишите три образца.")
                 if mode == "enroll" and info["count"] >= info["limit"]:
                     raise ValueError("Профиль заполнен.")
-                engine = await run(Listener, profile, mode, bool(command))
+                listener = partial(Listener, wake_factory=app.state.wake_factory)
+                engine = await run(listener, profile, mode, bool(command))
                 iterator = packets(ws.receive, command)
                 started = time.monotonic()
                 try:
