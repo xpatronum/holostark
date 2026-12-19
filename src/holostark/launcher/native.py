@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from .platform import ROOT
+from .platform import ROOT, system_name
 
 AUDIOCPP_COMMIT = "7c0253d24a754f77484c2930a1b84e2e1435d3e8"
 MODEL_REPO = "Jmica/Drama-3-GGUF"
@@ -14,6 +14,7 @@ MODEL_REVISION = "060acc8e5d9e5d16baf647c775dfe1a1438f5f35"
 GGUF = "drama-3-backbone-8bit-experts-Q4_K_S.gguf"
 GGUF_SHA256 = "4ffc1028e0133497a551c5661a6b709639c4ac0da38b8d421ee51f52ab4b0574"
 LAB_BUILD = ROOT / ".models/audio.cpp/build"
+MIC_MODELS = "gigaam_asr,open_wake_word"
 MIC_BUILD = ROOT / ".models/speaker-probe/live"
 MODEL_PATH = ROOT / ".models" / MODEL_REPO.replace("/", "--") / GGUF
 
@@ -75,8 +76,11 @@ def _build(source: Path, dest: Path, model: str, backend: str, targets: list[str
     if " " in str(source) and os.name != "nt":
         include = Path(__file__).with_name("sentencepiece.cmake")
         flags.append(f"-DCMAKE_PROJECT_sentencepiece_INCLUDE={include}")
-    if model == "gigaam_asr":
+    if model == MIC_MODELS:
         flags.extend(["-DENGINE_ENABLE_NATIVE_CPU=ON", "-DENGINE_ENABLE_CPU_ALL_VARIANTS=OFF"])
+        if system_name() == "macos":
+            # Apple Clang has no bundled OpenMP. Avoid a second libomp alongside torch.
+            flags.extend(["-DENGINE_ENABLE_OPENMP=OFF", "-DGGML_OPENMP=OFF"])
     else:
         flags.append("-DAUDIOCPP_DEPLOYMENT_BUILD=ON")
     if backend == "cuda":
@@ -101,7 +105,7 @@ def setup_mic() -> None:
     tree = Path(source).expanduser().resolve() if source else _pinned_source()
     if not (tree / "CMakeLists.txt").is_file():
         raise FileNotFoundError(f"Missing audio.cpp CMakeLists.txt at {tree}. Check AUDIOCPP_SRC.")
-    _build(tree, MIC_BUILD, "gigaam_asr", "cpu", ["audiocpp"], "5")
+    _build(tree, MIC_BUILD, MIC_MODELS, "cpu", ["audiocpp"], "5")
 
 
 def _weights() -> None:

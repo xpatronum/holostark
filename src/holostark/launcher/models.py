@@ -1,7 +1,8 @@
 """Model downloads stay separate from the Python dependency resolver."""
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import os
 from pathlib import Path
+import re
 import shutil
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
@@ -26,6 +27,53 @@ MIC_FILES = {
 }
 
 
+class JarvisModel:
+    """The opt-in, noncommercial Jarvis v2 artifact. Pin content across mirrors."""
+
+    filename = "jarvis-v2.gguf"
+    digest = "40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395"
+    size = 1_994_688
+
+    def __init__(self):
+        self.path = ROOT / ".models/wakeword" / self.filename
+
+    def verified(self) -> Path:
+        _verify(self.path, self.digest)
+        return self.path
+
+    def install(self, source: str) -> None:
+        if source.startswith("hf://"):
+            repo = source.removeprefix("hf://")
+            if not re.fullmatch(r"[\w-]+/[\w-][\w.-]*", repo):
+                raise ValueError("Expected hf://owner/repository")
+            source = f"https://huggingface.co/{repo}/resolve/main/{self.filename}"
+            if self.path.exists():
+                self.verified()
+                return
+            stream = urlopen(source, timeout=90)
+        else:
+            stream = Path(source).expanduser().open("rb")
+        with stream:
+            data = stream.read(self.size + 1)
+        if sha256(data).hexdigest() != self.digest:
+            raise RuntimeError(f"SHA-256 mismatch for {self.filename}. Check the model source.")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=self.path.parent) as tmp:
+            candidate = Path(tmp) / self.filename
+            candidate.write_bytes(data)
+            try:
+                # Publish a complete file without ever replacing another install.
+                self.path.hardlink_to(candidate)
+            except FileExistsError:
+                self.verified()
+
+
+def _verify(path: Path, digest: str) -> None:
+    with path.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != digest:
+            raise RuntimeError(f"SHA-256 mismatch for {path}. The original file was left untouched.")
+
+
 def mic_weights() -> None:
     for name, (url, digest) in MIC_FILES.items():
         dest = ROOT / ".models" / name
@@ -37,9 +85,7 @@ def mic_weights() -> None:
                 candidate = Path(tmp) / dest.name
                 with urlopen(url, timeout=90) as response, candidate.open("wb") as stream:
                     shutil.copyfileobj(response, stream)
-            with candidate.open("rb") as stream:
-                if file_digest(stream, "sha256").hexdigest() != digest:
-                    raise RuntimeError(f"SHA-256 mismatch for {dest}. The original file was left untouched.")
+            _verify(candidate, digest)
             if candidate != dest:
                 candidate.replace(dest)
 

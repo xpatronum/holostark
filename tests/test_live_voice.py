@@ -33,16 +33,47 @@ def test_calls_and_prompts():
 ])
 def test_final_decision_overrides_preview(matched, mode, call):
     engine = object.__new__(Listener)
+    engine.wake = None
     engine.profile = types.SimpleNamespace(verify=lambda _: dict(matched=matched, score=.45))
     engine.mode, engine.done = mode, False
     engine._reset()
     engine.frames = [np.zeros(16000)]
     engine.preview = 0.99
-    engine.asr = types.SimpleNamespace(finish=lambda: "Джарвис, ты меня слышишь?")
+    calls = []
+    engine.asr = types.SimpleNamespace(start=lambda: calls.append("start"),
+                                       push=lambda _: calls.append("push"),
+                                       finish=lambda: calls.append("finish") or "Джарвис, ты меня слышишь?")
     event = engine.finish()
+    assert bool(calls) is call
     assert event["wake"] is call
     assert bool(event["text"]) is call
     assert engine.done is call
+
+
+def test_unverified_followup_never_reaches_recognition(monkeypatch):
+    decisions = iter([True, False, True])
+    calls = []
+
+    def verify(samples):
+        calls.append("verify")
+        return dict(matched=next(decisions), score=.5)
+
+    stream = types.SimpleNamespace(start=lambda: calls.append("start"), push=lambda _: calls.append("push"),
+                                   finish=lambda: calls.append("finish") or "Джарвис, стоп", close=lambda: None)
+    monkeypatch.setattr(live_signal, "VoiceActivity", lambda: lambda x: float(x[0] != 0))
+    listener = Listener(types.SimpleNamespace(verify=verify, preview=lambda _: .99),
+                        "dialogue", False, recognizer=lambda: stream)
+    block = np.repeat([2000, 0], [40 * 512, 22 * 512]).astype("<i2").tobytes()
+    for accepted in (True, False, True):
+        calls.clear()
+        events = listener.feed(block)
+        if accepted:
+            assert calls[:2] == ["verify", "start"] and calls[-1] == "finish"
+            assert events[0]["wake"]
+        else:
+            assert calls == ["verify"]
+            assert all(e["type"] == "meter" and not e["text"] for e in events)
+    listener.close()
 
 
 def test_pluggable_stream_keeps_listening_after_verified_command(monkeypatch):
@@ -75,6 +106,19 @@ def test_pluggable_stream_keeps_listening_after_verified_command(monkeypatch):
         assert meter["type"] == "meter"
     listener.close()
     assert stream.closed
+
+
+def test_explicit_enrollment_still_transcribes_the_prompt(monkeypatch):
+    monkeypatch.setattr(live_signal, "VoiceActivity", lambda: lambda x: float(x[0] != 0))
+    profile = types.SimpleNamespace(status=lambda: dict(count=0), enroll=lambda audio: dict(count=1))
+    stream = types.SimpleNamespace(start=lambda: None, push=lambda _: "Сегодня",
+                                   finish=lambda: PHRASES[0], close=lambda: None)
+    listener = Listener(profile, "enroll", False, recognizer=lambda: stream)
+    meter, = listener.feed(np.full(40 * 512, 2000, dtype="<i2").tobytes())
+    assert meter["text"] == "Сегодня"
+    result, = listener.feed(bytes(30 * 512 * 2))
+    assert listener.done and result == {"type": "enrolled", "profile": {"count": 1}}
+    listener.close()
 
 
 @pytest.mark.skipif(not (MODELS / "libspeexdsp.so.1").exists(), reason="SpeexDSP is optional")
@@ -142,7 +186,7 @@ def test_single_session_and_native_shutdown(lab, monkeypatch):
     closed = []
 
     class Fake:
-        def __init__(self, profile, mode, native):
+        def __init__(self, profile, mode, native, *, wake_factory=None):
             self.done = False
             self.native = native
 

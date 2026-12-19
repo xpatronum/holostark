@@ -3,12 +3,13 @@ import abc
 from collections.abc import Callable
 from typing import Protocol
 
+from src.asr.mask import IWakeDetector
 from src.asr.mask import IRecognitionProvider
 from src.harness.mask import IAgentHarness
 from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
 
-Provider = IRecognitionProvider | ILLMProvider | IAgentHarness | ISpeechProvider
+Provider = IRecognitionProvider | IWakeDetector | ILLMProvider | IAgentHarness | ISpeechProvider
 
 
 class IRegistry(abc.ABC):

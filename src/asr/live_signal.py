@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Callable
+from contextlib import ExitStack
 import ctypes as ct
 from difflib import SequenceMatcher
 import re
@@ -12,7 +13,8 @@ from src.holostark.launcher.capture import speex_library
 from src.holostark.launcher.platform import ROOT
 
 from .live_gigaam import GigaAM
-from .mask import IRecognitionProvider, ISpeakerProfile
+from .mask import IRecognitionProvider, ISpeakerProfile, IWakeDetector
+from .wakeword import WakePrefix
 
 MODELS = ROOT / ".models/speaker-probe"
 RATE = 16000
@@ -36,6 +38,13 @@ def words(text):
 def is_call(text):
     tokens = words(text)
     return bool(tokens and tokens[0] in {"джарвис", "джервис", "джарвес", "jarvis"})
+
+
+# Only an acoustic hit can disambiguate a mistranscribed name such as "Java".
+# Preserve the rest of the command, including punctuation used by stop handling.
+_ACOUSTIC_ADDRESS = re.compile(
+    r"^\W*(?:(?:эй|привет|слушай|окей|алло|hey)\W+)?"
+    r"(?:дж[ае]р?[ -]?в[ие][сзш]?|дж[ае](?:р|рал|л)[аиеы][сз]|жарвис|jarvis|javis|java|д?жава)\b", re.IGNORECASE)
 
 
 def prompt_matches(prompt, text):
@@ -102,12 +111,22 @@ class Listener:
     """One bounded recording session. No transcript or microphone audio is written."""
 
     def __init__(self, profile: ISpeakerProfile, mode: str, native: bool,
-                 recognizer: Callable[[], IRecognitionProvider] = GigaAM):
+                 recognizer: Callable[[], IRecognitionProvider] = GigaAM, *,
+                 wake_factory: Callable[[], IWakeDetector] | None = None):
         self.profile = profile
         self.mode = mode
         self.vad = VoiceActivity()
-        self.asr = recognizer()
-        self.echo = Echo() if native else None
+        self.wake = None
+        with ExitStack() as stack:
+            self.asr = recognizer()
+            stack.callback(self.asr.close)
+            if wake_factory and mode in ("dialogue", "listen"):
+                self.wake = WakePrefix(wake_factory())
+                stack.callback(self.wake.close)
+            self.echo = Echo() if native else None
+            if self.echo:
+                stack.callback(self.echo.close)
+            self._resources = stack.pop_all()
         self.left = np.empty(0, np.float32)
         self.done = False
         self._reset()
@@ -121,9 +140,7 @@ class Listener:
         self.text = ""
 
     def close(self):
-        if self.echo:
-            self.echo.close()
-        self.asr.close()
+        self._resources.close()
 
     def feed(self, pcm):
         ref = None
@@ -150,55 +167,75 @@ class Listener:
                 self.loud = self.loud + 1 if active else 0
                 if self.loud < 3:
                     continue
-                self.asr.start()
                 self.frames = list(self.history)
+                if self.wake:
+                    self.wake.start(np.concatenate(self.frames))
                 self.voiced = self.loud
-                self.pending = self.frames.copy()
+                if self.mode == "enroll":
+                    self.asr.start()
+                    self.pending = self.frames.copy()
             else:
                 self.frames.append(x)
-                self.pending.append(x)
+                if self.mode == "enroll":
+                    self.pending.append(x)
                 self.quiet = 0 if active else self.quiet + 1
+                if self.wake:
+                    self.wake.push(x)
                 self.voiced += int(active)
             if len(self.pending) >= 6:
                 self.text = self.asr.push(np.concatenate(self.pending))
                 self.pending.clear()
-            if self.mode != "enroll" and len(self.frames) >= 36 and len(self.frames) % 16 == 4:
+            if self.mode in ("listen", "noise") and len(self.frames) >= 36 and len(self.frames) % 16 == 4:
                 self.preview = self.profile.preview(np.concatenate(self.frames[-63:]))
             if self.quiet >= (30 if self.mode == "enroll" else 21) or len(self.frames) >= 405:
                 if self.voiced >= 10:
-                    events.append(self.finish())
+                    result = self.finish()
+                    if self.mode != "dialogue" or result["matched"]:
+                        events.append(result)
                 else:
                     self._reset()
-        show = self.mode == "enroll" or (
-            self.mode in ("listen", "dialogue") and self.preview is not None
-            and self.preview >= self.profile.status()["threshold"])
         if not self.done:
             events.append(dict(type="meter", db=level_db(samples), ref=ref, speech=bool(self.frames),
                                seconds=round(len(self.frames) * FRAME / RATE, 1),
-                               score=self.preview, text=self.text if show else ""))
+                               score=self.preview, text=self.text if self.mode == "enroll" else ""))
         return events
+
+    def _recognize(self, audio):
+        self.asr.start()
+        step = 6 * FRAME
+        for offset in range(0, len(audio), step):
+            self.asr.push(audio[offset:offset + step])
+        return self.asr.finish()
 
     def finish(self):
         if not self.frames:
             raise ValueError("Речи не слышно. Проверьте микрофон и повторите.")
-        if self.pending:
-            self.asr.push(np.concatenate(self.pending))
-        text = self.asr.finish()
         end = len(self.frames) - max(0, self.quiet - 5)
         audio = np.concatenate(self.frames[:end])
         duration = round(len(audio) / RATE, 2)
+        pending = self.pending
         self._reset()
         if self.mode == "enroll":
             self.done = True
+            if pending:
+                self.asr.push(np.concatenate(pending))
+            text = self.asr.finish()
             number = self.profile.status()["count"]
             if number >= len(PHRASES):
                 raise ValueError("Профиль заполнен.")
             if not prompt_matches(PHRASES[number], text):
                 raise ValueError("Не удалось разобрать фразу с экрана. Повторите её целиком в тишине.")
             return dict(type="enrolled", profile=self.profile.enroll(audio))
-        result = self.profile.verify(audio)
+        detected = self.wake and self.wake.finish()
+        result = self.profile.verify_wake(audio) if detected else self.profile.verify(audio)
         accepted = result["matched"] and self.mode in ("listen", "dialogue")
+        text = self._recognize(audio) if accepted else ""
         wake = accepted and is_call(text)
+        if detected and accepted and not wake:
+            text, replacements = _ACOUSTIC_ADDRESS.subn("Джарвис", text, count=1)
+            wake = bool(replacements)
+        if result.get("name_only"):
+            text = "Джарвис" if wake else ""
         if wake and self.mode == "listen":
             self.done = True
-        return dict(type="result", text=text if accepted else "", wake=wake, seconds=duration, **result)
+        return dict(type="result", text=text, wake=wake, seconds=duration, **result)

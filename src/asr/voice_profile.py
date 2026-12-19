@@ -160,6 +160,12 @@ class VoiceProfile(ISpeakerProfile):
             return float(self._center() @ self._encoder(x))
 
     def verify(self, audio: Samples) -> Verification:
+        return self._verify(audio, keyword=False)
+
+    def verify_wake(self, audio: Samples) -> Verification:
+        return self._verify(audio, keyword=True)
+
+    def _verify(self, audio: Samples, *, keyword: bool) -> Verification:
         with self._lock:
             info = self.status()
             threshold = info["threshold"]
@@ -170,9 +176,13 @@ class VoiceProfile(ISpeakerProfile):
             if not info["ready"]:
                 return result("Сначала запишите три образца голоса.")
             try:
-                x = _speech(audio, 0.85)
+                x = _speech(audio, 0.32 if keyword else 0.85)
             except ValueError as exc:
                 return result(str(exc))
+            # Very short names give lower embedding scores than enrollment phrases.
+            # Limit the relaxed automatic threshold to acknowledgement of a name.
+            if keyword and len(x) < RATE and not info["manual"]:
+                threshold = min(threshold, 0.40)
             center = self._center()
             score = float(center @ self._encoder(x))
             if score < threshold:
@@ -183,4 +193,7 @@ class VoiceProfile(ISpeakerProfile):
             for window in self._windows(x):
                 if center @ window < window_floor:
                     return result("Часть фразы не совпала с профилем. Повторите без помех.", score)
-            return result("Голос совпал с профилем.", score, True)
+            match = result("Голос совпал с профилем.", score, True)
+            if score < info["threshold"]:
+                match["name_only"] = True
+            return match
