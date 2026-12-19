@@ -100,15 +100,17 @@ Listening lasts up to two minutes or until the wake word and speaker checks pass
 
 ## How recognition works
 
-In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. GigaAM v4 RNN-T Q8_0 runs on the CPU through audio.cpp. Its 320 ms of lookahead is only part of the latency. The system also waits for the end of the utterance and verifies the speaker.
+In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. The listener buffers at most 405 frames of 32 ms per utterance in memory. WeSpeaker verifies each completed utterance before GigaAM v4 RNN-T Q8_0 transcribes it on the CPU through audio.cpp. This order adds recognition time after the end of speech.
 
-With the optional model installed, the detector runs on the first 1.75 seconds of each utterance, including buffered audio before VAD fired. It uses the same audio.cpp CPU library as GigaAM and a detection threshold of 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. Outside enrollment, the server verifies the speaker before transcription. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. An unrelated phrase cannot trigger a command on the strength of a detector hit alone.
+The console silently drops rejected phrases, including follow-ups and stop commands. The profile page can show diagnostic similarity scores. Noise tests never invoke recognition. Only explicit enrollment can transcribe a prompt before a profile exists.
+
+When enabled, Jarvis v2 processes up to the first 1.75 seconds of each utterance, including audio buffered before VAD fired. It uses the same audio.cpp CPU library as GigaAM. The default detection threshold is 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. Outside enrollment, the server verifies the speaker before transcription. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. An unrelated phrase cannot trigger a command on the strength of a detector hit alone.
 
 A detected name can be as short as 0.32 seconds. For speech shorter than one second, the automatic speaker threshold for acknowledging the name is capped at 0.40. If the score falls below the normal threshold, only the name may reach the assistant. A manual speaker threshold always takes precedence. These settings trade some false activations for higher recall.
 
 WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. The automatic threshold is an initial estimate based on how similar your enrollment samples are. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
 
-Developers can replace the recognizer or speaker profile through [`IRecognitionProvider` and `ISpeakerProfile`](../src/asr/mask.py). The recognizer accepts mono 16 kHz float32 samples. `push` returns the cumulative transcript and `finish` returns the final text. The server calls `verify` on the whole utterance before passing a voice request to the assistant. See the [provider guide](holostark.md#provider-interfaces).
+Developers can replace the recognizer or speaker profile through [`IRecognitionProvider` and `ISpeakerProfile`](../src/asr/mask.py). The recognizer accepts mono 16 kHz float32 samples. `push` returns the cumulative transcript and `finish` returns the final text. See the [provider guide](holostark.md#provider-interfaces).
 
 ## Local data
 

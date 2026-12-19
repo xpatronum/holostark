@@ -114,6 +114,8 @@ The installer replaces the unit without starting or enabling it. Keep local sett
 
 Use `HOLOSTARK_PLUGINS` to register a trusted Python module without editing the console or the dialogue loop. See the [provider example and protocol](docs/holostark.md). The web client selects registered IDs only.
 
+The [Jarvis v2 detector](docs/live-voice.md#microphone-settings) listens for the name at the start of speech. The console verifies the speaker before transcribing each command. See the [voice activation checklist](TODO.md#voice-activation) for the remaining evaluation work.
+
 ## Data flow
 
 The default microphone path runs locally. The selected assistant receives verified wake-word requests or explicitly typed messages together with the recent conversation. The default Codex adapter disables shell commands and tool integrations. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
