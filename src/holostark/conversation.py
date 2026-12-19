@@ -2,6 +2,7 @@
 import asyncio
 from collections import deque
 from contextlib import aclosing, suppress
+from enum import Enum, auto
 import time
 import logging
 
@@ -22,15 +23,65 @@ SYSTEM = (
     "Ты Джарвис, голосовой ассистент HoloStark. Отвечай естественно, на языке "
     "собеседника, по умолчанию по-русски. Начинай с короткой законченной фразы. "
     "Обычно достаточно одного-трёх предложений. Пиши для произнесения вслух. "
-    "Не используй разметку и служебные теги. Не выдумывай результаты действий."
+    "Не используй разметку и служебные теги. Не выдумывай результаты действий. "
+    "Обращение «сэр» и сообщения о ходе работы произносит сама консоль. "
+    "В ответе обойдись без обращений, обещаний поискать и комментариев о прерывании. "
+    "Сразу отвечай на последний вопрос."
 )
+
+
+class VoiceAction(Enum):
+    ASK = auto()
+    WAKE = auto()
+    PAUSE = auto()
+    STOP = auto()
+
+    @classmethod
+    def classify(cls, command: list[str], *, active: bool):
+        """Only complete, verified utterances are eligible for local interruption."""
+        if not command:
+            return cls.PAUSE if active else cls.WAKE
+        phrase = " ".join(command).removeprefix("пожалуйста ").removesuffix(" пожалуйста")
+        if phrase in {"стоп", "замолчи", "отмена", "stop"}:
+            return cls.STOP
+        if phrase in {"остановись", "останови", "подожди", "погоди", "хватит", "пауза", "стой",
+                      "прервись", "не продолжай", "помолчи", "прекрати", "хватит говорить",
+                      "так стоп", "все стоп", "стоп джарвис"} or set(command) == {"стоп"}:
+            return cls.PAUSE
+        return cls.ASK
+
+
+class DialogueWindow:
+    """Only verified voice turns can open a window on this connection."""
+
+    def __init__(self, seconds: int, clock=time.monotonic):
+        self.seconds = seconds
+        self._clock = clock
+        self._deadline = 0.0
+        self.generation = 0
+
+    @property
+    def active(self) -> bool:
+        return self._clock() < self._deadline
+
+    def renew(self) -> int:
+        self._deadline = self._clock() + self.seconds
+        return self.seconds
+
+    def close(self) -> None:
+        # Invalidate recognition and responses in flight when muted or reset.
+        self.generation += 1
+        self._deadline = 0.0
 
 
 class Conversation:
     def __init__(self, socket: IOutput, harness: IAgentHarness, speech: ISpeechProvider | None,
-                 milestone: IEventSink, history_turns: int = 6, *, speech_settings: SpeechSettings | None = None):
+                 milestone: IEventSink, history_turns: int = 6, *, speech_settings: SpeechSettings | None = None,
+                 follow_up_seconds: int = 0):
         self.socket, self.harness, self.speech = socket, harness, speech
+        self.window = DialogueWindow(follow_up_seconds)
         self._speech_settings = speech_settings or SpeechSettings()
+        self._opened = False
         self._pipeline: SpeechPipeline | None = None
         self.history = deque(maxlen=history_turns * 2)
         self._events = milestone
@@ -61,16 +112,22 @@ class Conversation:
             raise ProviderError("Дождитесь завершения ответа.")
         self.speech = speech
 
-    async def cancel(self, notify=True):
+    async def cancel(self, notify=True, *, keep_listening=False):
+        self.window.close()
         async with self.lock:
+            if keep_listening:
+                self.window.renew()
             await self._cancel(notify)
 
     async def reset(self):
+        self.window.close()
         async with self.lock:
             await self._cancel(True)
             self.history.clear()
+            self._opened = False
 
     async def close(self):
+        self.window.close()
         async with self.lock:
             await self._cancel(False)
             self.history.clear()
@@ -85,24 +142,43 @@ class Conversation:
                 await self.task
             self.task = None
         if notify:
-            await self.socket.send_json({"type": "cancelled", **self._remote_result()})
+            event = {"type": "cancelled", **self._remote_result()}
+            if self.window.active:
+                event["follow_up_seconds"] = self.window.seconds
+            await self.socket.send_json(event)
 
-    async def ask(self, query):
+    async def ask(self, query, *, spoken=False, acknowledge=False):
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 1600:
             raise ProviderError("Введите от 1 до 1600 символов.")
         async with self.lock:
-            if self.display and await self.display.navigate(query):
-                return
+            if not acknowledge and self.display:
+                view = await self.display.navigate(query)
+                if view:
+                    if view == "backlog":
+                        await self._cancel(True)
+                    return
             await self._cancel(False)
-            await self.socket.send_json({"type": "turn", "text": query.strip(), **self._remote_result()})
-            self.task = asyncio.create_task(self._answer(query.strip()))
+            turn = {"type": "turn", "text": query.strip(), **self._remote_result()}
+            if acknowledge:
+                turn["acknowledge"] = True
+            await self.socket.send_json(turn)
+            generation = self.window.generation if spoken else None
+            self.task = asyncio.create_task(self._answer(query.strip(), generation, acknowledge))
 
-    async def _text(self, user):
+    async def _text(self, user, acknowledge, voice: SpeechPipeline | None):
+        first = not self._opened
+        self._opened = True
+        settings = self._speech_settings
+        if acknowledge:
+            yield settings.wake_reply if first else settings.repeat_wake_reply
+            return
+        if voice:
+            voice.wait_for_answer()
         instructions = SYSTEM
         if self.display and await self.display.begin(user["content"]):
             instructions += (
                 " Этот ответ появится на экране автоматически. Сразу дай запрошенное содержание. "
-                "Если нужно, раздели его на строки. Не проси открыть окно и не запускай инструменты для показа."
+                "Если нужно, раздели его на строки. Не проси открыть окно. Для показа не нужны дополнительные действия."
             )
         messages = [{"role": "system", "content": instructions}, *self.history, user]
         request = AgentRequest([m.copy() for m in messages])
@@ -123,7 +199,12 @@ class Conversation:
                     elif type(event) in (ToolStarted, ToolCompleted, SubagentStarted, ApprovalRequired):
                         stage = type(event).stage
                         self.milestone(stage)
-                        await self.socket.send_json({"type": "activity", "stage": stage})
+                        activity = {"type": "activity", "stage": stage}
+                        if isinstance(event, ToolStarted) and event.tool in ("web", "board"):
+                            activity["tool"] = event.tool
+                            if voice:
+                                voice.cue(settings.web_reply if event.tool == "web" else settings.board_reply)
+                        await self.socket.send_json(activity)
                         if isinstance(event, ApprovalRequired):
                             raise ProviderError("Ассистент запросил разрешение. Подтверждение не отправлено.")
                     else:
@@ -137,7 +218,7 @@ class Conversation:
                 except Exception:
                     self._remote_status = StopStatus.UNCONFIRMED
 
-    async def _answer(self, query):
+    async def _answer(self, query, generation, acknowledge):
         send = self.socket.send_json
         start = time.monotonic()
         user = {"role": "user", "content": query}
@@ -148,7 +229,7 @@ class Conversation:
         )
         try:
             async with asyncio.timeout(150):
-                async with aclosing(self._text(user)) as stream:
+                async with aclosing(self._text(user, acknowledge, voice)) as stream:
                     length = 0
                     async for delta in stream:
                         length += len(delta)
@@ -162,10 +243,14 @@ class Conversation:
                 if not answer:
                     raise ProviderError("Провайдер вернул пустой ответ.")
                 await send({"type": "text_done"})
-                self.history.extend([user, {"role": "assistant", "content": answer}])
+                if not acknowledge:
+                    self.history.extend([user, {"role": "assistant", "content": answer}])
             if voice:
                 await voice.finish()
-            await send({"type": "done"})
+            done = {"type": "done"}
+            if generation == self.window.generation:
+                done["follow_up_seconds"] = self.window.renew()
+            await send(done)
             self.milestone("done")
         except asyncio.CancelledError:
             self.milestone("interrupted")

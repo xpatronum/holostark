@@ -1,3 +1,5 @@
+import {Backlog,Workspace} from "./workspace.js";
+
 // HoloStar shares the console's socket, input and audio controls. Navigation is local.
 export class HoloStar {
   constructor(get) {
@@ -9,14 +11,25 @@ export class HoloStar {
     this.route();
   }
 
+  enableWorkspace(token,backlog) {
+    const $=this.get;
+    this.workspace=new Workspace($,token);
+    if(backlog)this.backlog=new Backlog($,token,this.workspace);
+    $("boardView").hidden=false;
+    $("boardView").onclick=()=>this.select("workspace");
+    $("agentsLabel").textContent="Запуски";
+    this.select("workspace");
+  }
+
   reset() {
+    this.backlog?.remember("");
     this.live=false;
     this.last=null;
     this.answer=null;
     this.result=null;
     this.count=0;
     this.get("screenAgents").replaceChildren();
-    this.select("answer");
+    this.select(this.workspace?"workspace":"answer");
   }
 
   shortcut(text) {
@@ -31,6 +44,7 @@ export class HoloStar {
     const $=this.get;
     const show=location.hash ? location.hash==="#board" : document.body.dataset.view==="board";
     $("display").hidden=!show;
+    this.workspace?.show(show&&this.view==="workspace");
     $("desk").classList.toggle("presenting",show);
     $(show?"voiceNav":"boardNav").removeAttribute("aria-current");
     $(show?"boardNav":"voiceNav").setAttribute("aria-current","page");
@@ -40,7 +54,10 @@ export class HoloStar {
 
   open(view) {
     if(view==="last")this.result=this.last||this.answer;
-    if(view!=="screen")this.select(view==="agents"?"agents":"answer");
+    if(this.workspace&&["workspace","tasks","roster"].includes(view)){
+      if(view!=="workspace")this.workspace.select(view==="tasks"?"tasks":"cards");
+      this.select("workspace");
+    }else if(view!=="screen")this.select(view==="agents"?"agents":"answer");
     if(this.get("display").hidden){
       history.replaceState(null,"","#board");
       this.route();
@@ -63,18 +80,21 @@ export class HoloStar {
   handle(event) {
     switch(event.type){
       case "navigate":
+        if(event.view==="backlog"){this.backlog?.open();break}
         if(event.view==="voice"){
           history.replaceState(null,"","#voice");
           this.route();
         } else this.open(event.view);
         break;
       case "turn":
+        if(!event.acknowledge)this.backlog?.remember(event.text);
         this.live=true;
         this.count=0;
         this.get("screenAgents").replaceChildren();
         this.answer={title:"Ответ",text:""};
         this.result=this.answer;
-        this.select("answer");
+        if(this.view==="workspace")this.render();
+        else this.select("answer");
         break;
       case "display":
         if(!this.live)return;
@@ -142,15 +162,20 @@ export class HoloStar {
 
   select(view) {
     this.view=view;
+    this.workspace?.show(view==="workspace"&&!this.get("display").hidden);
     this.render();
     this.get("screenResult").scrollTop=0;
   }
 
   render() {
     const $=this.get, agents=this.view==="agents";
-    const empty=agents?!this.count:!this.result;
+    const board=this.view==="workspace";
+    $("screenCenter").hidden=board;
+    $("workBoard").hidden=!board;
+    $("boardView").setAttribute("aria-pressed",String(board));
+    const empty=!board&&(agents?!this.count:!this.result);
     $("display").classList.toggle("empty",empty);
-    $("answerView").setAttribute("aria-pressed",String(!agents));
+    $("answerView").setAttribute("aria-pressed",String(!agents&&!board));
     $("agentsView").setAttribute("aria-pressed",String(agents));
     $("agentCount").textContent=this.count;
     $("badge").hidden=!this.count;

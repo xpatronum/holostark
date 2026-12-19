@@ -90,6 +90,7 @@ def _sync(features: list[str], host: Host) -> None:
 
 
 def _doctor(host: Host, as_json: bool) -> None:
+    profile = native.LocalDrama3.load(ROOT)
     data = {
         "platform": host.system,
         "architecture": host.machine,
@@ -103,7 +104,8 @@ def _doctor(host: Host, as_json: bool) -> None:
         "cmake": shutil.which("cmake"),
         "git": shutil.which("git"),
         "lab_server": Path(os.getenv("AUDIOCPP_SERVER", native.lab_server(host.system))).is_file(),
-        "lab_weights": Path(os.getenv("DRAMA3_MODEL", native.MODEL_PATH)).is_file(),
+        "lab_weights": profile.weights(ROOT).is_file(),
+        "local_speech": profile.autostart and not os.getenv("HOLOSTARK_DRAMA3_BASE_URL"),
         "wake_model": models.JarvisModel().path.is_file(),
         "mic_library": native.mic_library(host.system).is_file(),
         "mic_weights": all((ROOT / ".models" / name).is_file() for name in models.MIC_FILES),
@@ -267,7 +269,8 @@ def _run(args, host: Host) -> None:
         port = args.port or os.getenv("DRAMA3_PORT", "8095")
         flags = []
     else:
-        if config := args.config or os.getenv("HOLOSTARK_CONFIG"):
+        local = ROOT / "configs" / "console.local.yaml"
+        if config := args.config or os.getenv("HOLOSTARK_CONFIG") or (local if local.is_file() else None):
             # Resolve against the caller's directory before switching to HOLOSTARK_HOME.
             os.environ["HOLOSTARK_CONFIG"] = str(Path(config).expanduser().resolve(strict=True))
         if args.board or args.no_board:

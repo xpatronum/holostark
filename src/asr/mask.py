@@ -41,9 +41,19 @@ class IWakeDetector(abc.ABC):
 class IRecognitionProvider(abc.ABC):
     """Single synchronous stream. All calls run on the microphone worker."""
 
+    handles_wake_word = False
+
     @abc.abstractmethod
     def start(self) -> None:
         """Reset for a new utterance, discarding any unfinished stream."""
+
+    def start_verified(self) -> None:
+        """Begin a verified initial request, still requiring the wake name."""
+        self.start()
+
+    def start_follow_up(self) -> None:
+        """Begin an owner-verified continuation without requiring another wake."""
+        self.start()
 
     @abc.abstractmethod
     def push(self, samples: Samples) -> str:
@@ -95,6 +105,10 @@ class ISpeakerProfile(abc.ABC):
     @abc.abstractmethod
     def verify(self, audio: Samples) -> Verification:
         """Decide whether the whole utterance matches the enrolled voice."""
+
+    def verify_follow_up(self, audio: Samples) -> Verification:
+        """Verify every continuation, even when no wake word is required."""
+        return self.verify(audio)
 
     def verify_wake(self, audio: Samples) -> Verification:
         """Verify a possibly short keyword utterance without skipping identity checks."""

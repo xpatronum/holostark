@@ -10,6 +10,9 @@ class ISpeechProvider(abc.ABC):
 
     sample_rate: int
 
+    async def prepare(self, phrases: tuple[str, ...]) -> None:
+        """Optionally cache fixed voice cues before the first conversation."""
+
     @abc.abstractmethod
     def stream(self, text: str) -> AsyncIterator[bytes]:
         """Yield mono signed 16-bit little-endian PCM for one spoken phrase."""

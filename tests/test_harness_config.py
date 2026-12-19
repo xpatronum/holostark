@@ -58,6 +58,9 @@ def test_default_and_env(monkeypatch, tmp_path):
 @pytest.mark.parametrize("yaml", [
     "harness: {type: direct}",
     "harness: {type: private-value}",
+    "harness: {type: codex, web_search: bogus}",
+    "harness: {type: codex}\nboard: {type: holostar, port: -1}",
+    "harness: {type: codex}\nboard: {type: holostar, url: https://example.org}",
     "harness: {type: codex}\nspeech: {queue_size: 0}",
     "harness: {type: codex}\nspeech: {chunk_timeout: .inf}",
     "harness: {type: codex}\nspeech: {first_timeout: -1}",
@@ -99,3 +102,21 @@ def test_cli_resolves_config_before_chdir(monkeypatch, tmp_path):
     assert os.environ["HOLOSTARK_CONFIG"] == str(path)
     with pytest.raises(ValueError, match="only applies to the console"):
         cli._run(cli._parser().parse_args(["run", "lab", "--config", str(path)]), host)
+
+
+@pytest.mark.parametrize("override", [True, False])
+def test_local_console_preferences_respect_explicit_config(monkeypatch, tmp_path, override):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(cli.os, "environ", os.environ.copy())
+    monkeypatch.setattr(cli.os, "execv", Mock())
+    monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)
+    local = tmp_path / "configs/console.local.yaml"
+    local.parent.mkdir()
+    local.write_text("harness: {type: codex, web_search: live}\nboard: {type: holostar}")
+    if override:
+        monkeypatch.setenv("HOLOSTARK_CONFIG", str(EXAMPLES / "codex.example.yaml"))
+    cli._run(cli._parser().parse_args(["run", "--no-mic"]), platform.Host("linux", "x86_64"))
+    instance = build_registry().create("harness")
+    assert instance.web_search == ("disabled" if override else "live")
+    assert (instance.board is None) == override

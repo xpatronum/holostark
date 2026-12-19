@@ -120,7 +120,8 @@ class Listener:
         with ExitStack() as stack:
             self.asr = recognizer()
             stack.callback(self.asr.close)
-            if wake_factory and mode in ("dialogue", "listen"):
+            if (wake_factory and mode in ("dialogue", "listen")
+                    and not getattr(type(self.asr), "handles_wake_word", False)):
                 self.wake = WakePrefix(wake_factory())
                 stack.callback(self.wake.close)
             self.echo = Echo() if native else None
@@ -142,7 +143,7 @@ class Listener:
     def close(self):
         self._resources.close()
 
-    def feed(self, pcm):
+    def feed(self, pcm, follow_up: bool = False):
         ref = None
         if self.echo:
             samples, ref = self.echo.apply(pcm)
@@ -188,8 +189,8 @@ class Listener:
             if self.mode in ("listen", "noise") and len(self.frames) >= 36 and len(self.frames) % 16 == 4:
                 self.preview = self.profile.preview(np.concatenate(self.frames[-63:]))
             if self.quiet >= (30 if self.mode == "enroll" else 21) or len(self.frames) >= 405:
-                if self.voiced >= 10:
-                    result = self.finish()
+                if self.voiced >= (7 if self.mode == "dialogue" else 10):
+                    result = self.finish(follow_up=follow_up)
                     if self.mode != "dialogue" or result["matched"]:
                         events.append(result)
                 else:
@@ -200,14 +201,19 @@ class Listener:
                                score=self.preview, text=self.text if self.mode == "enroll" else ""))
         return events
 
-    def _recognize(self, audio):
-        self.asr.start()
+    def _recognize(self, audio, *, follow_up):
+        if follow_up:
+            self.asr.start_follow_up()
+        elif self.mode == "dialogue":
+            self.asr.start_verified()
+        else:
+            self.asr.start()
         step = 6 * FRAME
         for offset in range(0, len(audio), step):
             self.asr.push(audio[offset:offset + step])
         return self.asr.finish()
 
-    def finish(self):
+    def finish(self, *, follow_up: bool = False):
         if not self.frames:
             raise ValueError("Речи не слышно. Проверьте микрофон и повторите.")
         end = len(self.frames) - max(0, self.quiet - 5)
@@ -227,15 +233,22 @@ class Listener:
                 raise ValueError("Не удалось разобрать фразу с экрана. Повторите её целиком в тишине.")
             return dict(type="enrolled", profile=self.profile.enroll(audio))
         detected = self.wake and self.wake.finish()
-        result = self.profile.verify_wake(audio) if detected else self.profile.verify(audio)
+        continuing = self.mode == "dialogue" and follow_up
+        if continuing:
+            result = self.profile.verify_follow_up(audio)
+        elif detected:
+            result = self.profile.verify_wake(audio)
+        else:
+            result = self.profile.verify(audio)
         accepted = result["matched"] and self.mode in ("listen", "dialogue")
-        text = self._recognize(audio) if accepted else ""
+        text = self._recognize(audio, follow_up=continuing) if accepted else ""
         wake = accepted and is_call(text)
-        if detected and accepted and not wake:
+        if detected and accepted and not continuing and not wake:
             text, replacements = _ACOUSTIC_ADDRESS.subn("Джарвис", text, count=1)
             wake = bool(replacements)
         if result.get("name_only"):
             text = "Джарвис" if wake else ""
         if wake and self.mode == "listen":
             self.done = True
-        return dict(type="result", text=text, wake=wake, seconds=duration, **result)
+        return dict(type="result", text=text, wake=wake, seconds=duration,
+                    follow_up=accepted and continuing and not wake and bool(words(text)), **result)

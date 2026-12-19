@@ -106,11 +106,32 @@ The console silently drops rejected phrases, including follow-ups and stop comma
 
 When enabled, Jarvis v2 processes up to the first 1.75 seconds of each utterance, including audio buffered before VAD fired. It uses the same audio.cpp CPU library as GigaAM. The default detection threshold is 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. Outside enrollment, the server verifies the speaker before transcription. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. An unrelated phrase cannot trigger a command on the strength of a detector hit alone.
 
-A detected name can be as short as 0.32 seconds. For speech shorter than one second, the automatic speaker threshold for acknowledging the name is capped at 0.40. If the score falls below the normal threshold, only the name may reach the assistant. A manual speaker threshold always takes precedence. These settings trade some false activations for higher recall.
-
-WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. The automatic threshold is an initial estimate based on how similar your enrollment samples are. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
+WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. Automatic thresholds depend on trimmed speech duration and whether a conversation is active. A manual threshold overrides both adjustments. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
 
 Developers can replace the recognizer or speaker profile through [`IRecognitionProvider` and `ISpeakerProfile`](../src/asr/mask.py). The recognizer accepts mono 16 kHz float32 samples. `push` returns the cumulative transcript and `finish` returns the final text. See the [provider guide](holostark.md#provider-interfaces).
+
+## Continue without repeating the name
+
+In the main console, enable the microphone and say “Jarvis” or “Jarvis, check the connection”. An isolated name opens a 180-second window. As the first turn in a new conversation it gets “Слушаю, сэр.” Later, after the window closes, an isolated name gets “Слушаю.” With speech off, the reply appears as text only. This exchange skips the agent and stays out of its history. Configure these phrases with `speech.wake_reply` and `speech.repeat_wake_reply`. The timer restarts after each accepted voice request and when the server finishes streaming its answer. During the window, a verified utterance can reach the selected provider without a wake word. This includes background speech if it matches the profile. The microphone stays on until you mute, disconnect or leave the console. When the timer expires, say the name again.
+
+During the window, say just the name, “Подожди” or “Остановись” to interrupt silently and keep listening. A new question also replaces the current answer. “Стоп, а почему так?” is a question. These shortcuts require the same speaker verification as other commands.
+
+Say “stop” or “стоп” during the window, use the interrupt button, start a new conversation or mute to close the window. Verification failures do not prolong it. Typed input cannot open a window. Reconnecting starts with no active window. The two-minute profile check on `/profile` is independent.
+
+Configure the `voice` section of your existing console YAML. Defaults are shown below. Setting `follow_up_seconds` to 0 restores a wake word per command and the two-minute microphone timer. The profile slider sets a fixed similarity threshold. Choose **Auto** to use the duration bands again.
+
+```yaml
+voice:
+  follow_up_seconds: 180
+  minimum_seconds: 0.24
+  brief_threshold: 0.22  # under 0.6 s
+  short_threshold: 0.27  # 0.6 to under 1.0 s
+  medium_threshold: 0.32  # 1.0 to under 1.5 s
+  long_threshold: 0.37  # 1.5 s and above
+  follow_up_discount: 0.02  # automatic mode only, with a floor of 0.20
+```
+
+Check both missed commands and false matches on the profile page before changing thresholds. Set `follow_up_seconds: 0` to require the name on every command.
 
 ## Local data
 

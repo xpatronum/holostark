@@ -9,7 +9,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from src.asr.live_signal import is_call, words
 from .mask import IRegistry
 from .errors import ProviderError
-from .conversation import Conversation
+from .conversation import Conversation, VoiceAction
 
 
 class Microphone:
@@ -22,6 +22,7 @@ class Microphone:
         self.queue = asyncio.Queue(maxsize=18)
 
     async def stop(self):
+        self.conversation.window.close()
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
@@ -46,6 +47,29 @@ class Microphone:
         if self.queue.full():
             raise ProviderError("Микрофон перегружен. Повторите запись.")
         self.queue.put_nowait({"type": "websocket.receive", "bytes": data})
+
+    async def _route(self, event, continuing: bool):
+        if event["type"] != "result":
+            return await self.socket.send_json(event)
+        if not event.get("matched"):
+            return
+        text = event["text"]
+        tokens = words(text)
+        wake = bool(event.get("wake") and is_call(text))
+        follow_up = bool(continuing and event.get("follow_up") and tokens and not wake)
+        event.update(wake=wake, follow_up=follow_up)
+        if not (wake or follow_up):
+            return await self.socket.send_json(event)
+        command = tokens[1:] if wake else tokens
+        action = VoiceAction.classify(command, active=continuing or self.conversation.busy)
+        window = self.conversation.window
+        event["follow_up_seconds"] = 0 if action is VoiceAction.STOP else window.renew()
+        event["awaiting_command"] = action is VoiceAction.WAKE
+        await self.socket.send_json(event)
+        if action in (VoiceAction.STOP, VoiceAction.PAUSE):
+            await self.conversation.cancel(keep_listening=action is VoiceAction.PAUSE)
+        else:
+            await self.conversation.ask(text, spoken=True, acknowledge=event["awaiting_command"])
 
     async def _run(self):
         send = self.socket.send_json
@@ -73,16 +97,12 @@ class Microphone:
                 try:
                     await send({"type": "listening", "seconds": self.limit})
                     async with asyncio.timeout(self.limit):
+                        window = self.conversation.window
                         async for block in iterator:
-                            for event in await run(engine.feed, block):
-                                if event["type"] == "result" and not event.get("matched"):
-                                    continue
-                                await send(event)
-                                if event["type"] == "result" and event.get("wake") and is_call(event["text"]):
-                                    if words(event["text"])[1:] in (["стоп"], ["замолчи"], ["отмена"], ["stop"]):
-                                        await self.conversation.cancel()
-                                    else:
-                                        await self.conversation.ask(event["text"])
+                            generation, continuing = window.generation, window.active
+                            for event in await run(engine.feed, block, continuing):
+                                if generation == window.generation:
+                                    await self._route(event, continuing)
                 finally:
                     await iterator.aclose()
                     await run(engine.close)
@@ -92,7 +112,8 @@ class Microphone:
             await send({"type": "notice", "message": str(exc) if isinstance(exc, ProviderError)
                         else "Проверьте доступ к микрофону и модель распознавания."})
         finally:
-            with suppress(OSError, RuntimeError):
+            self.conversation.window.close()
+            with suppress(WebSocketDisconnect, OSError, RuntimeError):
                 await send({"type": "muted"})
 
 
@@ -156,10 +177,13 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             voice = None if speech == "off" else providers.create("speech", speech)
             harness = providers.create("harness", cfg.get("harness", cfg.get("text")))
             chat = Conversation(ws, harness, voice, events(), app.state.history_turns,
-                                speech_settings=app.state.speech_settings)
-            mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"), limit)
+                                speech_settings=app.state.speech_settings,
+                                follow_up_seconds=app.state.voice.follow_up_seconds)
+            # The profile lab keeps its own bounded recording timer.
+            mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"),
+                             None if chat.window.seconds else limit)
             session = DialogueSession(chat, mic, providers)
-            await ws.send_json({"type": "ready"})
+            await ws.send_json({"type": "ready", "capabilities": harness.capabilities()})
             chat.display = display
             while True:
                 message = await ws.receive()
@@ -172,7 +196,7 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
         except (WebSocketDisconnect, OSError):
             pass
         except (ValueError, KeyError, TimeoutError, ProviderError) as exc:
-            with suppress(OSError, RuntimeError):
+            with suppress(WebSocketDisconnect, OSError, RuntimeError):
                 await ws.send_json({"type": "error", "message": str(exc) if isinstance(exc, ProviderError)
                                     else "Ошибка соединения. Обновите страницу."})
         finally:
@@ -180,5 +204,5 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
                 await mic.stop()
             if chat:
                 await chat.close()
-            with suppress(OSError, RuntimeError):
+            with suppress(WebSocketDisconnect, OSError, RuntimeError):
                 await ws.close()

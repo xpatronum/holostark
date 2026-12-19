@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from functools import partial
 import logging
 import os
@@ -19,19 +19,38 @@ from src.asr.capture import endpoints, packets, windows_command
 from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
-from src.holostark.display import HoloStar
+from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
+from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
-from src.holostark.config import load_config
+from src.holostark.config import SpeechSettings, load_config
+from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
 from src.holostark.mask import IDisplay, IEventSink, IRegistry
 from src.holostark.transport import install_dialogue
+from src.tts.mask import ISpeechProvider
 
 UI = PROJECT / "src/asr/live_ui"
 CONSOLE = PROJECT / "src/holostark/ui"
 OUTPUT = ROOT / "outputs/live_voice"
 LIMITS = {"enroll": 25, "listen": 120, "noise": 20}
 log = logging.getLogger("uvicorn.error")
+
+
+async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
+    phrases = tuple(p for p in (settings.web_reply, settings.board_reply, settings.waiting_reply) if p)
+    if not phrases:
+        return
+    try:
+        async with asyncio.timeout(90):
+            key = await asyncio.to_thread(registry.default_speech)
+            if key == "off":
+                return
+            provider = registry.create("speech", key)
+            if isinstance(provider, ISpeechProvider):
+                await provider.prepare(phrases)
+    except Exception as exc:
+        log.warning("Could not preload local voice cues (%s)", type(exc).__name__)
 
 
 def create_app(profile_path=None, port=8097, native=True, providers: IRegistry | None = None,
@@ -48,12 +67,23 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     @asynccontextmanager
     async def lifespan(app):
         config = load_config()
-        app.state.providers = providers or build_registry(config)
+        if display_factory is None:
+            config = config.model_copy(update={"board": None})
+        board = HoloStarReader(config.board.port) if config.board else None
+        app.state.board = board
+        app.state.backlog = None
+        if board and display_factory is HoloStar:
+            app.state.display_factory = WorkspaceScreen
+            if config.board.backlog:
+                app.state.backlog = HoloStarBacklog(config.board.port, board)
+                app.state.display_factory = BacklogScreen
+        app.state.providers = providers or build_registry(config, board=board)
         # Only server configuration can choose the detector. Create it on the mic worker.
         app.state.wake_factory = (partial(app.state.providers.create, "wake")
                                   if app.state.providers.describe().get("wake") else None)
         app.state.history_turns = config.history_turns
         app.state.speech_settings = config.speech
+        app.state.voice = config.voice
         enable_mic = os.getenv("HOLOSTARK_MIC", "auto") != "off" and (
             config.microphone.enabled and (
                 profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file()
@@ -62,19 +92,36 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         if enable_mic and profile_factory is None:
             try:
                 import torch
-                import onnxruntime
-                import torchaudio
+                # Both optional native extensions must load before advertising microphone support.
+                import onnxruntime  # noqa: F401
+                import torchaudio  # noqa: F401
                 torch.set_num_threads(2)
             except (ImportError, OSError):
                 log.warning("Microphone dependencies unavailable. Starting in text mode.")
                 enable_mic = False
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice") as executor:
             app.state.executor = executor
-            app.state.profile = (profile_factory or VoiceProfile)(path) if enable_mic else None
+            app.state.profile = None
+            if enable_mic:
+                app.state.profile = profile_factory(path) if profile_factory else VoiceProfile(path, policy=config.voice)
             command = windows_command() if native and enable_mic else None
             app.state.devices = await asyncio.to_thread(endpoints, command)
             app.state.command = command if app.state.devices else None
-            yield
+            if native and providers is None and LocalDrama3.config_path(ROOT).is_file():
+                from src.tts.drama3 import DramaEngine
+                runtime = DramaEngine.console_runtime()
+            else:
+                runtime = nullcontext()
+            async with runtime:
+                preload = None
+                if native and providers is None and config.speech.preload_cues:
+                    preload = asyncio.create_task(_prepare_cues(app.state.providers, config.speech))
+                try:
+                    yield
+                finally:
+                    if preload:
+                        preload.cancel()
+                        await asyncio.gather(preload, return_exceptions=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -117,7 +164,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     @app.get("/assets/{name}")
     def asset(name: str):
         if name in {"console.js", "console.css", "reactor.js", "mark.svg", "capture.js",
-                    "display.js", "display.css"}:
+                    "display.js", "display.css", "workspace.js"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
             return FileResponse(OUTPUT / name, media_type="audio/wav")
@@ -127,12 +174,41 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @app.get("/api/status")
     def status():
+        registry: IRegistry = app.state.providers
+        catalog = registry.describe()
         return dict(profile=app.state.profile.status() if app.state.profile else None,
                     devices=app.state.devices,
                     phrases=PHRASES, limits=LIMITS, busy=busy.locked(),
-                    providers=app.state.providers.describe(),
-                    shortcuts=display_factory.shortcuts if display_factory is not None else {},
+                    providers=catalog, default_speech=registry.default_speech(),
+                    follow_up_seconds=app.state.voice.follow_up_seconds,
+                    default_asr=next(iter(catalog.get("asr", {})), None),
+                    board=app.state.board is not None,
+                    backlog=app.state.backlog is not None,
+                    shortcuts=app.state.display_factory.shortcuts if app.state.display_factory else {},
                     reply=(OUTPUT / "response.wav").is_file())
+
+    @app.get("/api/board")
+    async def workspace(request: Request):
+        if not app.state.board:
+            return Response(status_code=404)
+        if request.headers.get("x-voice-token") != token:
+            return Response(status_code=403)
+        try:
+            return await app.state.board.snapshot()
+        except ProviderError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+
+    @app.post("/api/board/backlog")
+    async def enqueue(draft: TaskDraft):
+        backlog: IBacklog | None = app.state.backlog
+        if backlog is None:
+            return Response(status_code=404)
+        try:
+            await backlog.enqueue(draft)
+        except ProviderError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        app.state.board.invalidate()
+        return Response(status_code=204)
 
     @app.post("/api/warmup")
     async def warmup(speech: str | None = None):

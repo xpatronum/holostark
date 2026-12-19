@@ -42,6 +42,23 @@ per recording. Replace the sample text with an exact transcript of your audio.
   console's environment. Otherwise the console uses the first ID in its own
   `DRAMA3_REFERENCES` variable or falls back to `0011`.
 
+### Start speech with the console
+
+Once you have an audio.cpp server binary, weights and the reference above, create the local file `configs/drama3.local.yaml` under the workspace root. It is ignored by Git.
+
+```yaml
+autostart: true
+# Optional overrides for an existing GGUF and matching tower adapter
+# model: .models/local/drama3.gguf
+# adapter: data/voice/adapter
+```
+
+Run `uv run holostark run` and open the [console](http://127.0.0.1:8097/). Select **Drama 3** in the speech menu and click **Прогреть голос** before the first reply. This also works with keyboard input and no microphone. The model loads on first use. A local server started by the console stops when the console exits.
+
+The default native address is `http://127.0.0.1:18095/v1`. When using Voice Lab as well, start it first so the console can reuse its server. Setting `HOLOSTARK_DRAMA3_BASE_URL` selects an external server and skips autostart. Absent the local file, autostart is off. Check `uv run holostark doctor` for the configured mode, binary and weights.
+
+Paths in this file resolve against the workspace. `DRAMA3_MODEL` overrides `model`. A configured `adapter` directory must contain `adapter.json` and `adapter.safetensors` and applies to every reference on that engine. The optional `codec_batch_frames` (positive integer) and `device_sampling` (boolean) fields override audio.cpp session defaults. Voice Lab reads the same local model and adapter settings.
+
 ### Build and run Voice Lab
 
 The installer builds the pinned audio.cpp server and CLI, downloads the 22.9 GiB GGUF file and verifies its SHA-256 checksum. Use `--no-download` if you manage the weights separately and set `DRAMA3_MODEL` to your GGUF path.

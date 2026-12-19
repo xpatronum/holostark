@@ -101,6 +101,15 @@ def test_mic_bootstraps_independently(commands, monkeypatch):
     assert commands.call_args.args[0][-1] == "audiocpp"
 
 
+@pytest.mark.parametrize("system", ["macos", "linux"])
+def test_mic_openmp_flags_are_specific_to_apple_clang(commands, monkeypatch, system):
+    monkeypatch.setattr(native, "system_name", lambda: system)
+    native.setup_mic()
+    configure = commands.call_args_list[-2].args[0]
+    for flag in ("-DENGINE_ENABLE_OPENMP=OFF", "-DGGML_OPENMP=OFF"):
+        assert (flag in configure) == (system == "macos")
+
+
 def test_mic_reuses_custom_source(commands, tmp_path, monkeypatch):
     source = tmp_path / "custom audio.cpp"
     source.mkdir()

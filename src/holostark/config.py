@@ -9,6 +9,7 @@ from pydantic import (BaseModel, ConfigDict, Field, JsonValue, SecretStr, Valida
                       field_validator, model_validator)
 import yaml
 
+from src.asr.policy import VoicePolicy
 from src.llm.openai_compatible import OpenAICompatibleProvider
 from .launcher.platform import ROOT
 
@@ -46,6 +47,12 @@ class Endpoint(Settings):
         return SecretStr(key)
 
 
+class BoardSettings(Settings):
+    type: Literal["holostar"]
+    port: int = Field(default=8787, ge=1, le=65535)
+    backlog: bool = False
+
+
 class WakeWord(Settings):
     """Source of the checksum-pinned Jarvis v2 model, or a local copy of that file."""
 
@@ -72,6 +79,7 @@ class MicrophoneSettings(Settings):
 
 class Codex(Settings):
     type: Literal["codex"]
+    web_search: Literal["disabled", "cached", "live"] = "disabled"
     model: str | None = None
     effort: str | None = None
 
@@ -108,6 +116,14 @@ class Anthropic(Model):
 
 
 class SpeechSettings(Settings):
+    wake_reply: str = Field(default="Слушаю, сэр.", max_length=100)
+    repeat_wake_reply: str = Field(default="Слушаю.", max_length=100)
+    web_reply: str | None = Field(default="Секунду, поищу.", max_length=100)
+    board_reply: str | None = Field(default="Проверю доску.", max_length=100)
+    waiting_reply: str | None = Field(default="Секунду.", max_length=100)
+    waiting_delay: float = Field(default=3, gt=0, le=60)
+    preload_cues: bool = True
+    cue_timeout: float = Field(default=2, gt=0, le=10)
     queue_size: int = Field(default=24, ge=1, le=128)
     first_timeout: float = Field(default=30, gt=0, le=150)
     chunk_timeout: float = Field(default=10, gt=0, le=90)
@@ -115,6 +131,8 @@ class SpeechSettings(Settings):
 
 
 class ConsoleConfig(Settings):
+    board: BoardSettings | None = None
+    voice: VoicePolicy = Field(default_factory=VoicePolicy)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
     history_turns: int = Field(default=6, ge=0, le=50)
     harness: Annotated[Codex | Hermes | Direct, Field(discriminator="type")] = Field(

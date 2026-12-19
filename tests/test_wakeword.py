@@ -153,3 +153,16 @@ def test_registry_prefers_an_explicit_wake_plugin_and_loads_weights_lazily(tmp_p
     registry = build_registry()
     assert list(registry.describe()["wake"]) == ["mine"]
     assert isinstance(registry.create("wake"), Detector)
+
+
+def test_recognizer_with_its_own_detector_skips_duplicate_model(monkeypatch):
+    class IntegratedRecognizer:
+        handles_wake_word = True
+        close = Mock()
+
+    monkeypatch.setattr(live_signal, "VoiceActivity", Mock())
+    factory = Mock(side_effect=AssertionError)
+    engine = live_signal.Listener(Mock(), "dialogue", False, IntegratedRecognizer, wake_factory=factory)
+    engine.close()
+    factory.assert_not_called()
+    IntegratedRecognizer.close.assert_called_once()

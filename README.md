@@ -42,9 +42,9 @@ The web interface and voice enrollment prompts are currently in Russian. The gui
 
 ## Show something on screen
 
-[HoloStar](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. When a harness reports a subagent launch, the screen switches to **Агенты**. A launch is a record of an event. It does not establish whether that agent is still running.
+[HoloStar](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. When a harness reports a subagent launch, the screen switches to the launches list. A launch is a record of an event. It does not establish whether that agent is still running.
 
-`uv run holostark run` includes the screen. Use `uv run holostark run --board` to start on it or `--no-board` to disable it. The old `setup board`, `run board` and `service board` commands have been retired. No database, companion server or Docker setup is needed. See [screen integration](docs/holostark.md#native-screen) for display events and shortcuts.
+`uv run holostark run` includes the screen. Use `uv run holostark run --board` to start on it or `--no-board` to disable it. The old `setup board`, `run board` and `service board` commands have been retired. The basic screen works without a database. For saved projects and agent status, [connect a HoloStar workspace and enable Codex web search](docs/holostark.md#web-search-and-board-access). The optional connector reads existing RethinkDB data through a separately deployed HoloStar API. [Manual backlog submission](docs/holostark.md#review-a-question-for-the-backlog) requires its own opt-in and a review in the console. See [screen integration](docs/holostark.md#native-screen) for display events and shortcuts.
 
 ## Choose features
 
@@ -88,8 +88,8 @@ Editable installs keep weights, profiles and generated audio under the checkout.
 
 ## Enable voice
 
-1. Start [Voice Lab](docs/drama3.md) or configure a remote endpoint. Select **Drama 3** in the speech output menu, marked with a speaker icon. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
-2. Start the [microphone console](docs/live-voice.md) without `--no-mic` and record three samples on the profile page. Start a request with “Jarvis”. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
+1. [Start Drama 3 with the console](docs/drama3.md#start-speech-with-the-console), run Voice Lab separately or configure a remote endpoint. Speech output works before microphone enrollment. The console selects **Drama 3** when the local server is ready or a remote endpoint is configured. The browser remembers your choice in the speaker menu, including when you turn speech off. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
+2. Start the [microphone console](docs/live-voice.md) without `--no-mic` and record three samples on the profile page. Say “Jarvis” once, alone or with your first request. On hearing just the name, the console replies “Слушаю, сэр.” You can continue without repeating the name for three minutes after each spoken turn. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
 
 ## Optional Voice Lab user service
 
@@ -118,7 +118,7 @@ The [Jarvis v2 detector](docs/live-voice.md#microphone-settings) listens for the
 
 ## Data flow
 
-The default microphone path runs locally. The selected assistant receives verified wake-word requests or explicitly typed messages together with the recent conversation. The default Codex adapter disables shell commands and tool integrations. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
+The default microphone path runs locally. The selected assistant receives verified voice requests, including follow-ups while the conversation window is open, or explicitly typed messages together with the recent conversation. The Codex adapter disables shell commands. Web search and HoloStar reads are opt-in. When configured, search queries and requested board details can be sent to Codex. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
 
 The console binds to loopback. Keep the ports private. Voice Lab stores synthesis jobs locally. Weights, references, profiles, credentials and generated audio are excluded from Git. Bring your own reference audio with permission to use it.
 
@@ -128,4 +128,4 @@ The console binds to loopback. Keep the ports private. Voice Lab stores synthesi
 uv run --locked --group dev python -m pytest -q
 ```
 
-Tests use mock providers. Optional local integration checks run when their CPU models and fixtures are available.
+Run the browser logic tests with `node --test tests/*.mjs` on Node.js 22 or later. The Python tests use mock providers. Optional local integration checks run when their CPU models and fixtures are available.

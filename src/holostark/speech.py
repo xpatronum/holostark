@@ -1,6 +1,7 @@
 """One bounded, cancellable speech stream per answer."""
 import asyncio
 from contextlib import aclosing
+import logging
 import re
 import time
 
@@ -8,6 +9,8 @@ from src.tts.mask import ISpeechProvider
 from .config import SpeechSettings
 from .errors import ProviderError
 from .mask import IOutput
+
+log = logging.getLogger(__name__)
 
 
 class Phrases:
@@ -64,15 +67,43 @@ class SpeechPipeline:
         # One reserved slot for the terminator, even if the phrase budget is used up.
         self.queue: asyncio.Queue[str | None] = asyncio.Queue(settings.queue_size + 1)
         self.started = self.failed = False
+        self._timer: asyncio.TimerHandle | None = None
+        self._cue: asyncio.Task | None = None
+        self._answering = False
+        self._cue_audible = False
         self.worker = asyncio.create_task(self._play())
 
+    def wait_for_answer(self):
+        if self.settings.waiting_reply:
+            self._timer = asyncio.get_running_loop().call_later(
+                self.settings.waiting_delay, self.cue, self.settings.waiting_reply
+            )
+
+    def cue(self, phrase: str | None):
+        """Speak at most one local progress cue, never the tool's input or output."""
+        if self._timer:
+            self._timer.cancel()
+        if phrase and not self._answering and self._cue is None:
+            self._cue = asyncio.create_task(self._play_cue(phrase))
+
+    async def _play_cue(self, phrase: str):
+        try:
+            async with asyncio.timeout(self.settings.cue_timeout):
+                await self._synthesize(phrase, cue=True)
+        except Exception as exc:
+            # An optional cue must not disable synthesis of the actual answer.
+            log.debug("Speech cue unavailable (%s)", type(exc).__name__)
+
     def cancel(self):
-        if not self.worker.done() and not self.worker.cancelling():
-            self.worker.cancel()
+        if self._timer:
+            self._timer.cancel()
+        for task in (self.worker, self._cue):
+            if task and not task.done() and not task.cancelling():
+                task.cancel()
 
     async def close(self):
         self.cancel()
-        await asyncio.gather(self.worker, return_exceptions=True)
+        await asyncio.gather(*(t for t in (self.worker, self._cue) if t), return_exceptions=True)
 
     async def _fail(self, message: str):
         if not self.failed:
@@ -82,6 +113,12 @@ class SpeechPipeline:
     async def push(self, delta: str, *, final=False):
         if self.failed:
             return
+        if not self._answering and (delta.strip() or final):
+            self._answering = True
+            if self._timer:
+                self._timer.cancel()
+            if self._cue and not self._cue_audible:
+                self._cue.cancel()
         for phrase in self.phrases.push(delta, final):
             if self.queue.qsize() >= self.settings.queue_size:
                 self.cancel()
@@ -103,8 +140,13 @@ class SpeechPipeline:
 
     async def _play(self):
         try:
-            while (phrase := await self.queue.get()) is not None:
+            phrase = await self.queue.get()
+            # Keep a single consumer of the provider, even during cancellation cleanup.
+            if self._cue:
+                await asyncio.gather(self._cue, return_exceptions=True)
+            while phrase is not None:
                 await self._synthesize(phrase)
+                phrase = await self.queue.get()
         except TimeoutError:
             await self._fail("Синтезатор не прислал звук вовремя.")
         except ProviderError as exc:
@@ -112,7 +154,7 @@ class SpeechPipeline:
         except Exception:
             await self._fail("Ошибка синтеза речи.")
 
-    async def _synthesize(self, phrase: str):
+    async def _synthesize(self, phrase: str, *, cue=False):
         async with aclosing(self.provider.stream(phrase)) as stream:
             first = True
             while True:
@@ -126,9 +168,12 @@ class SpeechPipeline:
                     return
                 if not block or len(block) % 2:
                     raise ProviderError("Проверьте формат PCM16.")
-                first = False
-                if not self.started:
+                if cue and first:
+                    self._cue_audible = True
+                    await self.output.send_json({"type": "audio", "rate": self.provider.sample_rate, "cue": True})
+                elif not cue and not self.started:
                     elapsed = round((time.monotonic() - self.start) * 1000)
                     await self.output.send_json({"type": "audio", "rate": self.provider.sample_rate, "ms": elapsed})
                     self.started = True
+                first = False
                 await self.output.send_bytes(block)

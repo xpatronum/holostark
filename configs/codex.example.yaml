@@ -1,14 +1,30 @@
 # The default when no config is supplied. Uses the local Codex CLI login.
 history_turns: 6
 speech:
+  wake_reply: "Слушаю, сэр."
+  repeat_wake_reply: "Слушаю."
+  # Set an individual cue to null to disable it.
+  web_reply: "Секунду, поищу."
+  board_reply: "Проверю доску."
+  waiting_reply: "Секунду."
+  waiting_delay: 3
+  preload_cues: true  # Local Drama 3 only
+  cue_timeout: 2
   queue_size: 24
   first_timeout: 30
   chunk_timeout: 10
   drain_timeout: 120
 harness:
   type: codex
+  web_search: disabled  # disabled, cached, live
   # model: your-codex-model
   # effort: low
+
+# Optional read-only access through the local HoloStar API.
+# board:
+#   type: holostar
+#   port: 8787
+#   backlog: true  # Optional manual submission after preview in the console
 
 # Defaults for "uv run holostark run". Save as configs/console.local.yaml to override.
 microphone:
