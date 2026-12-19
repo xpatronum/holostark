@@ -27,7 +27,7 @@ class Microphone:
             self.task = None
 
     def start(self, source):
-        if self.task and not self.task.done():
+        if self.listening:
             raise ProviderError("Микрофон уже включён.")
         if source not in ("windows", "browser"):
             raise ProviderError("Неизвестный источник.")
@@ -35,8 +35,12 @@ class Microphone:
         self.queue = asyncio.Queue(maxsize=18)
         self.task = asyncio.create_task(self._run())
 
+    @property
+    def listening(self):
+        return self.task is not None and not self.task.done()
+
     def feed(self, data):
-        if not self.task or self.task.done() or self.source != "browser":
+        if not self.listening or self.source != "browser":
             return
         if self.queue.full():
             raise ProviderError("Микрофон перегружен. Повторите запись.")
@@ -69,9 +73,10 @@ class Microphone:
                     async with asyncio.timeout(self.limit):
                         async for block in iterator:
                             for event in await run(engine.feed, block):
+                                if event["type"] == "result" and not event.get("matched"):
+                                    continue
                                 await send(event)
-                                if (event["type"] == "result" and event.get("matched")
-                                        and event.get("wake") and is_call(event["text"])):
+                                if event["type"] == "result" and event.get("wake") and is_call(event["text"]):
                                     if words(event["text"])[1:] in (["стоп"], ["замолчи"], ["отмена"], ["stop"]):
                                         await self.conversation.cancel()
                                     else:
@@ -87,6 +92,49 @@ class Microphone:
         finally:
             with suppress(OSError, RuntimeError):
                 await send({"type": "muted"})
+
+
+class DialogueSession:
+    """Route commands and keep audio changes local to this connection."""
+
+    def __init__(self, chat: Conversation, mic: Microphone, providers: IRegistry):
+        self.chat, self.mic, self.providers = chat, mic, providers
+
+    def select_provider(self, kind, key):
+        if self.mic.listening or self.chat.busy:
+            raise ProviderError("Сначала выключите микрофон и дождитесь завершения ответа.")
+        if kind == "speech" and key == "off":
+            self.chat.set_speech(None)
+        elif (kind not in ("asr", "speech") or not isinstance(key, str)
+              or key not in self.providers.describe()[kind]):
+            raise ProviderError("Неизвестный провайдер.")
+        elif kind == "speech":
+            self.chat.set_speech(self.providers.create("speech", key))
+        else:
+            # Create the recognizer on the microphone worker only when listening.
+            self.mic.asr = key
+
+    async def handle(self, request):
+        kind = request.get("type") if isinstance(request, dict) else None
+        if kind == "ask":
+            await self.chat.ask(request.get("text"))
+        elif kind == "cancel":
+            await self.chat.cancel()
+        elif kind == "mic":
+            self.mic.start(request.get("source"))
+        elif kind == "mute":
+            await self.mic.stop()
+        elif kind == "reset":
+            await self.chat.reset()
+        elif kind == "provider":
+            try:
+                self.select_provider(request.get("kind"), request.get("key"))
+            except ProviderError as exc:
+                await self.chat.socket.send_json({"type": "provider", "message": str(exc)})
+            else:
+                await self.chat.socket.send_json({"type": "provider", "kind": request["kind"], "key": request["key"]})
+        else:
+            raise ProviderError("Неизвестная команда.")
 
 
 def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
@@ -106,6 +154,7 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             harness = providers.create("harness", cfg.get("harness", cfg.get("text")))
             chat = Conversation(ws, harness, voice, events(), app.state.history_turns)
             mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"), limit)
+            session = DialogueSession(chat, mic, providers)
             await ws.send_json({"type": "ready"})
             while True:
                 message = await ws.receive()
@@ -114,20 +163,7 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
                 if message.get("bytes") is not None:
                     mic.feed(message["bytes"])
                     continue
-                request = json.loads(message["text"])
-                kind = request.get("type") if isinstance(request, dict) else None
-                if kind == "ask":
-                    await chat.ask(request.get("text"))
-                elif kind == "cancel":
-                    await chat.cancel()
-                elif kind == "mic":
-                    mic.start(request.get("source"))
-                elif kind == "mute":
-                    await mic.stop()
-                elif kind == "reset":
-                    await chat.reset()
-                else:
-                    raise ProviderError("Неизвестная команда.")
+                await session.handle(json.loads(message["text"]))
         except (WebSocketDisconnect, OSError):
             pass
         except (ValueError, KeyError, TimeoutError, ProviderError) as exc:

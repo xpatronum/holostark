@@ -4,14 +4,17 @@ from collections import deque
 from contextlib import aclosing, suppress
 import re
 import time
+import logging
 
 from src.harness.mask import (
-    AgentRequest, ApprovalRequired, IAgentHarness, SubagentStarted, TextDelta,
+    AgentRequest, ApprovalRequired, IAgentHarness, StopStatus, SubagentStarted, TextDelta,
     ToolCompleted, ToolStarted, TurnCompleted,
 )
 from src.tts.mask import ISpeechProvider
 from .errors import ProviderError
 from .mask import IEventSink, IOutput
+
+log = logging.getLogger(__name__)
 
 SYSTEM = (
     "Ты Джарвис, голосовой ассистент HoloStark. Отвечай естественно, на языке "
@@ -64,9 +67,32 @@ class Conversation:
                  milestone: IEventSink, history_turns: int = 6):
         self.socket, self.harness, self.speech = socket, harness, speech
         self.history = deque(maxlen=history_turns * 2)
-        self.milestone = milestone
+        self._events = milestone
+        self._remote_status: StopStatus | None = None
         self.task = None
         self.lock = asyncio.Lock()
+
+    def milestone(self, stage: str):
+        try:
+            self._events(stage)
+        except Exception as exc:
+            # A broken optional sink cannot suppress a reply or expose exception details.
+            log.warning("Activity sink failed (%s)", type(exc).__name__)
+
+    def _remote_result(self):
+        if self._remote_status is None:
+            return {}
+        status, self._remote_status = self._remote_status, None
+        return {"remote_status": status.value}
+
+    @property
+    def busy(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+    def set_speech(self, speech: ISpeechProvider | None) -> None:
+        if self.busy:
+            raise ProviderError("Дождитесь завершения ответа.")
+        self.speech = speech
 
     async def cancel(self, notify=True):
         async with self.lock:
@@ -90,14 +116,14 @@ class Conversation:
                 await self.task
             self.task = None
         if notify:
-            await self.socket.send_json({"type": "cancelled"})
+            await self.socket.send_json({"type": "cancelled", **self._remote_result()})
 
     async def ask(self, query):
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 1600:
             raise ProviderError("Введите от 1 до 1600 символов.")
         async with self.lock:
             await self._cancel(False)
-            await self.socket.send_json({"type": "turn", "text": query.strip()})
+            await self.socket.send_json({"type": "turn", "text": query.strip(), **self._remote_result()})
             self.task = asyncio.create_task(self._answer(query.strip()))
 
     async def _text(self, user):
@@ -126,8 +152,10 @@ class Conversation:
                 raise ProviderError("Ответ ассистента прерван.")
         finally:
             if not completed:
-                with suppress(Exception):
-                    await self.harness.cancel()
+                try:
+                    self._remote_status = await self.harness.cancel()
+                except Exception:
+                    self._remote_status = StopStatus.UNCONFIRMED
 
     async def _answer(self, query):
         send = self.socket.send_json
@@ -171,7 +199,7 @@ class Conversation:
             message = str(exc) if isinstance(exc, ProviderError) else (
                 "Истекло время ответа." if isinstance(exc, TimeoutError) else "Ошибка потока ответа.")
             with suppress(OSError, RuntimeError):
-                await send({"type": "error", "message": message})
+                await send({"type": "error", "message": message, **self._remote_result()})
         finally:
             if worker and not worker.done():
                 worker.cancel()
