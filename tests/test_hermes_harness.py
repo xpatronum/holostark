@@ -46,7 +46,7 @@ def gateway(events, *, key=None, model=None):
                 return httpx.Response(200, stream=events)
             return httpx.Response(200, text=events)
         assert path == "/v1/runs/run_1/stop"
-        return httpx.Response(200, json={"status": "stopping"})
+        return httpx.Response(200, json={"status": "cancelled"})
 
     return HermesHarness(base_url="http://gateway/v1/", api_key=key, model=model,
                          transport=httpx.MockTransport(handle)), calls
@@ -190,3 +190,86 @@ def test_bad_creation_response_is_safe(response):
     with pytest.raises(ProviderError) as error:
         asyncio.run(collect(harness))
     assert "private" not in str(error.value)
+
+
+def test_lost_creation_response_reports_uncertainty_without_retry():
+    calls = []
+
+    async def respond(request):
+        calls.append(request.url.path)
+        raise httpx.ReadTimeout("private")
+
+    async def check():
+        harness = HermesHarness(base_url="http://gateway/v1", transport=httpx.MockTransport(respond))
+        with pytest.raises(ProviderError):
+            await collect(harness)
+        assert await harness.cancel() == "unconfirmed"
+        assert calls == ["/v1/runs"]
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("output,tail", [
+    ("Version 2.", "2."),
+    ("<think>hidden</think>Version 2.", "2."),
+    ("Version ", ""),
+    ("", ""),
+])
+def test_completion_reconciles_visible_prefix(output, tail):
+    agent, _ = gateway(frame("message.delta", delta="<thinking>hidden</thinking>Version ")
+                       + frame("run.completed", output=output))
+    events = asyncio.run(collect(agent))
+    deltas = [e.text for e in events if isinstance(e, TextDelta)]
+    assert "".join(deltas) == "Version " + tail
+    assert isinstance(events[-1], TurnCompleted)
+
+
+def test_conflicting_completion_cannot_commit_partial_history():
+    agent, _ = gateway(frame("message.delta", delta="First.") + frame("run.completed", output="Second."))
+    with pytest.raises(ProviderError):
+        asyncio.run(collect(agent))
+
+
+@pytest.mark.parametrize("outcome,expected", [
+    (503, "unconfirmed"),
+    ("timeout", "unconfirmed"),
+    ("unknown", "unconfirmed"),
+    ("running", "unconfirmed"),
+    ("wrong_run", "unconfirmed"),
+    ("stopping", "cancelled"),
+    ("completed", "completed"),
+])
+def test_remote_stop_checks_response_and_reconciles_once(outcome, expected):
+    calls = []
+
+    async def serve(request):
+        path = request.url.path
+        calls.append((request.method, path))
+        if path == "/v1/runs":
+            return httpx.Response(202, json={"run_id": "run_1"})
+        if path.endswith("/events"):
+            return httpx.Response(200, text=frame("tool.started"))
+        if path.endswith("/stop"):
+            if outcome == 503:
+                return httpx.Response(503, text="private")
+            if outcome == "timeout":
+                await asyncio.Event().wait()
+            if outcome == "wrong_run":
+                return httpx.Response(200, json={"run_id": "different", "status": "cancelled"})
+            return httpx.Response(200, json={"run_id": "run_1", "status": outcome})
+        assert path == "/v1/runs/run_1"
+        status = "running" if outcome == "running" else "cancelled"
+        return httpx.Response(200, json={"run_id": "run_1", "status": status})
+
+    async def check():
+        agent = HermesHarness(base_url="http://fake/v1", transport=httpx.MockTransport(serve), stop_timeout=.2)
+        stream = agent.stream(REQUEST)
+        assert isinstance(await anext(stream), ToolStarted)
+        results = await asyncio.wait_for(asyncio.gather(agent.cancel(), agent.cancel()), 1)
+        assert results == [expected, expected]
+        await stream.aclose()
+        await agent.close()
+
+    asyncio.run(check())
+    assert calls.count(("POST", "/v1/runs/run_1/stop")) == 1
+    assert calls.count(("GET", "/v1/runs/run_1")) == int(outcome in ("stopping", "running"))

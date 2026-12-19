@@ -4,7 +4,8 @@ import {capture} from "./capture.js";
 const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=voice-token]").content;
 const pulse=reactor($("reactor"));
-let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first, partial;
+let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first;
+let switching, stopping=false;
 const settings=["source","asr","text","speech"];
 const send=data=>ws.send(JSON.stringify(data));
 const seconds=ms=>(ms/1000).toFixed(2).replace(".",",")+" с";
@@ -48,6 +49,18 @@ function notice(message="") {
   $("notice").textContent=message;
   $("notice").hidden=!message;
 }
+function remoteStop(status){
+  const line=$("remote-stop");
+  stopping=status==="checking";
+  line.textContent=({
+    checking:"Запрошена остановка агента…",
+    unconfirmed:"Остановка агента не подтверждена. Проверьте запуск у провайдера.",
+    cancelled:"Агент остановлен.",interrupted:"Работа агента прервана.",
+    completed:"Агент уже завершил работу.",failed:"Агент завершил работу с ошибкой."
+  })[status]||"";
+  line.classList.toggle("confirmed",status!=="unconfirmed");
+  line.hidden=!line.textContent;
+}
 function update() {
   const playing=player.sources.size>0, busy=replying||playing||pending;
   const connected=ws?.readyState===WebSocket.OPEN;
@@ -62,13 +75,13 @@ function update() {
   $("listen").querySelector("span").textContent=mic?"Выключить микрофон":
     info?.profile?.ready?"Включить микрофон":"Настроить профиль";
   $("listen").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
-  $("listen").disabled=!info?.profile||pending;
+  $("listen").disabled=!info?.profile||pending||!!switching;
   $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
   $("warm").disabled=warming;
   $("warm").lastChild.textContent=warming?"Идёт прогрев…":"Прогреть голос";
   $("interrupt").hidden=!busy;
-  $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending;
-  for(const key of settings)$(key).disabled=!!mic||busy||
+  $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending||!!switching;
+  for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
     (!info?.profile&&["source","asr"].includes(key));
   $("clear").disabled=!info;
   $("privacy").textContent=$("text").value==="codex"?
@@ -95,13 +108,17 @@ function stopReply(){
   if(response&&!response.textContent)response.remove();
   response=null;update();
 }
-function cancel(){
+function interrupt(){
+  if(replying&&$("text").value==="hermes"&&response?.classList.contains("streaming"))remoteStop("checking");
   rejecting=true; stopReply();
+}
+function cancel(){
+  interrupt();
   if(ws?.readyState===WebSocket.OPEN)send({type:"cancel"});
 }
 function micOff(){
   clearInterval(mic?.timer);
-  mic?.close?.();mic=null;partial?.remove();partial=null;
+  mic?.close?.();mic=null;
   $("level").textContent="ВХОД  — дБ";update();
 }
 function mute(){
@@ -109,6 +126,8 @@ function mute(){
   micOff();
 }
 function handle(e){
+  if(e.remote_status)remoteStop(e.remote_status);
+  else if(stopping&&["turn","cancelled","error"].includes(e.type))remoteStop();
   if(e.type==="turn"){
     rejecting=false;stopReply();notice();replying=true;first=null;
     $("timing").textContent="Жду ответ…";update();
@@ -116,6 +135,11 @@ function handle(e){
   } else if(e.type==="cancelled"){rejecting=false;stopReply();$("timing").textContent=""}
   else if(e.type==="error"){stopReply();notice(e.message);$("timing").textContent=""}
   else if(e.type==="notice")notice(e.message);
+  else if(e.type==="provider"){
+    if(e.message&&switching)$(switching.key).value=switching.previous;
+    if(e.kind)$(e.kind).dataset.selected=e.key;
+    switching=null;notice(e.message);
+  }
   else if(e.type==="muted")micOff();
   else if(e.type==="listening" && mic){
     const session=mic;
@@ -124,13 +148,12 @@ function handle(e){
   } else if(e.type==="meter" && mic){
     pulse((e.db+65)/50);
     $("level").textContent="ВХОД  "+Math.round(e.db)+" дБ";
-    if(e.text){partial??=bubble("partial",""); partial.textContent=e.text;scroll()}
-    if(!e.speech && partial){partial.remove();partial=null}
     return;
   } else if(e.type==="result"){
-    partial?.remove();partial=null;
+    if(!e.matched)return;
     $("similarity").textContent="СХОДСТВО  "+(e.score==null?"—":e.score.toFixed(3));
-    notice(e.wake?"":e.matched?"Голос совпал. Начните со слова «Джарвис».":"Голос не совпал. Фраза пропущена.");
+    if(e.wake)interrupt();
+    notice(e.wake?"":"Голос совпал. Начните со слова «Джарвис».");
   } else if(!rejecting && replying){
     if(e.type==="activity"){
       $("timing").textContent=({
@@ -149,7 +172,7 @@ function handle(e){
       player.rate=e.rate;
       $("timing").textContent="Текст · "+seconds(first)+"   /   Звук · "+seconds(e.ms);
     } else if(e.type==="speech_error"){
-      notice(e.message);$("timing").textContent="Текст · "+seconds(first);
+      player.stop();notice(e.message);$("timing").textContent="Текст · "+seconds(first);
     } else if(e.type==="done"){
       replying=false;response=null;
     }
@@ -163,8 +186,11 @@ function connect() {
   socket.binaryType="arraybuffer";
   update();
   ready=new Promise((resolve,reject)=>{
-    socket.onopen=()=>socket.send(JSON.stringify({token,harness:$("text").value,
-      speech:$("speech").value,asr:$("asr").value}));
+    socket.onopen=()=>{
+      for(const key of ["speech","asr"])$(key).dataset.selected=$(key).value;
+      socket.send(JSON.stringify({token,harness:$("text").value,
+        speech:$("speech").value,asr:$("asr").value}));
+    };
     socket.onmessage=({data})=>{
       if(socket!==ws)return;
       if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
@@ -175,6 +201,8 @@ function connect() {
     socket.onclose=()=>{
       reject(Error("Нет соединения с HoloStark."));
       if(socket!==ws)return;
+      if(stopping)remoteStop("unconfirmed");
+      switching=null;
       ws=null;micOff();stopReply();notice("Соединение прервано. Повторите запрос или обновите страницу.");
     };
   });
@@ -185,7 +213,8 @@ function disconnect() {
   socket?.close();micOff();stopReply();
 }
 async function ask(text) {
-  if(!text.trim()||pending||!info)return;
+  if(!text.trim()||pending||!info||switching)return;
+  if(replying||player.sources.size)interrupt();
   pending=true;update();notice();
   try {
     await Promise.all([player.unlock(),connect()]);
@@ -220,9 +249,9 @@ $("warm").onclick=async()=>{
   finally{warming=false;update()}
 };
 $("clear").onclick=()=>{
-  stopReply();rejecting=true;
+  interrupt();
   if(ws?.readyState===1)send({type:"reset"});
-  $("messages").replaceChildren();partial=null;$("intro").hidden=false;
+  $("messages").replaceChildren();$("intro").hidden=false;
   $("timing").textContent="";notice();update();
 };
 $("listen").onclick=async()=>{
@@ -247,10 +276,16 @@ $("listen").onclick=async()=>{
   }
 };
 for (const key of settings) $(key).onchange=()=>{
-  if(key!=="source"){
+  if(key==="text"){
     $("clear").click();disconnect();
     notice("Провайдер изменён. Начат новый диалог.");
     connect().catch(()=>{});
+  }else if(key==="speech"||key==="asr"){
+    if(ws?.readyState===WebSocket.OPEN){
+      switching={key,previous:$(key).dataset.selected};
+      send({type:"provider",kind:key,key:$(key).value});
+    }
+    $("timing").textContent="";update();
   }
 };
 function route(){

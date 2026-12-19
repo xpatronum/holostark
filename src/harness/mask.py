@@ -2,6 +2,7 @@
 import abc
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import ClassVar
 
 
@@ -45,6 +46,16 @@ class TurnCompleted(AgentEvent):
     """Terminal success. An interrupted or failed stream never emits this event."""
 
 
+class StopStatus(StrEnum):
+    """Last observed remote outcome, independent of local audio cancellation."""
+
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    UNCONFIRMED = "unconfirmed"
+
+
 class IAgentHarness(abc.ABC):
     """One harness per connection. Release per-turn resources when the stream closes."""
 
@@ -52,8 +63,8 @@ class IAgentHarness(abc.ABC):
     def stream(self, request: AgentRequest) -> AsyncIterator[AgentEvent]:
         """End with TurnCompleted or raise ProviderError with a safe message."""
 
-    async def cancel(self) -> None:
-        """Stop remote work that would outlive cancellation of the local stream."""
+    async def cancel(self) -> StopStatus | None:
+        """Stop remote work once per turn. Local harnesses have no remote result."""
 
     async def close(self) -> None:
         """Release connection-scoped resources on disconnect."""

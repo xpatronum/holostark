@@ -54,6 +54,7 @@ class Codex(Settings):
 class Hermes(Endpoint):
     type: Literal["hermes"]
     model: str | None = None
+    stop_timeout: float = Field(default=3, gt=0, le=30)
 
 
 class Direct(Settings):

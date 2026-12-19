@@ -6,4 +6,5 @@ harness:
   type: hermes
   base_url: http://127.0.0.1:8642/v1
   api_key: ${HERMES_API_KEY}
+  stop_timeout: 3  # Seconds for the stop request and status checks together.
   # model: your-gateway-model

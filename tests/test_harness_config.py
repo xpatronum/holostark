@@ -63,6 +63,7 @@ def test_default_and_env(monkeypatch, tmp_path):
     "harness: {type: codex}\nllm: {type: anthropic, model: x, base_url: https://llm/v1}",
     "harness: {type: codex}\nharness: {type: direct}",
     "harness: {type: codex}\ntypo: private-value",
+    "harness: {type: hermes, base_url: http://host/v1, stop_timeout: 0}",
     "harness: {type: hermes, base_url: http://user:private-value@host/}",
     "harness: {type: hermes, base_url: http://host/v1?secret=private-value}",
     "harness: {type: hermes, base_url: http://host/v1, api_key: private-value}",
