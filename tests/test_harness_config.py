@@ -58,6 +58,10 @@ def test_default_and_env(monkeypatch, tmp_path):
 @pytest.mark.parametrize("yaml", [
     "harness: {type: direct}",
     "harness: {type: private-value}",
+    "harness: {type: codex}\nspeech: {queue_size: 0}",
+    "harness: {type: codex}\nspeech: {chunk_timeout: .inf}",
+    "harness: {type: codex}\nspeech: {first_timeout: -1}",
+    "harness: {type: codex}\nspeech: {drain_timeout: 0}",
     "harness: {type: codex}\nhistory_turns: -1",
     "harness: {type: codex}\nhistory_turns: true",
     "harness: {type: codex}\nllm: {type: anthropic, model: x, base_url: https://llm/v1}",

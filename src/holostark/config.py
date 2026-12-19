@@ -82,7 +82,15 @@ class Anthropic(Model):
     type: Literal["anthropic"]
 
 
+class SpeechSettings(Settings):
+    queue_size: int = Field(default=24, ge=1, le=128)
+    first_timeout: float = Field(default=30, gt=0, le=150)
+    chunk_timeout: float = Field(default=10, gt=0, le=90)
+    drain_timeout: float = Field(default=120, gt=0, le=600)
+
+
 class ConsoleConfig(Settings):
+    speech: SpeechSettings = Field(default_factory=SpeechSettings)
     history_turns: int = Field(default=6, ge=0, le=50)
     harness: Annotated[Codex | Hermes | Direct, Field(discriminator="type")]
     llm: Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")] | None = None

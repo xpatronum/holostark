@@ -1,7 +1,7 @@
 """Voice Lab queue, history, ratings and reference comparison API."""
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from importlib.util import find_spec
@@ -14,7 +14,7 @@ import time
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -105,6 +105,25 @@ def evaluation_prompts(dataset, language):
     return prompts
 
 
+class _JobFutures(dict[str, Future]):
+    """Retain active handles only. Older callers can still wait by historical job ID."""
+
+    def __init__(self, jobs):
+        super().__init__()
+        self.jobs = jobs
+
+    def __missing__(self, job_id):
+        status = self.jobs[job_id]["status"]
+        if status in {"queued", "running"}:
+            raise KeyError(job_id)
+        finished = Future()
+        if status == "cancelled":
+            finished.cancel()
+        else:
+            finished.set_result(None)
+        return finished
+
+
 class JobManager:
     def __init__(self, settings, engine_factory, discover):
         self.settings = settings
@@ -113,13 +132,18 @@ class JobManager:
         self.engine: IVoiceEngine = engine_factory(settings, self.checkpoints)
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts-inference")
         self.lock = RLock()
-        self.jobs, self.futures, self.ratings = {}, {}, {}
+        self._closed = False
+        self.jobs, self.ratings = {}, {}
+        self.futures = _JobFutures(self.jobs)
         for path in sorted(settings.output.glob("*.json")):
             if not re.fullmatch(r"[0-9a-f]{32}", path.stem):
                 continue
             row = json.loads(path.read_text(encoding="utf-8"))
+            if row["id"] != path.stem:
+                raise ValueError("Voice Lab job ID does not match its filename")
             if row["status"] in {"queued", "running"}:
-                row.update(status="interrupted", message="Service restarted before completion")
+                row.update(status="interrupted", stage="finished", message="Service restarted before completion")
+                self.save(row)
             self.jobs[row["id"]] = row
         ratings = settings.output / "ratings.jsonl"
         if ratings.is_file():
@@ -134,6 +158,28 @@ class JobManager:
         temporary.replace(target)
 
     def submit(self, request):
+        job_id, _ = self._enqueue(request)
+        return self.get(job_id)
+
+    def close(self):
+        # A cancelled future's callback also takes this lock. Release it
+        # before asking the executor to cancel pending work and drain.
+        with self.lock:
+            self._closed = True
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        self.engine.close()
+
+    async def render(self, request):
+        job_id, future = self._enqueue(request)
+        # wrap_future forwards cancellation to queued work. A running render
+        # retains its slot until the executor completes it.
+        try:
+            await asyncio.wrap_future(future)
+        except Exception as exc:
+            raise HTTPException(500, "Voice Lab job failed") from exc
+        return self.get(job_id)
+
+    def _enqueue(self, request) -> tuple[str, Future]:
         checkpoints = request.checkpoints or [self.default]
         if len(set(checkpoints)) != len(checkpoints) or any(c not in self.checkpoints for c in checkpoints):
             raise ValueError("Unknown or repeated checkpoint or reference")
@@ -153,16 +199,37 @@ class JobManager:
             prompt['spoken_text'] = spoken
             error_rates(spoken, spoken)
         with self.lock:
-            if sum(job["status"] in {"queued", "running"} for job in self.jobs.values()) >= 4:
+            if self._closed:
+                raise HTTPException(503, "Inference queue unavailable")
+            if len(self.futures) >= 4:
                 raise HTTPException(429, "Inference queue is full; wait for an existing job")
             job_id = uuid4().hex
             job = {"id": job_id, "status": "queued", "created_at": datetime.now(timezone.utc).isoformat(),
                 "request": request.model_dump(), "total": len(checkpoints) * len(prompts), "completed": 0,
                 "results": [], "summary": [], "message": "В очереди"}
-            self.jobs[job_id] = job
             self.save(job)
-            self.futures[job_id] = self.pool.submit(self.run, job_id, checkpoints, prompts, request)
-        return self.get(job_id)
+            self.jobs[job_id] = job
+            try:
+                future = self.pool.submit(self.run, job_id, checkpoints, prompts, request)
+            except RuntimeError as exc:
+                job.update(status="failed", stage="finished", message="Очередь синтеза недоступна")
+                self.save(job)
+                raise HTTPException(503, "Inference queue unavailable") from exc
+            self.futures[job_id] = future
+            future.add_done_callback(lambda completed: self._settle(job_id, completed))
+            return job_id, future
+
+    def _settle(self, job_id, future):
+        with self.lock:
+            self.futures.pop(job_id)
+            job = self.jobs[job_id]
+            if future.cancelled():
+                job.update(status="cancelled", stage="finished", message="Отменено до начала синтеза")
+            elif future.exception() is not None:
+                job.update(status="failed", stage="finished", message="Не удалось завершить задание")
+            else:
+                return
+            self.save(job)
 
     def run(self, job_id, checkpoints, prompts, request):
         job = self.jobs[job_id]
@@ -247,6 +314,29 @@ class JobManager:
         return row
 
 
+async def _render_wav(manager: JobManager, data: GenerateRequest, connection: Request | None):
+    """A disconnected WAV client relinquishes queued work. Background jobs are independent."""
+    if connection is None:
+        return await manager.render(data)
+
+    async def disconnected():
+        while (await connection.receive())["type"] != "http.disconnect":
+            continue
+
+    render = asyncio.create_task(manager.render(data))
+    watcher = asyncio.create_task(disconnected())
+    try:
+        done, _ = await asyncio.wait((render, watcher), return_when=asyncio.FIRST_COMPLETED)
+        if render in done:
+            return render.result()
+        raise HTTPException(499, "Client disconnected")
+    finally:
+        for task in (render, watcher):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(render, watcher, return_exceptions=True)
+
+
 def create_lab(settings_factory, engine_factory, discover, title):
     @asynccontextmanager
     async def lifespan(app):
@@ -256,8 +346,7 @@ def create_lab(settings_factory, engine_factory, discover, title):
             await asyncio.wrap_future(manager.pool.submit(manager.engine.load, manager.default))
             yield
         finally:
-            manager.pool.shutdown(wait=True, cancel_futures=True)
-            manager.engine.close()
+            await asyncio.to_thread(manager.close)
 
     app = FastAPI(title=title, version="1.0", lifespan=lifespan)
 
@@ -330,18 +419,16 @@ def create_lab(settings_factory, engine_factory, discover, title):
         return app.state.manager.rate(request)
 
     @app.post("/v1/audio/speech")
-    async def speech(request: SpeechRequest):
+    async def speech(request: SpeechRequest, connection: Request = None):
         manager = app.state.manager
         voice = manager.checkpoints[manager.default]['metadata']['speaker']
         checkpoint = manager.settings.resolve_speech(request, voice, manager.default)
         try:
             data = GenerateRequest(text=request.input, checkpoints=[checkpoint], seed=request.seed,
                                    max_tokens=request.max_tokens, analyze=False, instruct=request.instruct)
-            job = manager.submit(data)
+            job = await _render_wav(manager, data, connection)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        await asyncio.wrap_future(manager.futures[job["id"]])
-        job = manager.get(job["id"])
         result = job["results"][0]
         if result.get("error"):
             raise HTTPException(502, result["error"])

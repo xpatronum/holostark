@@ -154,7 +154,8 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             speech = cfg.get("speech")
             voice = None if speech == "off" else providers.create("speech", speech)
             harness = providers.create("harness", cfg.get("harness", cfg.get("text")))
-            chat = Conversation(ws, harness, voice, events(), app.state.history_turns)
+            chat = Conversation(ws, harness, voice, events(), app.state.history_turns,
+                                speech_settings=app.state.speech_settings)
             mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"), limit)
             session = DialogueSession(chat, mic, providers)
             await ws.send_json({"type": "ready"})
