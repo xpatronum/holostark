@@ -92,7 +92,7 @@ def test_cli_resolves_config_before_chdir(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.os, "environ", os.environ.copy())
     monkeypatch.setattr(cli.os, "execv", Mock())
     path = tmp_path / "my server.yaml"
-    path.write_text("harness: {type: direct}")
+    path.write_text("harness: {type: codex}\nmicrophone: {enabled: false}")
     host = platform.Host("linux", "x86_64")
     cli._run(cli._parser().parse_args(["run", "--config", path.name]), host)
     assert Path.cwd() == cli.ROOT

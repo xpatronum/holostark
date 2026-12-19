@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from . import capture, models, native, services
+from ..config import MicrophoneSettings, load_config
 from .platform import Host, PROJECT, ROOT, detect_host
 
 
@@ -30,6 +31,7 @@ def _parser() -> argparse.ArgumentParser:
     setup = actions.add_parser("setup", help="prepare one or more optional features")
     setup.add_argument("features", nargs="+", choices=("voice", *FEATURES),
                        help="voice selects lab, mic and Windows capture when available")
+    setup.add_argument("--config", type=Path, help="console YAML settings for mic or voice")
     setup.add_argument("--wake-model", metavar="SOURCE",
                        help="install Jarvis v2 (CC BY-NC-SA 4.0) with mic or voice from a file or hf://owner/repo")
     setup.add_argument("--no-download", action="store_true", help="skip model weights, still install packages and build")
@@ -144,8 +146,45 @@ def _features(requested: list[str], host: Host) -> list[str]:
     return list(dict.fromkeys(selected))
 
 
+class MicrophoneSetup:
+    """Prepare a console microphone without selecting Voice Lab or starting a server."""
+
+    def __init__(self, settings: MicrophoneSettings, *, source: str | None = None, download: bool = True):
+        self.download = download
+        self.source = source or (settings.wake_word.source if settings.wake_word else None)
+        if not download and self.source and self.source.startswith("hf://"):
+            self.source = None
+
+    def ensure(self, host: Host) -> None:
+        build = not native.mic_ready(host.system, wake=bool(self.source))
+        if build:
+            for tool in (["cmake"] if os.getenv("AUDIOCPP_SRC") else ["cmake", "git"]):
+                if not shutil.which(tool):
+                    raise RuntimeError(f"Install {tool} to build microphone support or run with --no-mic.")
+        if _missing("mic", host):
+            print("Installing microphone dependencies", flush=True)
+            _sync(["mic"], host)
+        if build:
+            print("Building audio.cpp for the microphone", flush=True)
+            native.setup_mic()
+        self.install_weights()
+
+    def install_weights(self) -> None:
+        if self.download:
+            models.mic_weights()
+        if self.source:
+            model = models.JarvisModel()
+            if model.path.is_file():
+                model.verified()
+            else:
+                print("Installing Jarvis v2 (CC BY-NC-SA 4.0, noncommercial)", flush=True)
+                model.install(self.source)
+
+
 def _setup(args, host: Host) -> None:
     features = _features(args.features, host)
+    if args.config is not None and "mic" not in features:
+        raise ValueError("--config only applies to mic or voice setup")
     if args.wake_model is not None:
         if "mic" not in features or not args.wake_model:
             raise ValueError("--wake-model requires mic or voice and a model source")
@@ -158,10 +197,14 @@ def _setup(args, host: Host) -> None:
         raise ValueError("WASAPI requires Windows or WSL. Use 'holostark setup mic' and browser input here.")
     if "capture" in features and host.system == "wsl" and not capture.windows_command():
         raise ValueError("WSL capture needs py.exe, wslpath and Windows interop. Use browser input instead.")
+    mic = None
+    if "mic" in features:
+        mic = MicrophoneSetup(load_config(args.config).microphone, source=args.wake_model,
+                              download=not args.no_download)
     print(f"{host.system} / {host.machine} | {ROOT}", flush=True)
     for feature in features:
         print(f"setup {feature}" + (f" ({backend})" if feature == "lab" else ""), flush=True)
-    if args.wake_model:
+    if mic and mic.source:
         print("Jarvis v2 wake word (CC BY-NC-SA 4.0, noncommercial)", flush=True)
     if not args.no_download:
         if backend:
@@ -190,10 +233,7 @@ def _setup(args, host: Host) -> None:
             native.setup_lab(backend, download=not args.no_download)
         elif feature == "mic":
             native.setup_mic()
-            if not args.no_download:
-                models.mic_weights()
-            if args.wake_model:
-                models.JarvisModel().install(args.wake_model)
+            mic.install_weights()
         elif feature == "capture":
             capture.setup_capture()
         elif feature == "evaluation" and not args.no_download:
@@ -212,6 +252,10 @@ def _run(args, host: Host) -> None:
         raise ValueError("--backend only applies to lab")
     if args.port is not None and not 1 <= args.port <= 65535:
         raise ValueError("Port must be between 1 and 65535")
+    if target == "console" and not args.no_mic:
+        mic = load_config(args.config).microphone
+        if mic.active and mic.auto_setup:
+            MicrophoneSetup(mic).ensure(host)
     python = sys.executable
     if target == "lab":
         _require(["lab"], host)

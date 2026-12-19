@@ -314,8 +314,9 @@ try {
   const r=await fetch("/api/status"); if(!r.ok)throw Error();
   info=await r.json();
   if(display)display.shortcuts=new Map(Object.entries(info.shortcuts));
-  for(const [kind,entries] of Object.entries(info.providers))
-    for(const [id,label] of Object.entries(entries))$(kind).add(new Option(label,id));
+  // Wake detection and other server-only providers have no browser selector.
+  for(const kind of ["text","speech","asr"])
+    for(const [id,label] of Object.entries(info.providers[kind]||{}))$(kind).add(new Option(label,id));
   $("speech").add(new Option("Без озвучки","off"));
   if(!info.devices){$("source").value="browser";$("source").options[0].disabled=true}
   else $("source").title=info.devices.mic.name;

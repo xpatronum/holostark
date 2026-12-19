@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from src.holostark import config
 from src.holostark.launcher import cli, models, native, platform
 
 
@@ -172,7 +173,12 @@ def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view):
     monkeypatch.setattr(cli.os, "environ", {})
     execute = Mock()
     monkeypatch.setattr(cli.os, "execv", execute)
-    cli._run(cli._parser().parse_args(["run", flag]), platform.Host("linux", "x86_64"))
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    prepare = Mock()
+    monkeypatch.setattr(cli.MicrophoneSetup, "ensure", prepare)
+    host = platform.Host("linux", "x86_64")
+    cli._run(cli._parser().parse_args(["run", flag]), host)
+    prepare.assert_called_once_with(host)
     command = execute.call_args.args[1]
     assert "src.holostark.app:app" in command
     assert command[command.index("--port") + 1] == "8097"
