@@ -74,6 +74,8 @@ The button names here are English translations.
 Voice Lab saves jobs, WAV files and ratings in `outputs/fish/drama3/`.
 Use `?job={id}` to reopen a comparison.
 
+Voice Lab accepts four jobs at a time, including the running job. Disconnecting a `/v1/audio/speech` client cancels its pending job and frees that slot. A render already running finishes on the worker. Background jobs submitted through `/api/generate` continue independently. After a restart Voice Lab marks unfinished jobs as `interrupted`.
+
 ### systemd user service
 
 On Linux or WSL with systemd, stop any foreground instance after setup.

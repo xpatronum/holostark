@@ -76,11 +76,13 @@ Listening lasts up to two minutes or until the wake word and speaker checks pass
 
 ## How recognition works
 
-In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. GigaAM v4 RNN-T Q8_0 runs on the CPU through audio.cpp. Its 320 ms of lookahead is only part of the latency. The system also waits for the end of the utterance and verifies the speaker.
+In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. The listener buffers at most 405 frames of 32 ms per utterance in memory. WeSpeaker verifies each completed utterance before GigaAM v4 RNN-T Q8_0 transcribes it on the CPU through audio.cpp. This order adds recognition time after the end of speech.
+
+The console silently drops rejected phrases, including follow-ups and stop commands. The profile page can show diagnostic similarity scores. Noise tests never invoke recognition. Only explicit enrollment can transcribe a prompt before a profile exists. The current wake word check reads the start of a verified transcript. A [dedicated detector](../TODO.md#voice-activation) is planned.
 
 WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. The automatic threshold is an initial estimate based on how similar your enrollment samples are. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
 
-Developers can replace the recognizer or speaker profile through [`IRecognitionProvider` and `ISpeakerProfile`](../src/asr/mask.py). The recognizer accepts mono 16 kHz float32 samples. `push` returns the cumulative transcript and `finish` returns the final text. The server calls `verify` on the whole utterance before passing a voice request to the assistant. See the [provider guide](holostark.md#provider-interfaces).
+Developers can replace the recognizer or speaker profile through [`IRecognitionProvider` and `ISpeakerProfile`](../src/asr/mask.py). The recognizer accepts mono 16 kHz float32 samples. `push` returns the cumulative transcript and `finish` returns the final text. See the [provider guide](holostark.md#provider-interfaces).
 
 ## Local data
 

@@ -8,7 +8,7 @@ The FastAPI application in [app.py](../src/holostark/app.py) calls [`build_regis
 
 ```text
 Keyboard ─────────────────────────────────────────────────────────────┐
-Microphone → Echo cancellation → VAD → GigaAM → WeSpeaker → Wake word ┤
+Microphone → Echo cancellation → VAD → WeSpeaker → GigaAM → Wake word ┤
                                                                       ↓
                                                                 Conversation
                                                                       ↓
@@ -22,6 +22,15 @@ Browser ←───────────────────────
 Each WebSocket connection owns one [`Conversation`](../src/holostark/conversation.py). As text arrives, the server sends it to the browser and queues complete phrases for synthesis. The browser keeps receiving text if synthesis fails.
 
 A new request cancels the previous turn. Cancellation closes the streams and clears the browser's audio queue. The Codex harness stops its child process. The Hermes harness requests a stop for an active run when its ID is available.
+
+The [speech pipeline](../src/holostark/speech.py) runs independently. If the queue fills or a timeout expires, the console stops speech for that reply and continues displaying text. Set the optional top-level `speech` section in the [console YAML](../configs/codex.example.yaml) to change these defaults.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `queue_size` | 24 | Pending phrases per reply |
+| `first_timeout` | 30 s | Wait for the first PCM block of each phrase |
+| `chunk_timeout` | 10 s | Wait for each subsequent block |
+| `drain_timeout` | 120 s | Total wait for remaining speech after `text_done` |
 
 ## Choose an assistant
 
@@ -60,13 +69,15 @@ llm:
 
 For each turn, `Conversation` builds a fresh snapshot of the system instruction, recent user/assistant pairs and the new message. [DirectHarness](../src/harness/direct.py) sends it through one `ILLMProvider` call. It streams visible reply text and has no tool loop or persistent memory. The [OpenAI-compatible adapter](../src/llm/openai_compatible.py) posts to `/chat/completions` under `base_url`. This works with [vLLM](https://docs.vllm.ai/en/stable/serving/online_serving/) and other servers that implement streaming Chat Completions. Use `llm.extra_body` for server-specific options such as chat template arguments. The [Anthropic adapter](../src/llm/anthropic.py) posts to `/messages` with the system prompt in a separate field.
 
-`history_turns` accepts 0 to 50 completed exchanges and defaults to 6. A cancelled, failed or incomplete turn adds nothing. **New conversation** clears this local context. Disconnecting discards it. Set the limit to 0 to send only the system instruction and the current request. The setting counts exchanges, so choose a limit that fits the model's context window.
+`history_turns` accepts 0 to 50 completed exchanges and defaults to 6. The server commits an exchange at `text_done`. Interrupting a partial answer discards it. Stopping playback after that point keeps the complete text. Changing the recognizer or voice preserves the conversation. Changing the assistant, starting a new conversation or disconnecting clears local context. Set the limit to 0 to send only the system instruction and the current request.
 
 ### Agent runtimes
 
 The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness rejects requests for actions. Other Codex sessions can still use their own HoloStar hooks.
 
 The [Hermes harness](../src/harness/hermes.py) starts a fresh `POST /v1/runs` with the current input and local history, then reads `GET /v1/runs/{id}/events`. The gateway profile controls tool access and may retain data independently of the console. Review that profile before enabling the microphone. HoloStark never grants approval. On an approval request it reports the event, requests `POST /v1/runs/{id}/stop` and ends the turn. Stopping remote work depends on gateway availability and receipt of the run ID. It cannot undo completed actions.
+
+Hermes receives at most one stop request per run. For a pending stop, HoloStark polls `GET /v1/runs/{id}` until a terminal status arrives or `harness.stop_timeout` expires (default 3 seconds for the stop and status checks together). Cancelling during run creation allows up to that much additional time to recover the run ID. If the outcome remains uncertain, check the run in Hermes before repeating any action with side effects.
 
 ## Configuration
 
@@ -141,7 +152,10 @@ The assistant IDs come from `providers.text`. Older clients may send `text` in p
 | `{"type":"mic","source":"browser"}` | Sends `listening`. The client then streams binary mono PCM16 frames at 16 kHz and receives `meter` and `result` events. |
 | `{"type":"mic","source":"windows"}` | Captures microphone input and system playback through WASAPI on the host. |
 | `{"type":"mute"}` | Stops microphone capture and sends `muted`. |
+| `{"type":"provider","kind":"speech","key":"off"}` | Switches `speech` or `asr` while idle with the microphone off. The reply echoes the selection or returns a `provider` event with a failure `message`. |
 | `{"type":"cancel"}` or `{"type":"reset"}` | Sends `cancelled`. A reset also clears conversation history. |
+
+`cancelled` confirms local interruption. A harness with remote work can return a `StopStatus` from `cancel()`. The corresponding `remote_status` appears on `cancelled`, on the replacement `turn`, or on `error`. Values are `cancelled`, `interrupted`, `completed`, `failed` and `unconfirmed`. An unconfirmed run may still be active.
 
 An `activity` event carries a fixed `stage` value of `tool_started`, `tool_completed`, `subagent_started` or `approval_required`. These events stay out of speech and conversation history. An approval request ends with an `error`.
 

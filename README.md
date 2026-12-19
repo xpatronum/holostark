@@ -99,6 +99,8 @@ The installer replaces the selected user units without starting or enabling them
 
 Use `HOLOSTARK_PLUGINS` to register a trusted Python module without editing the console or the dialogue loop. See the [provider example and protocol](docs/holostark.md). The web client selects registered IDs only.
 
+The console checks the speaker before transcription and currently detects “Jarvis” in the verified transcript. A [dedicated wake word model is on the roadmap](TODO.md#voice-activation).
+
 ## Data flow
 
 The default microphone path runs locally. The selected assistant receives verified wake-word requests or explicitly typed messages together with the recent conversation. The default Codex adapter disables shell commands and tool integrations. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
