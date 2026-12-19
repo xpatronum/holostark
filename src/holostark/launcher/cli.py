@@ -18,7 +18,6 @@ FEATURES = {
     "mic": ("torch", "torchaudio", "onnxruntime"),
     "capture": ("pyaudiowpatch", "soxr"),
     "evaluation": ("faster_whisper", "scipy"),
-    "board": ("rethinkdb",),
 }
 BACKENDS = ("cpu", "cuda", "metal")
 
@@ -36,7 +35,10 @@ def _parser() -> argparse.ArgumentParser:
     setup.add_argument("--no-download", action="store_true", help="skip model weights, still install packages and build")
     setup.add_argument("--dry-run", action="store_true", help="show the plan without changing the environment")
     run = actions.add_parser("run", help="start a local server (default: console)")
-    run.add_argument("target", nargs="?", choices=("console", "lab", "board"), default="console")
+    run.add_argument("target", nargs="?", choices=("console", "lab"), default="console")
+    display = run.add_mutually_exclusive_group()
+    display.add_argument("--board", action="store_true", help="show the built-in screen on opening the console")
+    display.add_argument("--no-board", action="store_true", help="disable the built-in screen")
     run.add_argument("--no-mic", action="store_true", help="disable microphone models in the console")
     run.add_argument("--config", type=Path, help="console YAML settings (overrides HOLOSTARK_CONFIG)")
     run.add_argument("--port", type=int)
@@ -98,7 +100,6 @@ def _doctor(host: Host, as_json: bool) -> None:
         "codex": shutil.which(os.getenv("HOLOSTARK_CODEX_BIN") or "codex"),
         "cmake": shutil.which("cmake"),
         "git": shutil.which("git"),
-        "docker": shutil.which("docker"),
         "lab_server": Path(os.getenv("AUDIOCPP_SERVER", native.lab_server(host.system))).is_file(),
         "lab_weights": Path(os.getenv("DRAMA3_MODEL", native.MODEL_PATH)).is_file(),
         "wake_model": models.JarvisModel().path.is_file(),
@@ -180,8 +181,6 @@ def _setup(args, host: Host) -> None:
         tools.append("cmake")
         if backend or not os.getenv("AUDIOCPP_SRC"):
             tools.append("git")
-    if "board" in features:
-        tools.append("docker")
     for tool in tools:
         if not shutil.which(tool):
             raise RuntimeError(f"Install {tool} and make it available on PATH.")
@@ -197,14 +196,14 @@ def _setup(args, host: Host) -> None:
                 models.JarvisModel().install(args.wake_model)
         elif feature == "capture":
             capture.setup_capture()
-        elif feature == "board":
-            services.setup_board()
         elif feature == "evaluation" and not args.no_download:
             models.whisper_weights()
 
 
 def _run(args, host: Host) -> None:
     target = args.target
+    if (args.board or args.no_board) and target != "console":
+        raise ValueError("--board and --no-board only apply to the console")
     if args.no_mic and target != "console":
         raise ValueError("--no-mic only applies to the console")
     if args.config is not None and target != "console":
@@ -214,33 +213,31 @@ def _run(args, host: Host) -> None:
     if args.port is not None and not 1 <= args.port <= 65535:
         raise ValueError("Port must be between 1 and 65535")
     python = sys.executable
-    if target == "board":
-        _require(["board"], host)
-        cmd = [python, "-B", "-m", "tools.holostar.server", "--port", str(args.port or 8094)]
+    if target == "lab":
+        _require(["lab"], host)
+        os.environ["DRAMA3_BACKEND"] = _backend(host, args.backend, runtime=True)
+        if os.environ["DRAMA3_BACKEND"] == "cuda":
+            _cuda_paths(host)
+        os.environ.setdefault("OMP_NUM_THREADS", "8")
+        app = "src.tts.drama3:app"
+        port = args.port or os.getenv("DRAMA3_PORT", "8095")
+        flags = []
     else:
-        if target == "lab":
-            _require(["lab"], host)
-            os.environ["DRAMA3_BACKEND"] = _backend(host, args.backend, runtime=True)
-            if os.environ["DRAMA3_BACKEND"] == "cuda":
-                _cuda_paths(host)
-            os.environ.setdefault("OMP_NUM_THREADS", "8")
-            app = "src.tts.drama3:app"
-            port = args.port or os.getenv("DRAMA3_PORT", "8095")
-            flags = []
-        else:
-            if config := args.config or os.getenv("HOLOSTARK_CONFIG"):
-                # Resolve against the caller's directory before switching to HOLOSTARK_HOME.
-                os.environ["HOLOSTARK_CONFIG"] = str(Path(config).expanduser().resolve(strict=True))
-            if args.no_mic:
-                os.environ["HOLOSTARK_MIC"] = "off"
-            os.environ.update(CUDA_VISIBLE_DEVICES="", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
-            os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), os.environ.get("PATH", "")])
-            app = "src.holostark.app:app"
-            port = args.port or os.getenv("LIVE_VOICE_PORT", "8097")
-            os.environ["LIVE_VOICE_PORT"] = str(port)
-            flags = ["--no-proxy-headers", "--ws", "auto", "--ws-max-size", "16384", "--ws-max-queue", "18"]
-        cmd = [python, "-B", "-m", "uvicorn", app, "--host", "127.0.0.1", "--port", str(port),
-               "--workers", "1", "--no-access-log", *flags]
+        if config := args.config or os.getenv("HOLOSTARK_CONFIG"):
+            # Resolve against the caller's directory before switching to HOLOSTARK_HOME.
+            os.environ["HOLOSTARK_CONFIG"] = str(Path(config).expanduser().resolve(strict=True))
+        if args.board or args.no_board:
+            os.environ["HOLOSTARK_DISPLAY"] = "board" if args.board else "off"
+        if args.no_mic:
+            os.environ["HOLOSTARK_MIC"] = "off"
+        os.environ.update(CUDA_VISIBLE_DEVICES="", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
+        os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), os.environ.get("PATH", "")])
+        app = "src.holostark.app:app"
+        port = args.port or os.getenv("LIVE_VOICE_PORT", "8097")
+        os.environ["LIVE_VOICE_PORT"] = str(port)
+        flags = ["--no-proxy-headers", "--ws", "auto", "--ws-max-size", "16384", "--ws-max-queue", "18"]
+    cmd = [python, "-B", "-m", "uvicorn", app, "--host", "127.0.0.1", "--port", str(port),
+           "--workers", "1", "--no-access-log", *flags]
     os.environ["HOLOSTARK_HOME"] = str(ROOT)
     ROOT.mkdir(parents=True, exist_ok=True)
     os.chdir(ROOT)

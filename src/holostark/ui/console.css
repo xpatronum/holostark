@@ -106,7 +106,6 @@ select:hover {color:var(--ice)}
 option {background:#102336;color:var(--bright)}
 footer {gap:15px;padding:20px 4px;color:var(--dim);font-size:13px}
 footer a {gap:10px}
-#board {display:block;border:0;width:100%;height:calc(100dvh - 81px)}
 @media(max-width:1050px) {
   .brand small,.system time {display:none}
   nav {gap:22px}
@@ -134,7 +133,6 @@ footer a {gap:10px}
   .chathead {padding:12px 0}
   .modules {grid-template-columns:1fr 1fr;row-gap:20px;margin-top:14px}
   .modules label:nth-child(odd) {border:0}
-  #board {height:calc(100dvh - 98px)}
 }
 @media(max-width:485px) {
   .system {font-size:11px}

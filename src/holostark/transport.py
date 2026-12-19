@@ -150,6 +150,7 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             cfg = await asyncio.wait_for(ws.receive_json(), 5)
             if not isinstance(cfg, dict) or cfg.get("token") != token:
                 return await ws.close(code=1008)
+            display = app.state.display_factory(ws) if app.state.display_factory is not None else None
             providers: IRegistry = app.state.providers
             speech = cfg.get("speech")
             voice = None if speech == "off" else providers.create("speech", speech)
@@ -159,6 +160,7 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"), limit)
             session = DialogueSession(chat, mic, providers)
             await ws.send_json({"type": "ready"})
+            chat.display = display
             while True:
                 message = await ws.receive()
                 if message["type"] == "websocket.disconnect":

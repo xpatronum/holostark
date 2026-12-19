@@ -489,9 +489,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-board = [
-    { name = "rethinkdb" },
-]
 capture = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and sys_platform == 'win32'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and sys_platform == 'win32'" },
@@ -521,7 +518,6 @@ mic = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
-    { name = "rethinkdb" },
     { name = "soundfile" },
 ]
 
@@ -540,7 +536,6 @@ requires-dist = [
     { name = "pyaudiowpatch", marker = "sys_platform == 'win32' and extra == 'capture'", specifier = "==0.2.12.9" },
     { name = "pydantic", specifier = ">=2.7,<3" },
     { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "rethinkdb", marker = "extra == 'board'", specifier = "==2.4.10.post1" },
     { name = "scipy", marker = "extra == 'evaluation'", specifier = ">=1.15,<2" },
     { name = "soundfile", marker = "extra == 'lab'", specifier = ">=0.13,<1" },
     { name = "soxr", marker = "sys_platform == 'win32' and extra == 'capture'", specifier = "==1.2.0" },
@@ -551,12 +546,11 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.33,<1" },
     { name = "websockets", specifier = ">=13,<17" },
 ]
-provides-extras = ["lab", "evaluation", "mic", "capture", "board"]
+provides-extras = ["lab", "evaluation", "mic", "capture"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=8,<10" },
-    { name = "rethinkdb", specifier = "==2.4.10.post1" },
     { name = "soundfile", specifier = ">=0.13,<1" },
 ]
 
@@ -635,15 +629,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz", hash = "sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d", size = 245115, upload-time = "2025-03-05T20:05:02.478Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl", hash = "sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67", size = 134899, upload-time = "2025-03-05T20:05:00.369Z" },
-]
-
-[[package]]
-name = "looseversion"
-version = "1.3.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/64/7e/f13dc08e0712cc2eac8e56c7909ce2ac280dbffef2ffd87bd5277ce9d58b/looseversion-1.3.0.tar.gz", hash = "sha256:ebde65f3f6bb9531a81016c6fef3eb95a61181adc47b7f949e9c0ea47911669e", size = 8799, upload-time = "2023-07-05T16:07:51.173Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4e/74/d5405b9b3b12e9176dff223576d7090bc161092878f533fd0dc23dd6ae1d/looseversion-1.3.0-py2.py3-none-any.whl", hash = "sha256:781ef477b45946fc03dd4c84ea87734b21137ecda0e1e122bcb3c8d16d2a56e0", size = 8237, upload-time = "2023-07-05T16:07:49.782Z" },
 ]
 
 [[package]]
@@ -1347,19 +1332,6 @@ wheels = [
 ]
 
 [[package]]
-name = "rethinkdb"
-version = "2.4.10.post1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "looseversion" },
-    { name = "six" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/42/f2/ba4f965d8063c6e03ecca7237977b452f4d46ec056a8b3a4ba0cc61debc9/rethinkdb-2.4.10.post1.tar.gz", hash = "sha256:3634e03ee13dd637fd7196b80474bf44c64d3eba1dd069ea92b94926702a60bd", size = 159014, upload-time = "2023-12-10T05:59:48.595Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/a9/8101ffc5f005aa9d735f213185e87209e30981db149506c18a47e9367602/rethinkdb-2.4.10.post1-py2.py3-none-any.whl", hash = "sha256:a8c3644a35beb7bc857887808d267e6124623b32dc1f54608e7729a14617a431", size = 160870, upload-time = "2023-12-10T05:59:45.945Z" },
-]
-
-[[package]]
 name = "scipy"
 version = "1.17.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1518,15 +1490,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz", hash = "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc", size = 1230289, upload-time = "2026-10-20T19:01:37.742Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2", size = 876263, upload-time = "2026-10-20T19:01:35.678Z" },
-]
-
-[[package]]
-name = "six"
-version = "1.17.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
 ]
 
 [[package]]

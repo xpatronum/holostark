@@ -33,32 +33,31 @@ def test_units_follow_checkout_and_keep_local_overrides(checkout, tmp_path, monk
         monkeypatch.setattr(services, "ROOT", root)
         interpreter = str(root / "venv/bin/python")
         monkeypatch.setattr(sys, "executable", interpreter)
-        services.install_services(["lab", "board"])
+        services.install_services(["lab"])
         expected = "WorkingDirectory=" + str(root).replace("%", "%%")
-        for key, name in (("lab", "holostark-drama3"), ("board", "holostar")):
-            unit = (units / f"{name}.service").read_text()
-            assert expected in unit.splitlines()
-            assert f'Environment="HOLOSTARK_HOME={str(root).replace("%", "%%")}"' in unit.splitlines()
-            escaped = interpreter.replace("%", "%%")
-            assert f'ExecStart=":{escaped}" -m src.holostark run {key}' in unit.splitlines()
+        unit = (units / "holostark-drama3.service").read_text()
+        assert expected in unit.splitlines()
+        assert f'Environment="HOLOSTARK_HOME={str(root).replace("%", "%%")}"' in unit.splitlines()
+        escaped = interpreter.replace("%", "%%")
+        assert f'ExecStart=":{escaped}" -m src.holostark run lab' in unit.splitlines()
         assert "DRAMA3_REFERENCES=0001" in override.read_text()
 
 
 def test_single_unit_uses_default_user_config(checkout, tmp_path):
-    services.install_services(["board"])
+    services.install_services(["lab"])
     units = tmp_path / ".config/systemd/user"
-    assert [entry.name for entry in units.iterdir()] == ["holostar.service"]
+    assert [entry.name for entry in units.iterdir()] == ["holostark-drama3.service"]
 
 
 def test_rejects_multiline_path_before_writing(checkout, tmp_path, monkeypatch):
     monkeypatch.setattr(services, "ROOT", tmp_path / "bad\npath")
     with pytest.raises(ValueError, match="WorkingDirectory"):
-        services.install_services(["board"])
+        services.install_services(["lab"])
     assert not (tmp_path / ".config").exists()
 
 
 def test_rejects_invalid_executable(checkout, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "executable", "/bad\"path/bin/python")
     with pytest.raises(ValueError, match="interpreter path"):
-        services.install_services(["board"])
+        services.install_services(["lab"])
     assert not (tmp_path / ".config").exists()

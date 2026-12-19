@@ -1,5 +1,6 @@
 import {reactor} from "./reactor.js";
 import {capture} from "./capture.js";
+import {HoloStar} from "./display.js";
 
 const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=voice-token]").content;
@@ -44,6 +45,7 @@ class Player {
   }
 }
 const player=new Player();
+const display=document.body.dataset.view==="off" ? null : new HoloStar($);
 
 function notice(message="") {
   $("notice").textContent=message;
@@ -167,6 +169,11 @@ function handle(e){
       if(bottom)scroll();
     } else if(e.type==="text_done"){
       response.classList.remove("streaming");
+      if(display){
+        const bottom=$("thread").scrollHeight-$("thread").clientHeight-$("thread").scrollTop<70;
+        display.attach(response);
+        if(bottom)scroll();
+      }
       if(!player.rate&&$("notice").hidden&&$("speech").value!=="off")$("timing").textContent+="   /   Синтез речи…";
     } else if(e.type==="audio"){
       player.rate=e.rate;
@@ -196,6 +203,10 @@ function connect() {
       if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
       const event=JSON.parse(data);
       if(event.type==="ready"){resolve();update();return}
+      // The server handles verified voice shortcuts and sends a separate navigation event.
+      if(event.type==="result" && event.matched && event.wake && display?.shortcut(event.text))return;
+      if(event.type==="navigate")pending=false;
+      if(!rejecting||["turn","navigate","cancelled","error"].includes(event.type))display?.handle(event);
       handle(event);
     };
     socket.onclose=()=>{
@@ -204,6 +215,7 @@ function connect() {
       if(stopping)remoteStop("unconfirmed");
       switching=null;
       ws=null;micOff();stopReply();notice("Соединение прервано. Повторите запрос или обновите страницу.");
+      display?.reset();
     };
   });
   return ready;
@@ -223,7 +235,13 @@ async function ask(text) {
     $("question").value="";$("question").style.height="";
   } catch(e){pending=false;notice(e.message);update()}
 }
-$("compose").onsubmit=e=>{e.preventDefault();ask($("question").value)};
+$("compose").onsubmit=e=>{
+  e.preventDefault();
+  const input=$("question"), view=display?.shortcut(input.value);
+  if(!view)return ask(input.value);
+  display.handle({type:"navigate",view});
+  input.value="";input.style.height="";update();
+};
 $("question").onkeydown=e=>{
   if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("compose").requestSubmit()}
 };
@@ -253,6 +271,7 @@ $("clear").onclick=()=>{
   if(ws?.readyState===1)send({type:"reset"});
   $("messages").replaceChildren();$("intro").hidden=false;
   $("timing").textContent="";notice();update();
+  display?.reset();
 };
 $("listen").onclick=async()=>{
   if(!info.profile?.ready){location.assign("/profile");return}
@@ -288,40 +307,13 @@ for (const key of settings) $(key).onchange=()=>{
     $("timing").textContent="";update();
   }
 };
-function route(){
-  const show=location.hash==="#board";
-  $("desk").hidden=show;$("board").hidden=!show;
-  if(show){
-    if(mic)mute();
-    if(replying||pending||player.sources.size)cancel();
-    $("board").src="/board/";
-  }else $("board").removeAttribute("src");
-  $(show?"voiceNav":"boardNav").removeAttribute("aria-current");
-  $(show?"boardNav":"voiceNav").setAttribute("aria-current","page");
-}
-async function boardStatus(){
-  if(document.hidden||!$("board").hidden)return;
-  try {
-    const r=await fetch("/board/api/board");
-    if(!r.ok)throw Error();
-    const data=await r.json();
-    if(data.stale)throw Error();
-    const active=new Set(data.runs.filter(row=>["running","starting"].includes(row.state)).map(row=>row.id)).size;
-    $("dbDot").classList.add("on");
-    $("badge").hidden=!active;$("badge").textContent=active;
-    $("boardState").textContent="HoloStar · RethinkDB · В работе "+active;
-  }catch{
-    $("dbDot").classList.remove("on");$("badge").hidden=true;
-    $("boardState").textContent="HoloStar · Нет данных";
-  }
-}
 function clock(){ $("clock").textContent=new Date().toLocaleTimeString("ru-RU") }
 window.addEventListener("pagehide",disconnect);
-window.addEventListener("hashchange",route);
-clock();setInterval(clock,1000);route();boardStatus();setInterval(boardStatus,5000);
+clock();setInterval(clock,1000);
 try {
   const r=await fetch("/api/status"); if(!r.ok)throw Error();
   info=await r.json();
+  if(display)display.shortcuts=new Map(Object.entries(info.shortcuts));
   for(const [kind,entries] of Object.entries(info.providers))
     for(const [id,label] of Object.entries(entries))$(kind).add(new Option(label,id));
   $("speech").add(new Option("Без озвучки","off"));

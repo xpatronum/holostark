@@ -1,6 +1,6 @@
 # HoloStark streaming conversations
 
-[Voice console](http://127.0.0.1:8097/) · [Voice profile](http://127.0.0.1:8097/profile) · [Voice Lab](http://127.0.0.1:8095/) · [HoloStar dashboard](http://127.0.0.1:8097/#board)
+[Voice console](http://127.0.0.1:8097/) · [Voice profile](http://127.0.0.1:8097/profile) · [Voice Lab](http://127.0.0.1:8095/) · [HoloStar screen](http://127.0.0.1:8097/#board)
 
 ## How a turn works
 
@@ -64,13 +64,13 @@ For each turn, `Conversation` builds a fresh snapshot of the system instruction,
 
 ### Agent runtimes
 
-The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness rejects requests for actions. Other Codex sessions can still use their own HoloStar hooks.
+The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness rejects requests for actions.
 
 The [Hermes harness](../src/harness/hermes.py) starts a fresh `POST /v1/runs` with the current input and local history, then reads `GET /v1/runs/{id}/events`. The gateway profile controls tool access and may retain data independently of the console. Review that profile before enabling the microphone. HoloStark never grants approval. On an approval request it reports the event, requests `POST /v1/runs/{id}/stop` and ends the turn. Stopping remote work depends on gateway availability and receipt of the run ID. It cannot undo completed actions.
 
 ## Configuration
 
-Run `uv run holostark doctor` to inspect the host. The launcher uses its own Python environment for every server. Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md), [microphone input](live-voice.md) and [HoloStar](../tools/holostar/README.md).
+Run `uv run holostark doctor` to inspect the host. The launcher uses its own Python environment for every server. Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md) and [microphone input](live-voice.md).
 
 | Variable | Purpose and default |
 |---|---|
@@ -126,6 +126,33 @@ To replace speaker verification, set the `profile_factory` argument of `create_a
 
 Release resources in a `finally` block inside each generator. Use `src.holostark.errors.ProviderError` for messages that are safe to show in the browser. Keep credentials and request bodies out of error messages.
 
+## Native screen
+
+HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **Экран** tab. The microphone and reply keep running when you switch views. The launcher accepts `run --board` to select this view on opening `/` and `run --no-board` to disable it. An explicit `#voice` or `#board` link selects the initial view when enabled. Old `/board/` bookmarks redirect to the console.
+
+| Request | Behavior |
+|---|---|
+| “Джарвис, выведи на экран план выпуска” or “Show the plan on screen” | The server sends `{"type":"display","view":"answer"}` after `turn`. The client renders the same text stream as the chat. |
+| “Покажи последний ответ” or **На экран** under a reply | Presents a completed answer locally. |
+| “Покажи агентов” | Shows the latest turn's launch count and up to 50 most recent launches. The first `subagent_started` in a turn opens the list automatically. |
+| “Открой экран” or “Закрой экран” | Switches between display and assistant. |
+
+The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The built-in Codex configuration disables delegation. Launches carry no tool arguments, remote IDs or inferred completion state.
+
+A harness can present separate plain text while giving a short spoken reply. In its `stream` method, yield the following events.
+
+```python
+from src.harness.mask import ScreenCard, TextDelta, TurnCompleted
+
+yield ScreenCard("Release plan", "1. Run checks\n2. Review results")
+yield TextDelta("The plan is ready.")
+yield TurnCompleted()
+```
+
+A `ScreenCard` produces `display` with view `card`, title (1–120 characters) and text (1–8000). The card replaces the previous result and stays out of speech and model history. Always include a visible text reply. The screen renders plain text and never executes markup or instructions in model output. **Новый диалог** clears the screen. Each tab has its own session.
+
+The application constructor accepts `create_app(display_factory=HoloStar, start_on_display=True)`. Supply an [IDisplay](../src/holostark/mask.py) implementation that takes the socket output, or pass `display_factory=None` to disable the screen. The default [implementation](../src/holostark/display.py) interprets explicit requests and sends presentation events. The [browser view](../src/holostark/ui/display.js) owns rendering and navigation.
+
 ## WebSocket protocol
 
 Read the token from the `voice-token` meta tag on `/` and open a same-origin WebSocket to `/dialogue`. Within five seconds, send the token and the provider IDs listed by `GET /api/status`. For a text-only session, replace the placeholder in this example with the page token.
@@ -150,4 +177,4 @@ The first `audio` event gives the sample rate in `rate`. Binary audio frames can
 
 ## Data flow
 
-The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. HoloStar receives only activity and turn status metadata. Resetting local context has no effect on a provider's own storage. Keep the server ports private.
+The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.

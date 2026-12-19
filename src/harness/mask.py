@@ -22,6 +22,19 @@ class TextDelta(AgentEvent):
     text: str
 
 
+@dataclass(frozen=True)
+class ScreenCard(AgentEvent):
+    """Plain text for the current screen, independent of the spoken reply."""
+
+    title: str
+    text: str
+
+    def __post_init__(self):
+        for value, limit in ((self.title, 120), (self.text, 8000)):
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ValueError("Invalid screen content")
+
+
 class Activity(AgentEvent):
     stage: ClassVar[str]
 
