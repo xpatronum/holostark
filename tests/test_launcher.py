@@ -60,7 +60,7 @@ def test_doctor_and_dry_run_are_read_only(monkeypatch, capsys, tmp_path):
     assert not data["systemd"]
     assert cli.main(["setup", "lab", "mic", "--dry-run"]) == 0
     assert "setup lab (metal)" in capsys.readouterr().out
-    for cmd in (["setup", "capture"], ["service", "board"], ["run", "lab", "--port", "65536"]):
+    for cmd in (["setup", "capture"], ["service", "lab"], ["run", "lab", "--port", "65536"]):
         with pytest.raises(SystemExit) as exc:
             cli.main(cmd)
         assert exc.value.code != 0
@@ -78,9 +78,9 @@ def test_sync_only_targets_project_environment(monkeypatch, tmp_path):
     cli._sync(["lab"], host)
     run.assert_not_called()
     monkeypatch.setattr(sys, "prefix", str(tmp_path / ".venv"))
-    cli._sync(["mic", "board"], host)
+    cli._sync(["mic", "evaluation"], host)
     run.assert_called_once_with(["uv", "sync", "--locked", "--inexact", "--extra", "mic",
-                                 "--extra", "board"], cwd=tmp_path, check=True)
+                                 "--extra", "evaluation"], cwd=tmp_path, check=True)
 
 
 def test_model_install_validates_and_preserves_existing_data(monkeypatch, tmp_path):
@@ -119,5 +119,20 @@ def test_mic_does_not_download_drama(monkeypatch):
 ])
 def test_voice_preset_selects_available_capture(monkeypatch, system, interop, wasapi):
     monkeypatch.setattr(cli.capture, "windows_command", lambda: ["py.exe"] if interop else None)
-    selected = cli._features(["voice", "board", "mic"], platform.Host(system, "x86_64"))
-    assert selected == ["lab", "mic", *(["capture"] if wasapi else []), "board"]
+    selected = cli._features(["voice", "evaluation", "mic"], platform.Host(system, "x86_64"))
+    assert selected == ["lab", "mic", *(["capture"] if wasapi else []), "evaluation"]
+
+
+@pytest.mark.parametrize(("flag", "view"), [("--board", "board"), ("--no-board", "off")])
+def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view):
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(cli.os, "chdir", Mock())
+    monkeypatch.setattr(cli.os, "environ", {})
+    execute = Mock()
+    monkeypatch.setattr(cli.os, "execv", execute)
+    cli._run(cli._parser().parse_args(["run", flag]), platform.Host("linux", "x86_64"))
+    command = execute.call_args.args[1]
+    assert "src.holostark.app:app" in command
+    assert command[command.index("--port") + 1] == "8097"
+    assert cli.os.environ["HOLOSTARK_DISPLAY"] == view
+    assert "board" not in cli.FEATURES and "board" not in cli.services.TEMPLATES

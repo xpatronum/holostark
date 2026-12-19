@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "holostark"
 version = "0.1.0"
-description = "Streaming AI voice assistant with pluggable providers and a local agent dashboard"
+description = "Streaming AI voice assistant with pluggable providers and an integrated display"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -31,10 +31,9 @@ capture = [
     "numpy>=1.26,<3; sys_platform == 'win32'",
     "soxr==1.2.0; sys_platform == 'win32'",
 ]
-board = ["rethinkdb==2.4.10.post1"]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "soundfile>=0.13,<1", "rethinkdb==2.4.10.post1"]
+dev = ["pytest>=8,<10", "soundfile>=0.13,<1"]
 
 [tool.uv]
 default-groups = []
@@ -50,7 +49,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.setuptools]
-packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "tools.holostar", "configs", "configs.tts"]
+packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "configs", "configs.tts"]
 
 [tool.setuptools.package-data]
 "configs" = ["*.example.yaml"]
@@ -58,8 +57,7 @@ packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "sr
 "src.holostark" = ["ui/*"]
 "src.holostark.launcher" = ["*.cmake"]
 "src.tts" = ["ui/*"]
-"tools.holostar" = ["*.html", "*.js", "*.css", "*.svg", "*.yaml", "*.json", "*.service.in"]
 "configs.tts" = ["*.service.in"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "tools/holostar"]
+testpaths = ["tests"]

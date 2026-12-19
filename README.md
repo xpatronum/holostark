@@ -28,6 +28,12 @@ See [assistant configuration](docs/holostark.md#choose-an-assistant) for Codex, 
 
 The web interface and voice enrollment prompts are currently in Russian. The guides use English names for the controls.
 
+## Show something on screen
+
+[HoloStar](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. When a harness reports a subagent launch, the screen switches to **Агенты**. A launch is a record of an event. It does not establish whether that agent is still running.
+
+`uv run holostark run` includes the screen. Use `uv run holostark run --board` to start on it or `--no-board` to disable it. The old `setup board`, `run board` and `service board` commands have been retired. No database, companion server or Docker setup is needed. See [screen integration](docs/holostark.md#native-screen) for display events and shortcuts.
+
 ## Choose features
 
 For local speech input and output, use the same command on every platform. The `voice` preset selects Voice Lab and the microphone. It also sets up WASAPI on Windows or when Windows Python is reachable from WSL. The full setup includes a **22.9 GiB** model download.
@@ -45,14 +51,11 @@ For a smaller install, choose individual features below. `doctor --json` reports
 | [Microphone](docs/live-voice.md) | `uv run holostark setup mic` | Builds the CPU recognizer and downloads GigaAM, WeSpeaker and Silero VAD. |
 | [Windows playback capture](docs/live-voice.md#choose-a-capture-mode) | `uv run holostark setup capture` | Adds WASAPI capture on Windows or WSL. Echo cancellation also needs SpeexDSP. |
 | [Pronunciation checks](docs/drama3.md#optional-pronunciation-checks) | `uv run holostark setup evaluation` | Adds CPU Whisper for Voice Lab. |
-| [HoloStar](tools/holostar/README.md) | `uv run holostark setup board` | Installs the hook helper and starts RethinkDB through Docker Compose. |
-
-Combine features in one command, for example `uv run holostark setup mic board`. Each setup keeps previously installed extras. To start a component, run one of these commands in its own terminal.
+Combine features in one command, for example `uv run holostark setup lab mic`. Each setup keeps previously installed extras. Start the console and, if needed, the local speech server in their own terminals.
 
 ```sh
 uv run holostark run
 uv run holostark run lab
-uv run holostark run board
 ```
 
 The default command `uv run holostark` starts the console. For remote speech, set `HOLOSTARK_DRAMA3_BASE_URL` to an audio.cpp endpoint including `/v1`. You can skip the local Voice Lab setup in this case.
@@ -67,7 +70,7 @@ Browser input is the portable microphone option. Windows and WSL can also use WA
 
 [pyproject.toml](pyproject.toml) defines the base dependencies and optional extras. [uv](https://docs.astral.sh/uv/concepts/projects/sync/) installs the selected extras into the project environment. The lockfile uses CPU builds of PyTorch on Linux and Windows for speaker verification. WSL installs the Windows helper dependencies into an isolated Windows directory.
 
-If you prefer pip, activate a Python virtual environment and run `python -m pip install -e .` for the console or `python -m pip install -e ".[lab,board]"` for specific extras. Run `holostark` directly in that environment. The CLI leaves external environments under your control. For microphone support with pip, install matching CPU builds of torch and torchaudio before adding the `mic` extra.
+If you prefer pip, activate a Python virtual environment and run `python -m pip install -e .` for the console or `python -m pip install -e ".[lab,evaluation]"` for specific extras. Run `holostark` directly in that environment. The CLI leaves external environments under your control. For microphone support with pip, install matching CPU builds of torch and torchaudio before adding the `mic` extra.
 
 Editable installs keep weights, profiles and generated audio under the checkout. Wheel installs use the user's local data directory. Set `HOLOSTARK_HOME` to select a different workspace.
 
@@ -76,16 +79,16 @@ Editable installs keep weights, profiles and generated audio under the checkout.
 1. Start [Voice Lab](docs/drama3.md) or configure a remote endpoint. Select **Drama 3** in the speech output menu, marked with a speaker icon. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
 2. After [microphone setup](docs/live-voice.md), restart the console without `--no-mic` and record three samples on the profile page. Start a request with “Jarvis”. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
 
-## Optional systemd user services
+## Optional Voice Lab user service
 
-After setting up [Voice Lab](docs/drama3.md#systemd-user-service) or [HoloStar](tools/holostar/README.md#systemd-user-service), pass whichever service names you need. The installer finds the checkout automatically.
+After setting up [Voice Lab](docs/drama3.md#systemd-user-service), install the systemd user unit from the checkout.
 
 ```bash
-uv run holostark service lab board
+uv run holostark service lab
 systemctl --user daemon-reload
 ```
 
-The installer replaces the selected user units without starting or enabling them. Keep local settings in `systemctl --user edit <service>` overrides. If you move the checkout, rerun these commands and restart the affected services.
+The installer replaces the unit without starting or enabling it. Keep local settings in `systemctl --user edit holostark-drama3` overrides. If you move the checkout, rerun these commands and restart the service.
 
 ## Extend the pipeline
 
@@ -95,7 +98,7 @@ The installer replaces the selected user units without starting or enabling them
 | Agent harness | [IAgentHarness](src/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
 | Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Speech | [ISpeechProvider, IVoiceEngine](src/tts/mask.py) | Drama 3 PCM stream and Voice Lab |
-| Application | [IRegistry, IOutput, IEventSink](src/holostark/mask.py) | Factory registry, WebSocket, HoloStar |
+| Application | [IRegistry, IOutput, IEventSink, IDisplay](src/holostark/mask.py) | Factory registry, WebSocket, optional event export, HoloStar |
 
 Use `HOLOSTARK_PLUGINS` to register a trusted Python module without editing the console or the dialogue loop. See the [provider example and protocol](docs/holostark.md). The web client selects registered IDs only.
 

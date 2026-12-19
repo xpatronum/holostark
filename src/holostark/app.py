@@ -11,18 +11,19 @@ import secrets
 import time
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
-from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, RedirectResponse, Response
 
 from src.asr.mask import ISpeakerProfile
 from src.asr.capture import endpoints, packets, windows_command
 from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
-from src.holostark.board import VoiceEvents, install_board
+from src.holostark.display import HoloStar
+from src.holostark.events import VoiceEvents
 from src.holostark.config import load_config
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
-from src.holostark.mask import IEventSink, IRegistry
+from src.holostark.mask import IDisplay, IEventSink, IRegistry
 from src.holostark.transport import install_dialogue
 
 UI = PROJECT / "src/asr/live_ui"
@@ -34,7 +35,9 @@ log = logging.getLogger("uvicorn.error")
 
 def create_app(profile_path=None, port=8097, native=True, providers: IRegistry | None = None,
                events: Callable[[], IEventSink] = VoiceEvents,
-               profile_factory: Callable[[Path], ISpeakerProfile] | None = None):
+               profile_factory: Callable[[Path], ISpeakerProfile] | None = None,
+               display_factory: type[IDisplay] | None = HoloStar,
+               start_on_display: bool = False):
     token = secrets.token_urlsafe(32)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     busy = asyncio.Lock()
@@ -67,6 +70,9 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
+    app.state.display_factory = display_factory
+    view = "off" if display_factory is None else "board" if start_on_display else "voice"
+
     def valid(headers):
         host = headers.get("host")
         return host in hosts and headers.get("origin", "http://" + host) == "http://" + host
@@ -78,19 +84,23 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         if request.method == "POST" and request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
         reply = await call_next(request)
-        ancestors = "'self'" if request.url.path.startswith("/board/") else "'none'"
         reply.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                               "Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://127.0.0.1:"
-                              f"{port} ws://localhost:{port}; frame-ancestors {ancestors}; base-uri 'none'; object-src 'none'",
+                              f"{port} ws://localhost:{port}; frame-ancestors 'none'; frame-src 'none'; "
+                              "base-uri 'none'; object-src 'none'",
                               "Referrer-Policy": "no-referrer"})
         return reply
 
-    install_board(app)
     install_dialogue(app, token, valid, busy, packets, Listener, LIMITS["listen"], events)
+
+    @app.get("/board/")
+    def display_link():
+        return RedirectResponse("/#board" if display_factory is not None else "/")
 
     @app.get("/")
     def console():
-        return HTMLResponse((CONSOLE / "index.html").read_text(encoding="utf-8").replace("VOICE_TOKEN", token))
+        page = (CONSOLE / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(page.replace("VOICE_TOKEN", token).replace("INITIAL_VIEW", view))
 
     @app.get("/profile")
     def page():
@@ -98,7 +108,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @app.get("/assets/{name}")
     def asset(name: str):
-        if name in {"console.js", "console.css", "reactor.js", "mark.svg", "capture.js"}:
+        if name in {"console.js", "console.css", "reactor.js", "mark.svg", "capture.js",
+                    "display.js", "display.css"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
             return FileResponse(OUTPUT / name, media_type="audio/wav")
@@ -112,6 +123,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     devices=app.state.devices,
                     phrases=PHRASES, limits=LIMITS, busy=busy.locked(),
                     providers=app.state.providers.describe(),
+                    shortcuts=display_factory.shortcuts if display_factory is not None else {},
                     reply=(OUTPUT / "response.wav").is_file())
 
     @app.post("/api/warmup")
@@ -216,4 +228,6 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     return app
 
 
-app = create_app(port=int(os.getenv("LIVE_VOICE_PORT", "8097")))
+_view = os.getenv("HOLOSTARK_DISPLAY", "voice")
+app = create_app(port=int(os.getenv("LIVE_VOICE_PORT", "8097")),
+                 display_factory=None if _view == "off" else HoloStar, start_on_display=_view == "board")

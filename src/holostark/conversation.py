@@ -8,10 +8,11 @@ import time
 from src.harness.mask import (
     AgentRequest, ApprovalRequired, IAgentHarness, SubagentStarted, TextDelta,
     ToolCompleted, ToolStarted, TurnCompleted,
+    ScreenCard,
 )
 from src.tts.mask import ISpeechProvider
 from .errors import ProviderError
-from .mask import IEventSink, IOutput
+from .mask import IDisplay, IEventSink, IOutput
 
 SYSTEM = (
     "Ты Джарвис, голосовой ассистент HoloStark. Отвечай естественно, на языке "
@@ -67,6 +68,7 @@ class Conversation:
         self.milestone = milestone
         self.task = None
         self.lock = asyncio.Lock()
+        self.display: IDisplay | None = None
 
     async def cancel(self, notify=True):
         async with self.lock:
@@ -96,12 +98,20 @@ class Conversation:
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 1600:
             raise ProviderError("Введите от 1 до 1600 символов.")
         async with self.lock:
+            if self.display and await self.display.navigate(query):
+                return
             await self._cancel(False)
             await self.socket.send_json({"type": "turn", "text": query.strip()})
             self.task = asyncio.create_task(self._answer(query.strip()))
 
     async def _text(self, user):
-        messages = [{"role": "system", "content": SYSTEM}, *self.history, user]
+        instructions = SYSTEM
+        if self.display and await self.display.begin(user["content"]):
+            instructions += (
+                " Этот ответ появится на экране автоматически. Сразу дай запрошенное содержание. "
+                "Если нужно, раздели его на строки. Не проси открыть окно и не запускай инструменты для показа."
+            )
+        messages = [{"role": "system", "content": instructions}, *self.history, user]
         request = AgentRequest([m.copy() for m in messages])
         completed = False
         try:
@@ -114,6 +124,9 @@ class Conversation:
                     elif isinstance(event, TextDelta):
                         if event.text:
                             yield event.text
+                    elif isinstance(event, ScreenCard):
+                        if self.display:
+                            await self.display.show(event)
                     elif type(event) in (ToolStarted, ToolCompleted, SubagentStarted, ApprovalRequired):
                         stage = type(event).stage
                         self.milestone(stage)

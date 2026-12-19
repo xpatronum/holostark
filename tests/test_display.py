@@ -1,0 +1,218 @@
+"""Exercise the native screen through the same authenticated socket as speech."""
+import asyncio
+from contextlib import contextmanager
+import json
+import re
+
+from fastapi.testclient import TestClient
+import pytest
+
+from src.harness.mask import IAgentHarness, ScreenCard, SubagentStarted, TextDelta, TurnCompleted
+from src.holostark import app as console
+from src.holostark.display import HoloStar
+from src.holostark.events import VoiceEvents
+from src.holostark.registry import Registry
+from src.tts.mask import ISpeechProvider
+
+BASE = "http://127.0.0.1:8097"
+
+
+class Assistant(IAgentHarness):
+    def __init__(self):
+        self.requests = []
+
+    async def stream(self, request):
+        self.requests.append(request.messages)
+        command = request.messages[-1]["content"]
+        if command == "card":
+            yield ScreenCard("Roadmap", "<b>Only on screen</b>")
+        if command == "delegate":
+            yield SubagentStarted()
+            yield SubagentStarted()
+            await asyncio.sleep(60)
+        yield TextDelta("Готово.")
+        yield TurnCompleted()
+
+
+class Speech(ISpeechProvider):
+    sample_rate = 24000
+
+    def __init__(self):
+        self.phrases = []
+
+    async def stream(self, text):
+        self.phrases.append(text)
+        yield bytes(2)
+
+
+@pytest.fixture
+def runtime(monkeypatch):
+    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+    registry, agent, speech = Registry(), Assistant(), Speech()
+    registry.add("harness", "test", "Test", lambda: agent)
+    registry.add("speech", "test", "Test", lambda: speech)
+    return registry, agent, speech
+
+
+@contextmanager
+def connected(runtime, **kwargs):
+    app = console.create_app(providers=runtime[0], native=False, **kwargs)
+    with TestClient(app, base_url=BASE) as client:
+        token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
+        with client.websocket_connect("ws://127.0.0.1:8097/dialogue", headers={"origin": BASE}) as ws:
+            ws.send_json({"token": token})
+            assert ws.receive_json()["type"] == "ready"
+            yield client, ws, app
+
+
+def ask(ws, text):
+    ws.send_json({"type": "ask", "text": text})
+
+
+def answer(ws, query):
+    ask(ws, query)
+    events = []
+    for _ in range(16):
+        message = ws.receive()
+        if "bytes" in message:
+            continue
+        event = json.loads(message["text"])
+        assert event["type"] not in ("error", "speech_error")
+        events.append(event)
+        if event["type"] == "done":
+            return events
+    pytest.fail("Turn did not finish")
+
+
+def test_screen_belongs_to_the_console(runtime):
+    with connected(runtime, start_on_display=True) as (client, _, _):
+        page = client.get("/")
+        assert '<body data-view="board">' in page.text
+        assert 'id="display"' in page.text and "<iframe" not in page.text
+        assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+        assert client.get("/board/", follow_redirects=False).headers["location"] == "/#board"
+        assert client.get("/board/api/board").status_code == 404
+        assert client.get("/assets/display.py").status_code == 404
+        for asset in ("display.js", "display.css", "console.js"):
+            response = client.get("/assets/" + asset)
+            assert response.status_code == 200 and "/board/api/" not in response.text
+
+
+@pytest.mark.parametrize("query, present", [
+    ("Джарвис, выведи на экран план", True),
+    ("Покажи, пожалуйста, список на экране.", True),
+    ("Jarvis, please show a summary on screen", True),
+    ("Не выводи на экран", False),
+    ("Как перевести «покажи на экране»?", False),
+    ("Придумай название для экрана", False),
+])
+def test_one_turn_for_the_screen(runtime, query, present):
+    with connected(runtime) as (_, ws, _):
+        events = answer(ws, query)
+        assert events[0] == {"type": "turn", "text": query}
+        assert [e for e in events if e["type"] == "display"] == (
+            [{"type": "display", "view": "answer"}] if present else []
+        )
+        if present:
+            assert events[1]["type"] == "display"
+        assert [e["text"] for e in events if e["type"] == "delta"] == ["Готово."]
+        assert len(runtime[1].requests) == 1
+        assert runtime[2].phrases == ["Готово."]
+
+
+def test_navigation_preserves_an_active_turn(runtime):
+    with connected(runtime) as (_, ws, _):
+        ask(ws, "delegate")
+        assert ws.receive_json()["type"] == "turn"
+        for _ in range(2):
+            assert ws.receive_json() == {"type": "activity", "stage": "subagent_started"}
+        for query, target in [("Покажи агентов", "agents"), ("Закрой экран", "voice"),
+                              ("Открой экран", "screen"), ("Покажи последний ответ", "last")]:
+            ask(ws, query)
+            assert ws.receive_json() == {"type": "navigate", "view": target}
+        ws.send_json({"type": "cancel"})
+        assert ws.receive_json()["type"] == "cancelled"
+        assert len(runtime[1].requests) == 1
+
+
+def test_display_card_stays_out_of_speech_and_history(runtime):
+    with connected(runtime) as (_, ws, _):
+        events = answer(ws, "card")
+        assert events[1] == {"type": "display", "view": "card", "title": "Roadmap",
+                             "text": "<b>Only on screen</b>"}
+        assert "Only on screen" not in str(events[2:])
+        assert runtime[2].phrases == ["Готово."]
+        answer(ws, "next")
+        assert "Only on screen" not in str(runtime[1].requests)
+
+
+def test_display_can_be_disabled_or_replaced(runtime):
+    with connected(runtime, display_factory=None) as (client, ws, _):
+        assert 'data-view="off"' in client.get("/").text
+        assert client.get("/api/status").json()["shortcuts"] == {}
+        for query in ("card", "Покажи на экране план"):
+            assert all(e["type"] != "display" for e in answer(ws, query))
+
+    class CustomScreen(HoloStar):
+        shortcuts = {"карта": "screen"}
+
+    with connected(runtime, display_factory=CustomScreen) as (client, ws, _):
+        assert client.get("/api/status").json()["shortcuts"] == CustomScreen.shortcuts
+        ask(ws, "Карта")
+        assert ws.receive_json() == {"type": "navigate", "view": "screen"}
+
+
+def test_voice_requires_a_verified_wake_request(runtime, monkeypatch):
+    class Input:
+        def __init__(self, *args):
+            pass
+
+        def feed(self, data):
+            return [dict(type="result", matched=data[0] != 1, wake=data[0] != 2,
+                         text="Джарвис, выведи план на экран")]
+
+        def close(self):
+            pass
+
+    class Profile:
+        def status(self):
+            return {"ready": True}
+
+    monkeypatch.setattr(console, "Listener", Input)
+    with connected(runtime) as (_, ws, app):
+        app.state.profile = Profile()
+        ws.send_json({"type": "mic", "source": "browser"})
+        assert ws.receive_json()["type"] == "listening"
+        for value in (1, 2, 3):
+            ws.send_bytes(bytes([value, 0]))
+        for _ in range(4):
+            event = ws.receive_json()
+            if event["type"] == "turn":
+                break
+            assert event["type"] == "result"
+        assert ws.receive_json() == {"type": "display", "view": "answer"}
+        assert ws.receive_json()["type"] == "delta"
+        assert len(runtime[1].requests) == 1
+
+
+@pytest.mark.parametrize("title, text", [("x" * 121, "ok"), ("ok", "x" * 8001), (" ", "ok"), ("ok", {})])
+def test_rejects_invalid_cards(title, text):
+    with pytest.raises(ValueError):
+        ScreenCard(title, text)
+
+
+def test_event_export_is_explicit_and_contains_no_text(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("HOLOSTAR_INBOX", raising=False)
+    inbox = tmp_path / ".local/state/holostar/inbox"
+    inbox.mkdir(parents=True)
+    VoiceEvents()("done")
+    assert not list(inbox.iterdir())
+    monkeypatch.setenv("HOLOSTAR_INBOX", str(inbox))
+    events = VoiceEvents()
+    events("private query")
+    events("subagent_started")
+    item, = inbox.iterdir()
+    record = json.loads(item.read_text())
+    assert set(record) == {"id", "at", "source", "event", "thread"}
+    assert record["event"] == "subagent_started"
