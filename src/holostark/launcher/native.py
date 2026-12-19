@@ -24,6 +24,19 @@ def mic_library(system: str) -> Path:
     return MIC_BUILD / "bin" / names.get(system, "libaudiocpp.so")
 
 
+def mic_ready(system: str, *, wake: bool) -> bool:
+    """Upgrade managed GigaAM-only builds once. Leave prebuilt libraries usable."""
+    library = mic_library(system)
+    if not library.is_file():
+        return False
+    cache = MIC_BUILD / "CMakeCache.txt"
+    if wake and cache.is_file():
+        for line in cache.read_text(encoding="utf-8").splitlines():
+            if line.startswith("AUDIOCPP_MODELS:"):
+                return "open_wake_word" in line.partition("=")[2].split(",")
+    return True
+
+
 def lab_server(system: str) -> Path:
     return LAB_BUILD / "bin" / ("audiocpp_server.exe" if system == "windows" else "audiocpp_server")
 

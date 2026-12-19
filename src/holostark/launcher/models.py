@@ -28,7 +28,7 @@ MIC_FILES = {
 
 
 class JarvisModel:
-    """The opt-in, noncommercial Jarvis v2 artifact. Pin content across mirrors."""
+    """The noncommercial Jarvis v2 artifact. Pin content across mirrors."""
 
     filename = "jarvis-v2.gguf"
     digest = "40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395"
@@ -77,17 +77,17 @@ def _verify(path: Path, digest: str) -> None:
 def mic_weights() -> None:
     for name, (url, digest) in MIC_FILES.items():
         dest = ROOT / ".models" / name
+        if dest.exists():
+            _verify(dest, digest)
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
+        print(f"Downloading {name}", flush=True)
         with TemporaryDirectory(dir=dest.parent) as tmp:
-            candidate = dest
-            if not dest.exists():
-                print(f"Downloading {name}", flush=True)
-                candidate = Path(tmp) / dest.name
-                with urlopen(url, timeout=90) as response, candidate.open("wb") as stream:
-                    shutil.copyfileobj(response, stream)
+            candidate = Path(tmp) / dest.name
+            with urlopen(url, timeout=90) as response, candidate.open("wb") as stream:
+                shutil.copyfileobj(response, stream)
             _verify(candidate, digest)
-            if candidate != dest:
-                candidate.replace(dest)
+            candidate.replace(dest)
 
 
 def whisper_weights() -> None:

@@ -11,21 +11,24 @@ The interface and enrollment prompts are currently in Russian. During enrollment
 
 ## Install the microphone dependencies
 
-Start with the [console setup](../README.md#start-with-the-keyboard). Install Git, CMake and a C++ toolchain. From the repository root, run
+Install uv, Git, CMake and a C++ toolchain. From the checkout, run
 
 ```sh
-uv run holostark setup mic
+uv run holostark run
 ```
 
-This installs the `mic` extra, builds the CPU recognizer and downloads the three models below. The installer verifies each model's SHA-256 checksum and preserves existing files on a mismatch. This setup works independently of Drama 3. The first build fetches a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout if necessary. Set `AUDIOCPP_SRC` to use your own checkout with GigaAM v4 and open_wake_word support. Subsequent builds reuse the CMake source directory.
+The launcher installs missing Python dependencies in the managed uv environment, builds the CPU library from a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout and downloads the weights below. The default setup includes the [noncommercial Jarvis model](#microphone-settings). Use `--no-mic` to skip microphone preparation. The console starts with capture off.
 
-For manual model management, add `--no-download` and place the files at the following paths under the [workspace](../README.md#python-environments).
+The installer verifies SHA-256 before using model files. It leaves mismatched files in place and reports the problem. With the dependencies and weights installed, a normal launch reuses them without downloading models or running CMake. Set `AUDIOCPP_SRC` to use your own audio.cpp source tree with GigaAM v4 and open_wake_word support.
+
+For advance or offline provisioning, `uv run holostark setup mic` still prepares the same weights. Add `--no-download` to skip remote weights and provide files under the [workspace](../README.md#python-environments). This flag still allows dependency installation, native source downloads and local GGUF imports.
 
 | Source | Destination |
 |---|---|
 | [GigaAM v4 GGUF](https://huggingface.co/amx-community/GigaAM-v4-GGUF) | `.models/speaker-probe/gigaam-v4-rnnt-q8_0.gguf` |
 | `voxceleb_resnet34_LM.onnx` from [WeSpeaker ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/tree/f0c48c298fd835726c27956a5d617bad7115627e) | `.models/Wespeaker--resnet34/model.onnx` |
 | `silero_vad_v6.onnx` from faster-whisper 1.2.1 | `.models/speaker-probe/silero_vad_v6.onnx` |
+| [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf) | `.models/wakeword/jarvis-v2.gguf` |
 
 ### Optional WASAPI capture
 
@@ -33,21 +36,26 @@ For Windows playback audio, run `uv run holostark setup capture`. In WSL this us
 
 For echo cancellation, put SpeexDSP under `.models/speaker-probe/`. Use `libspeexdsp.so.1` from `libspeexdsp1` in WSL or `libspeexdsp.dll` on native Windows. Browser capture remains available without this library.
 
-## Optional Jarvis wake word
+## Microphone settings
 
-The standard microphone setup works without a wake model. It recognizes the name at the start of the transcript. For acoustic detection of “Джарвис”, obtain `jarvis-v2.gguf` separately. The weights include converted [openWakeWord](https://github.com/dscripka/openWakeWord#license) components and are distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) for **noncommercial use**. The Git repository contains no weights.
+These defaults work without a config file. Put overrides in `configs/console.local.yaml` under the workspace. A microphone-only file uses the default Codex harness.
 
-From the checkout, run
-
-```sh
-uv run holostark setup mic --wake-model ./jarvis-v2.gguf
-uv run holostark doctor
-uv run holostark run
+```yaml
+microphone:
+  enabled: true
+  auto_setup: true
+  wake_word:
+    source: hf://justatom/holostark-jarvis-v2-gguf
+    threshold: 0.94
 ```
 
-Use `setup voice` in place of `setup mic` to include Voice Lab. A public Hugging Face mirror can also supply the file. Replace `./jarvis-v2.gguf` with `hf://OWNER/REPOSITORY` using the publisher's repository ID. The installer expects `jarvis-v2.gguf` at the root of the default `main` branch. It accepts only SHA-256 `40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395`. For offline weight installation, use a local file with `--no-download` and provide the other microphone weights separately.
+- Set `enabled: false` to disable microphone preparation and input. The `--no-mic` flag and `HOLOSTARK_MIC=off` override YAML for the console.
+- Set `auto_setup: false` to use a manually prepared microphone without installing anything during launch. The explicit `setup mic` and `setup voice` commands remain available.
+- Set `wake_word: null` to skip the bundled detector even if already cached. The standard listener still recognizes an exact leading name in the transcript. A separately registered wake plugin takes precedence over the built-in detector.
+- `threshold` controls acoustic detection and must be between 0 and 1, exclusive. Lower values can increase false activations. The speaker verification threshold is independent.
+- `source` can be a public `hf://OWNER/REPOSITORY` mirror or a local file relative to the YAML file. For explicit setup, `--wake-model` overrides the source. The cached Jarvis v2 file must match SHA-256 `40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395`.
 
-Check for `wake_model True` in the doctor output, then [enroll your voice](#enroll-your-voice). Each new console process automatically uses the model at `.models/wakeword/jarvis-v2.gguf`. Move it out of that directory and restart to return to transcript-only activation. No training environment or Piper installation is needed.
+Jarvis v2 contains converted [openWakeWord](https://github.com/dscripka/openWakeWord#license) components. The weights are licensed for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To avoid downloading them, disable the bundled model before the first launch.
 
 ## Start the console
 

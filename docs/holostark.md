@@ -41,7 +41,7 @@ Copy an example to `configs/local.yaml`, which Git ignores. Adjust the settings,
 uv run --locked holostark run --no-mic --config configs/local.yaml
 ```
 
-The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the console uses Codex. Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
+The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the launcher reads `configs/console.local.yaml` in the workspace if present. The defaults use Codex and [automatic microphone setup](live-voice.md#microphone-settings). Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
 
 Use `api_key: ${NAME}` to read a key from the server environment or `api_key: null` for an unauthenticated local server. Only `api_key` supports expansion. Keep secrets out of YAML and use HTTPS for remote endpoints. The browser receives registered IDs and labels. It cannot change endpoints, keys or model options.
 
@@ -77,7 +77,7 @@ Run `uv run holostark doctor` to inspect the host. The launcher uses its own Pyt
 | `HOLOSTARK_HOME` | Workspace for models, data and output. Defaults to the checkout for editable installs and a per-user data directory for wheels. |
 | `HOLOSTARK_CONFIG` | Optional console YAML path. The default harness is Codex. |
 | `LIVE_VOICE_PORT` | Console port. Defaults to `8097`. |
-| `HOLOSTARK_MIC` | Set to `off` to skip microphone models. The default is `auto`. |
+| `HOLOSTARK_MIC` | Set to `off` to skip microphone preparation and input. Otherwise the YAML settings apply. |
 | `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Codex executable, model and reasoning effort. Defaults to `codex`, the CLI's configured model and `low`. |
 | `HOLOSTARK_DRAMA3_BASE_URL` | audio.cpp URL including `/v1`. Defaults to `http://127.0.0.1:18095/v1`. Set `DRAMA3_NATIVE_PORT` to change the default local port. |
 | `HOLOSTARK_DRAMA3_MODEL` | Model ID sent to audio.cpp. Defaults to `drama-3`. |

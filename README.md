@@ -4,6 +4,18 @@ HoloStark is a voice assistant with streaming text and speech. Type a message or
 
 [Voice console](http://127.0.0.1:8097/) · [Voice Lab](http://127.0.0.1:8095/) · [Voice profile](http://127.0.0.1:8097/profile) · [HoloStar](http://127.0.0.1:8097/#board)
 
+## Start with the microphone
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, CMake and a C++ toolchain. With a signed-in Codex CLI, run this from the checkout.
+
+```sh
+uv run holostark run
+```
+
+The first launch prepares the microphone, builds audio.cpp on CPU and downloads GigaAM, WeSpeaker, Silero VAD and [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf). Subsequent launches reuse the local files. Open the [voice profile](http://127.0.0.1:8097/profile) and enroll your voice. Microphone capture starts only when you turn it on.
+
+Jarvis v2 is for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To skip it, set `microphone: {wake_word: null}` in [`configs/console.local.yaml`](docs/live-voice.md#microphone-settings) before launch. Use `--no-mic` for a keyboard-only start. Voice Lab for speech output is a separate [optional feature](#choose-features).
+
 ## Start with the keyboard
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/). HoloStark requires Python 3.11 or later. Python 3.12 is the tested choice for the full voice stack. Run commands from the repository root in a terminal or PowerShell.
@@ -42,8 +54,7 @@ For a smaller install, choose individual features below. `doctor --json` reports
 | Feature | Setup command | What it adds |
 |---|---|---|
 | [Voice Lab](docs/drama3.md) | `uv run holostark setup lab` | Builds the audio.cpp server and downloads 22.9 GiB of Drama 3 weights. Supply a reference WAV and transcript before starting. |
-| [Microphone](docs/live-voice.md) | `uv run holostark setup mic` | Builds the CPU recognizer and downloads GigaAM, WeSpeaker and Silero VAD. |
-| [Jarvis wake word](docs/live-voice.md#optional-jarvis-wake-word) | `uv run holostark setup mic --wake-model ./jarvis-v2.gguf` | Installs the microphone and enables acoustic detection with a separately obtained [noncommercial model](https://creativecommons.org/licenses/by-nc-sa/4.0/). |
+| [Microphone](docs/live-voice.md) | `uv run holostark setup mic` | Optional preinstallation of the dependencies and weights that `run` prepares automatically. |
 | [Windows playback capture](docs/live-voice.md#choose-a-capture-mode) | `uv run holostark setup capture` | Adds WASAPI capture on Windows or WSL. Echo cancellation also needs SpeexDSP. |
 | [Pronunciation checks](docs/drama3.md#optional-pronunciation-checks) | `uv run holostark setup evaluation` | Adds CPU Whisper for Voice Lab. |
 | [HoloStar](tools/holostar/README.md) | `uv run holostark setup board` | Installs the hook helper and starts RethinkDB through Docker Compose. |
@@ -75,7 +86,7 @@ Editable installs keep weights, profiles and generated audio under the checkout.
 ## Enable voice
 
 1. Start [Voice Lab](docs/drama3.md) or configure a remote endpoint. Select **Drama 3** in the speech output menu, marked with a speaker icon. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
-2. After [microphone setup](docs/live-voice.md), restart the console without `--no-mic` and record three samples on the profile page. Start a request with “Jarvis”. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
+2. Start the [microphone console](docs/live-voice.md) without `--no-mic` and record three samples on the profile page. Start a request with “Jarvis”. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
 
 ## Optional systemd user services
 

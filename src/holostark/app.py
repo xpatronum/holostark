@@ -51,7 +51,10 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                                   if app.state.providers.describe().get("wake") else None)
         app.state.history_turns = config.history_turns
         enable_mic = os.getenv("HOLOSTARK_MIC", "auto") != "off" and (
-            profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file())
+            config.microphone.enabled and (
+                profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file()
+            )
+        )
         if enable_mic and profile_factory is None:
             try:
                 import torch
