@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 const ui=fileURLToPath(new URL("../src/holostark/ui/", import.meta.url));
-const html=readFileSync(ui+"index.html","utf8");
+const html=readFileSync(ui+"index.html","utf8").replace("APP_HEADER",readFileSync(ui+"header.html","utf8"));
 let current=0, tick, socket, now=1_000_000;
 Date.now=()=>now;
 class Element {
@@ -170,7 +170,7 @@ test('confirmed capabilities and tool activity follow the connected harness',asy
   await boot();
   assert.doesNotMatch($('privacy').textContent,/Веб-поиск включён/);
   socket.incoming({type:'ready',capabilities:{web_search:'live',read_board:true}});
-  assert.match($('privacy').textContent,/Веб-поиск включён.*Доска доступна для чтения/);
+  assert.match($('privacy').textContent,/Веб-поиск включён.*Статусы проектов доступны для чтения/);
   socket.incoming({type:'turn',text:'Найди информацию'});
   socket.incoming({type:'activity',stage:'tool_started',tool:'web'});
   assert.equal($('timing').textContent,'Ищу в интернете…');

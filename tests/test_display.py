@@ -7,7 +7,7 @@ import re
 from fastapi.testclient import TestClient
 import pytest
 
-from src.harness.mask import IAgentHarness, ScreenCard, SubagentStarted, TextDelta, TurnCompleted
+from src.harness.mask import IAgentHarness, ScreenCard, ScreenReport, SubagentStarted, TextDelta, TurnCompleted
 from src.holostark import app as console
 from src.holostark.display import HoloStar
 from src.holostark.events import VoiceEvents
@@ -26,6 +26,8 @@ class Assistant(IAgentHarness):
         command = request.messages[-1]["content"]
         if command == "card":
             yield ScreenCard("Roadmap", "<b>Only on screen</b>")
+        if command == "report":
+            yield ScreenReport({"tasks": {"done": 37}})
         if command == "delegate":
             yield SubagentStarted()
             yield SubagentStarted()
@@ -84,11 +86,34 @@ def answer(ws, query):
     pytest.fail("Turn did not finish")
 
 
+@pytest.mark.parametrize("start, active", [(False, "voice"), (True, "board")])
+def test_console_and_voice_profile_share_navigation_and_theme(runtime, start, active):
+    with connected(runtime, start_on_display=start) as (client, _, _):
+        headers = []
+        for path, current in [("/", active), ("/profile", "profile")]:
+            page = client.get(path).text
+            assert 'href="/assets/theme.css"' in page
+            assert "APP_HEADER" not in page and "INITIAL_VIEW" not in page
+            header = re.search(r'<header class="app-header">.*?</header>', page, re.S)[0]
+            assert 'aria-label="HoloStark"' in header
+            assert header.count('aria-current="page"') == 1
+            assert f'id="{current}Nav" aria-current="page"' in header
+            assert all(f'href="{url}"' in header for url in ("/#voice", "/#board", "/profile"))
+            headers.append(header.replace(' aria-current="page"', ''))
+            for name in ("clock", "linkState", "linkDot"):
+                assert page.count(f'id="{name}"') == 1
+        assert headers[0] == headers[1]
+        assert 'id="timer"' in page and 'id="wave"' in page
+        assert client.get("/assets/theme.css").status_code == 200
+
+
 def test_screen_belongs_to_the_console(runtime):
     with connected(runtime, start_on_display=True) as (client, _, _):
         page = client.get("/")
         assert '<body data-view="board">' in page.text
         assert 'id="display"' in page.text and "<iframe" not in page.text
+        assert 'id="projectsNav"' not in page.text
+        assert all(f'id="{name}"' in page.text for name in ("insights", "holostar", "screenMic", "screenCompose"))
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
         assert client.get("/board/", follow_redirects=False).headers["location"] == "/#board"
         assert client.get("/board/api/board").status_code == 404
@@ -144,6 +169,15 @@ def test_display_card_stays_out_of_speech_and_history(runtime):
         assert runtime[2].phrases == ["Готово."]
         answer(ws, "next")
         assert "Only on screen" not in str(runtime[1].requests)
+
+
+def test_chart_data_only_reaches_the_local_screen(runtime):
+    with connected(runtime) as (_, ws, _):
+        events = answer(ws, "report")
+        assert events[1] == {"type": "display", "view": "report", "report": {"tasks": {"done": 37}}}
+        assert runtime[2].phrases == ["Готово."]
+        answer(ws, "next")
+        assert "37" not in str(runtime[1].requests)
 
 
 def test_display_can_be_disabled_or_replaced(runtime):

@@ -5,7 +5,7 @@ from typing import ClassVar, Protocol
 
 from src.asr.mask import IWakeDetector
 from src.asr.mask import IRecognitionProvider
-from src.harness.mask import IAgentHarness, ScreenCard
+from src.harness.mask import IAgentHarness, ScreenCard, ScreenReport
 from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
 
@@ -58,6 +58,6 @@ class IDisplay(Protocol):
         """Return whether the user asked to present this turn on screen."""
         ...
 
-    async def show(self, card: ScreenCard) -> None:
+    async def show(self, card: ScreenCard | ScreenReport) -> None:
         """Present a dedicated visual result from the harness."""
         ...

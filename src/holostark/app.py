@@ -19,10 +19,12 @@ from src.asr.capture import endpoints, packets, windows_command
 from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
+from src.holostark.analytics import BoardAnalytics
 from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
-from src.holostark.config import SpeechSettings, load_config
+from src.holostark.config import RethinkSettings, SpeechSettings, load_config
+from src.holostark.workspace import Conflict, WorkspaceBacklog, WorkspaceReader, install_workspace
 from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
@@ -69,14 +71,28 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         config = load_config()
         if display_factory is None:
             config = config.model_copy(update={"board": None})
-        board = HoloStarReader(config.board.port) if config.board else None
-        app.state.board = board
-        app.state.backlog = None
-        if board and display_factory is HoloStar:
-            app.state.display_factory = WorkspaceScreen
+        store = None
+        board = backlog = None
+        if isinstance(config.board, RethinkSettings):
+            try:
+                from src.holostark.rethink import RethinkWorkspace
+            except ModuleNotFoundError as exc:
+                if exc.name != "rethinkdb":
+                    raise
+                raise RuntimeError("Install the board extra with uv run --extra board holostark run") from exc
+            store = RethinkWorkspace(config.board)
+            board = WorkspaceReader(store)
             if config.board.backlog:
-                app.state.backlog = HoloStarBacklog(config.board.port, board)
-                app.state.display_factory = BacklogScreen
+                backlog = WorkspaceBacklog(store)
+        elif config.board:
+            board = HoloStarReader(config.board.port)
+            if config.board.backlog:
+                backlog = HoloStarBacklog(config.board.port, board)
+        app.state.workspace = store
+        app.state.board = board
+        app.state.backlog = backlog
+        if board and display_factory is HoloStar:
+            app.state.display_factory = BacklogScreen if backlog else WorkspaceScreen
         app.state.providers = providers or build_registry(config, board=board)
         # Only server configuration can choose the detector. Create it on the mic worker.
         app.state.wake_factory = (partial(app.state.providers.create, "wake")
@@ -112,7 +128,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                 runtime = DramaEngine.console_runtime()
             else:
                 runtime = nullcontext()
-            async with runtime:
+            async with runtime, store.lifetime() if store else nullcontext():
                 preload = None
                 if native and providers is None and config.speech.preload_cues:
                     preload = asyncio.create_task(_prepare_cues(app.state.providers, config.speech))
@@ -139,32 +155,54 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         if request.method == "POST" and request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
         reply = await call_next(request)
+        # Plotly creates style sheets and checks a data-URI image on startup.
+        # Keep scripts, network connections and frames under the existing policy.
+        chart_policy = ("style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; "
+                        if app.state.board and request.url.path == "/" else "")
         reply.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                               "Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://127.0.0.1:"
                               f"{port} ws://localhost:{port}; frame-ancestors 'none'; frame-src 'none'; "
-                              "base-uri 'none'; object-src 'none'",
+                              f"{chart_policy}base-uri 'none'; object-src 'none'",
                               "Referrer-Policy": "no-referrer"})
         return reply
 
     install_dialogue(app, token, valid, busy, packets, Listener, LIMITS["listen"], events)
+    install_workspace(app, token)
+
+    @app.exception_handler(ProviderError)
+    async def unavailable(request: Request, error: ProviderError):
+        return JSONResponse({"error": str(error)}, 409 if isinstance(error, Conflict) else 503)
 
     @app.get("/board/")
     def display_link():
         return RedirectResponse("/#board" if display_factory is not None else "/")
 
+    def render_page(directory: Path, active: str):
+        page = (directory / "index.html").read_text(encoding="utf-8")
+        header = (CONSOLE / "header.html").read_text(encoding="utf-8")
+        header = header.replace(f'id="{active}Nav"', f'id="{active}Nav" aria-current="page"')
+        if directory == CONSOLE:
+            workspace = (CONSOLE / "holostar.html").read_text(encoding="utf-8") if app.state.board else ""
+            page = page.replace("WORKSPACE_TEMPLATE", workspace)
+        page = page.replace("APP_HEADER", header).replace("INITIAL_VIEW", view)
+        return HTMLResponse(page.replace("VOICE_TOKEN", token))
+
     @app.get("/")
     def console():
-        page = (CONSOLE / "index.html").read_text(encoding="utf-8")
-        return HTMLResponse(page.replace("VOICE_TOKEN", token).replace("INITIAL_VIEW", view))
+        return render_page(CONSOLE, "board" if view == "board" else "voice")
 
     @app.get("/profile")
     def page():
-        return HTMLResponse((UI / "index.html").read_text(encoding="utf-8").replace("VOICE_TOKEN", token))
+        return render_page(UI, "profile")
 
     @app.get("/assets/{name}")
     def asset(name: str):
-        if name in {"console.js", "console.css", "reactor.js", "mark.svg", "capture.js",
-                    "display.js", "display.css", "workspace.js"}:
+        if name == "plotly.min.js" and app.state.board:
+            from importlib.resources import files
+            return FileResponse(files("plotly").joinpath("package_data", name), media_type="text/javascript")
+        if name in {"console.js", "console.css", "theme.css", "reactor.js", "mark.svg", "capture.js",
+                    "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css", "analytics.js",
+                    "orbit.js"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
             return FileResponse(OUTPUT / name, media_type="audio/wav")
@@ -183,20 +221,28 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     follow_up_seconds=app.state.voice.follow_up_seconds,
                     default_asr=next(iter(catalog.get("asr", {})), None),
                     board=app.state.board is not None,
+                    native_workspace=app.state.workspace is not None,
                     backlog=app.state.backlog is not None,
                     shortcuts=app.state.display_factory.shortcuts if app.state.display_factory else {},
                     reply=(OUTPUT / "response.wav").is_file())
 
     @app.get("/api/board")
-    async def workspace(request: Request):
+    async def workspace(request: Request, timeline: bool = False):
         if not app.state.board:
             return Response(status_code=404)
         if request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
-        try:
-            return await app.state.board.snapshot()
-        except ProviderError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=503)
+        if timeline and isinstance(app.state.board, HoloStarReader):
+            return await app.state.board.screen()
+        return await app.state.board.snapshot()
+
+    @app.get("/api/board/report")
+    async def report(request: Request, project: str = ""):
+        if not app.state.board:
+            return Response(status_code=404)
+        if request.headers.get("x-voice-token") != token:
+            return Response(status_code=403)
+        return BoardAnalytics.capture(await app.state.board.snapshot()).report(project)
 
     @app.post("/api/board/backlog")
     async def enqueue(draft: TaskDraft):
@@ -207,7 +253,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             await backlog.enqueue(draft)
         except ProviderError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
-        app.state.board.invalidate()
+        if isinstance(app.state.board, HoloStarReader):
+            app.state.board.invalidate()
         return Response(status_code=204)
 
     @app.post("/api/warmup")

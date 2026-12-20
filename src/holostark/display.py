@@ -2,7 +2,7 @@
 import re
 
 from src.asr.live_signal import is_call, words
-from src.harness.mask import ScreenCard
+from src.harness.mask import ScreenCard, ScreenReport
 from .mask import IOutput
 
 
@@ -50,7 +50,10 @@ class HoloStar:
         await self.output.send_json({"type": "display", "view": "answer"})
         return True
 
-    async def show(self, card: ScreenCard) -> None:
+    async def show(self, card: ScreenCard | ScreenReport) -> None:
+        if isinstance(card, ScreenReport):
+            await self.output.send_json({"type": "display", "view": "report", "report": card.report})
+            return
         await self.output.send_json({"type": "display", "view": "card", "title": card.title, "text": card.text})
 
 
@@ -60,6 +63,8 @@ class WorkspaceScreen(HoloStar):
     shortcuts = {
         **HoloStar.shortcuts,
         "открой доску": "workspace", "покажи доску": "workspace", "покажи проекты": "workspace",
+        "открой аналитику": "analytics", "покажи графики": "analytics", "покажи оба окна": "split",
+        "открой проекты": "workspace", "покажи рядом": "split", "show analytics": "analytics",
         "покажи задачи": "tasks", "покажи задачи на доске": "tasks", "покажи задачи на экране": "tasks",
         "покажи агентов": "roster", "покажи агентов на доске": "roster",
         "покажи агентов на экране": "roster", "покажи запуски": "agents",

@@ -6,6 +6,12 @@ const seconds = n => Math.ceil(n) + " с";
 let profile, info, session, addSample = false, output, replyAudio, playing;
 let history = Array(80).fill(0);
 const canvas = $("wave"), paint = canvas.getContext("2d");
+const theme = getComputedStyle(document.documentElement);
+const signal = {
+  loud: theme.getPropertyValue("--amber"),
+  voice: theme.getPropertyValue("--ice"),
+  quiet: theme.getPropertyValue("--accent-line"),
+};
 
 function wave(db = -90) {
   history.push(Math.min(1, Math.max(0, (db + 65) / 55)));
@@ -15,7 +21,7 @@ function wave(db = -90) {
   canvas.height = canvas.clientHeight * ratio;
   const w = canvas.width / 80, h = canvas.height;
   history.forEach((v, i) => {
-    paint.fillStyle = v > .02 ? (v > .95 ? "#ffc287" : "#71e5e7") : "#386573";
+    paint.fillStyle = v > .02 ? (v > .95 ? signal.loud : signal.voice) : signal.quiet;
     const size = Math.max(2 * ratio, v * h * .95);
     paint.fillRect(i * w, (h - size) / 2, Math.max(1, w * .55), size);
   });
@@ -28,7 +34,7 @@ function similarity(n, cutoff = profile.threshold) {
   $("score").textContent = score(n);
   $("fill").style.width = (Math.max(0, n || 0) * 100) + "%";
   $("cut").style.left = cutoff * 100 + "%";
-  $("fill").style.background = n >= cutoff ? "var(--cyan)" : "var(--warn)";
+  $("fill").style.background = n >= cutoff ? "var(--ice)" : "var(--amber)";
 }
 function threshold(value) {
   $("value").textContent = score(value);
@@ -61,6 +67,7 @@ function draw() {
   $("status").textContent = recording ? (session.live ? "Микрофон включён" : "Подключение") :
     (p.ready ? "Профиль готов" : "Настройка");
   $("status").classList.toggle("active", recording);
+  $("status").classList.toggle("ready", p.ready);
   $("count").textContent = p.count + " / " + Math.max(p.required, p.count);
   $("steps").replaceChildren(...Array.from({length:Math.max(p.required,p.count)}, (_, i) => {
     const node = document.createElement("span");
@@ -169,7 +176,7 @@ function end(s, error) {
   $("level").textContent = "Вход · —";
   $("render").textContent = "Фон · —";
   $("vad").textContent = "Ожидание";
-  $("clock").textContent = "16 кГц";
+  $("timer").textContent = "16 кГц";
   if (error) message(error,"warn");
   else if (!s.results) message("Речь не обнаружена. Проверьте микрофон и повторите запись.");
   else if (s.mode === "noise") message("Проверка фона закончена.");
@@ -196,7 +203,7 @@ function meter(s,e) {
       (s.mode === "enroll" ? "Говорите. После фразы помолчите секунду." : "Слушаю. Скажите фразу целиком."),"ok");
   }
   const elapsed = (performance.now()-s.started)/1000;
-  $("clock").textContent = seconds(Math.max(0,info.limits[s.mode]-elapsed));
+  $("timer").textContent = seconds(Math.max(0,info.limits[s.mode]-elapsed));
   $("level").textContent = "Вход " + Math.round(e.db) + " дБ";
   $("render").textContent = "Фон " + (e.ref == null ? "—" : Math.round(e.ref) + " дБ");
   $("vad").textContent = e.speech ? "Речь · " + e.seconds.toFixed(1) + " с" : "Слушаю";
@@ -260,30 +267,48 @@ $("stop").onclick = () => session && end(session, "Запись остановл
 $("noise").onclick = () => start("noise");
 $("source").onchange = sourceLabel;
 $("sample").onclick = play;
-$("add").onclick = () => { addSample = !addSample; draw(); message("Нажмите кнопку под фразой для начала записи."); };
+$("add").onclick = () => {
+  addSample = !addSample;
+  draw();
+  message(addSample ? "Нажмите кнопку под фразой для начала записи." : "Включите микрофон и произнесите команду.");
+};
 $("reset").onclick = () => { if (confirm("Удалить все образцы голосового профиля и сбросить порог?")) change({reset:true}); };
 $("auto").onclick = () => change({threshold:null});
 $("threshold").oninput = e => threshold(Number(e.target.value));
 $("threshold").onchange = e => change({threshold:Number(e.target.value)});
 $("clear").onclick = () => $("list").replaceChildren();
 window.addEventListener("pagehide",()=>{ if (session) cleanup(session); });
-window.addEventListener("resize",()=>wave());
-wave();
+function clock() {
+  $("clock").textContent = new Date().toLocaleTimeString("ru-RU");
+}
+clock();
+setInterval(clock,1000);
+new ResizeObserver(()=>wave()).observe(canvas);
 request("/api/status").then(r=>{
   info=r;
-  if (!r.profile) {
-    document.querySelectorAll("button,select,input").forEach(el => el.disabled = true);
-    $("status").textContent = "Микрофон отключён";
-    return message("Для настройки профиля установите модели и зависимости микрофона.","warn");
-  }
-  profile=r.profile;
+  $("linkDot").classList.add("on");
+  $("linkState").textContent = "На связи";
   if (!r.devices) {
     $("source").value = "browser";
     $("source").options[0].disabled = true;
   }
   if (!r.reply) $("reply").checked=false;
+  if (!r.profile) {
+    document.querySelectorAll("button,select,input").forEach(el => el.disabled = true);
+    $("status").textContent = "Микрофон отключён";
+    $("label").textContent = "Микрофон недоступен";
+    $("guide").textContent = "Настройка голоса доступна после подключения микрофона.";
+    return message("Для настройки профиля установите модели и зависимости микрофона.","warn");
+  }
+  profile=r.profile;
   draw();
   message(r.busy ? "Микрофон уже используется в другой вкладке." :
     (profile.ready ? "Нажмите «Включить микрофон» и произнесите команду." :
       "Выключите фильм на время настройки. Дождитесь «Слушаю» и прочитайте фразу."));
-}).catch(()=>message("Нет соединения с сервером. Обновите страницу.","warn"));
+}).catch(()=>{
+  $("linkDot").classList.remove("on");
+  $("linkState").textContent = "Нет связи";
+  $("status").textContent = "Профиль недоступен";
+  $("label").textContent = "Микрофон недоступен";
+  message("Нет соединения с сервером. Обновите страницу.","warn");
+});

@@ -35,6 +35,13 @@ class ScreenCard(AgentEvent):
                 raise ValueError("Invalid screen content")
 
 
+@dataclass(frozen=True)
+class ScreenReport(AgentEvent):
+    """Computed locally by a tool adapter, separate from generated text."""
+
+    report: dict
+
+
 class Activity(AgentEvent):
     stage: ClassVar[str]
 

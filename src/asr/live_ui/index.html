@@ -3,54 +3,86 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="voice-token" content="VOICE_TOKEN"><title>HoloStark · Профиль голоса</title>
-  <link rel="stylesheet" href="/assets/live.css"><script defer src="/assets/live.js"></script>
+  <link rel="icon" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/assets/theme.css">
+  <link rel="stylesheet" href="/assets/live.css">
+  <script defer src="/assets/live.js"></script>
 </head>
-<body>
-<header><div class="brand"><svg viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="19"/><circle cx="21" cy="21" r="14"/><path d="M11 16H31L21 32Z"/></svg><a href="/">← HoloStark</a></div>
-  <span class="tag" id="status">Загрузка</span>
-</header>
-<main>
-<h1>Профиль голоса</h1>
-<p class="intro">Здесь можно проверить микрофон и совпадение с профилем. Для разговора откройте <a href="/">ассистента</a>.</p>
-<div class="layout">
-<section class="capture">
-  <div class="line"><h2>Микрофон</h2><span class="mono" id="clock">16 кГц</span></div>
-  <select id="source" aria-label="Источник микрофона"><option value="windows">Windows · микрофон и звук ПК</option><option value="browser">Браузер · микрофон</option></select>
-  <p id="device" class="hint"></p>
-  <div id="monitor">
-    <canvas id="wave" aria-label="Уровень звука после обработки"></canvas>
-    <div class="levels"><span id="level">Вход · —</span><strong id="vad">Ожидание</strong><span id="render">Фон · —</span></div>
+<body data-view="INITIAL_VIEW">
+APP_HEADER
+<main class="wrap">
+  <div class="page-title">
+    <h1>Профиль голоса</h1>
+    <span id="status" role="status">Загрузка</span>
   </div>
-  <div class="cue"><span class="caption" id="label">Подготовка</span><div id="prompt"></div></div>
-  <div class="actions">
-    <button class="primary" id="start" disabled>Записать фразу</button>
-    <button id="stop" disabled>Стоп</button>
+  <div class="layout">
+    <section class="capture">
+      <div class="panel-head">
+        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>Микрофон</h2>
+        <span class="mono" id="timer">16 кГц</span>
+      </div>
+      <div class="panel-body">
+        <select id="source" aria-label="Источник микрофона"><option value="windows">Windows · микрофон и звук ПК</option><option value="browser">Браузер · микрофон</option></select>
+        <p id="device" class="hint"></p>
+        <div id="monitor">
+          <canvas id="wave" aria-label="Уровень звука после обработки"></canvas>
+          <div class="levels"><span id="level">Вход · —</span><strong id="vad">Ожидание</strong><span id="render">Фон · —</span></div>
+        </div>
+        <div class="cue"><span class="caption" id="label">Подготовка</span><div id="prompt"></div></div>
+        <div class="actions">
+          <button class="primary" id="start" disabled>Записать фразу</button>
+          <button id="stop" disabled>Стоп</button>
+        </div>
+        <p id="message" role="status">Подключаю модели…</p>
+        <div id="partial" hidden></div>
+        <div class="line sample-controls">
+          <label><input id="reply" type="checkbox" checked> Тестовый ответ Drama 3</label>
+          <button class="link" id="sample" disabled>Послушать ответ</button>
+        </div>
+      </div>
+    </section>
+    <aside>
+      <section>
+        <div class="panel-head">
+          <h2><svg aria-hidden="true"><use href="#icon-user"/></svg>Мой профиль</h2>
+          <span id="count" class="mono"></span>
+        </div>
+        <div class="panel-body">
+          <div class="steps" id="steps"></div>
+          <p id="guide"></p>
+          <div class="line profile-actions">
+            <button class="link" id="add" hidden>Добавить фразу</button>
+            <button class="link danger" id="reset" disabled>Удалить профиль</button>
+          </div>
+        </div>
+      </section>
+      <section>
+        <div class="panel-head">
+          <h2><svg aria-hidden="true"><use href="#icon-wave"/></svg>Сходство</h2>
+          <strong id="score">—</strong>
+        </div>
+        <div class="panel-body">
+          <div class="scale"><div id="fill"></div><i id="cut"></i></div>
+          <div class="line threshold"><label for="threshold"><span id="thresholdMode">Порог</span> <output id="value"></output></label><button class="link" id="auto" disabled>Авто</button></div>
+          <input type="range" min="0.20" max="0.90" step="0.001" value="0.4" id="threshold" disabled>
+          <p class="hint">В режиме «Авто» для коротких фраз и продолжения диалога порог ниже. Ползунок задаёт один порог для всех фраз. Чем он выше, тем строже проверка.</p>
+          <button id="noise" disabled>Проверить фон · 20 с</button>
+          <p id="noiseResult" class="hint"></p>
+        </div>
+      </section>
+    </aside>
   </div>
-  <p id="message" role="status">Подключаю модели…</p>
-  <div id="partial" hidden></div>
-  <div class="line wrap"><label><input id="reply" type="checkbox" checked> Тестовый ответ Drama 3</label><button class="link" id="sample">Послушать ответ</button></div>
-</section>
-<aside>
-<section>
-  <div class="line"><h2>Мой профиль</h2><span id="count" class="mono"></span></div>
-  <div class="steps" id="steps"></div>
-  <p id="guide"></p>
-  <div class="line wrap"><button class="link" id="add" hidden>Добавить фразу</button><button class="link danger" id="reset" disabled>Удалить профиль</button></div>
-  <hr>
-  <div class="line"><h2>Сходство</h2><strong id="score">—</strong></div>
-  <div class="scale"><div id="fill"></div><i id="cut"></i></div>
-  <div class="line"><label for="threshold"><span id="thresholdMode">Порог</span> <output id="value"></output></label><button class="link" id="auto">Авто</button></div>
-  <input type="range" min="0.20" max="0.90" step="0.001" value="0.4" id="threshold" disabled>
-  <p class="hint">В режиме «Авто» для коротких фраз и продолжения диалога порог ниже. Ползунок задаёт один ручной порог для всех фраз. Чем он выше, тем строже проверка.</p>
-  <button id="noise" disabled>Проверить фон · 20 с</button>
-  <p id="noiseResult" class="hint"></p>
-</section>
-<p class="safety">Звук обрабатывается локально. Сохраняются только числовой профиль и порог. Микрофон работает до остановки, ответа или конца таймера.</p>
-</aside>
-</div>
-<section class="history">
-  <div class="line"><h2>Последние фразы</h2><button class="link" id="clear">Очистить</button></div>
-  <div id="list"><p class="hint">Здесь появятся результаты проверки. Текст отклонённых фраз скрыт.</p></div>
-</section>
-<footer>GigaAM v4 Streaming · WeSpeaker · Silero VAD <a href="/">К ассистенту →</a></footer>
-</main></body></html>
+  <section class="history">
+    <div class="panel-head">
+      <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 3 8M3 5v6h6m3-4v5l3 2"/></svg>Последние фразы</h2>
+      <button class="link" id="clear">Очистить</button>
+    </div>
+    <div class="panel-body" id="list"><p class="hint">Здесь появятся результаты проверки. Текст отклонённых фраз скрыт.</p></div>
+  </section>
+  <footer>
+    <p>Звук обрабатывается локально. Сохраняются только числовой профиль и порог. Микрофон работает до остановки, ответа или конца таймера.</p>
+    <a href="/#voice">К ассистенту →</a>
+  </footer>
+</main>
+</body>
+</html>

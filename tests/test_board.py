@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from src.holostark import app
+from src.holostark.analytics import BoardAnalytics
 from src.holostark.board import BoardQuery, HoloStarReader, Workspace
 from src.holostark.errors import ProviderError
 
@@ -29,6 +30,27 @@ WORKSPACE = {
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+def test_project_statistics_share_overview_scope_without_private_details():
+    snapshot = Workspace.model_validate(WORKSPACE)
+    snapshot.tasks.append(snapshot.tasks[0].model_copy(update={"run": "orphan"}))
+    analytics = BoardAnalytics.capture(snapshot)
+    report = analytics.report()
+    overview = snapshot.inspect(BoardQuery(view="overview"))
+    assert report["tasks"] == overview["tasks_by_state"]
+    assert report["agents"] == overview["agents_by_state"]
+    assert report["completed_percent"] == 50 and report["channels"] == 2
+    assert report["latest_ms"] == 900 and report["sampled_ms"] > 900
+    assert "private" not in json.dumps(report) and "unsafe" not in json.dumps(report)
+    selected = analytics.report("flight")
+    assert selected["tasks"] == {"blocked": 1} and not selected["agents"]
+    assert selected["completed_percent"] == 0 and len(selected["projects"]) == 1
+    assert selected["sampled_ms"] == report["sampled_ms"]
+    with pytest.raises(ProviderError):
+        analytics.report("missing")
+    empty = BoardAnalytics.capture(Workspace(projects=[], cards=[], tasks=[])).report()
+    assert empty["completed_percent"] is None and empty["projects"] == []
 
 
 def test_board_projection_filters_and_page_boundaries():
@@ -108,8 +130,15 @@ def test_board_api_and_harness_share_the_configured_reader(tmp_path, monkeypatch
         assert harness.capabilities() == {"read_board": enabled, "web_search": "live"}
         if not enabled:
             assert harness.board is None and client.get("/api/board").status_code == 404
+            assert client.get("/api/board/report").status_code == 404
+            assert client.get("/assets/plotly.min.js").status_code == 404
             return
         assert status["shortcuts"]["покажи задачи"] == "tasks"
+        assert status["shortcuts"]["покажи оба окна"] == "split"
+        assert status["shortcuts"]["открой аналитику"] == "analytics"
+        assert client.get("/api/board/report").status_code == 403
+        assert client.get("/api/board?timeline=true").status_code == 403
+        assert client.get("/assets/plotly.min.js").status_code == 200
         assert client.get("/api/board").status_code == 403
         token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
         headers = {"x-voice-token": token}
@@ -119,14 +148,21 @@ def test_board_api_and_harness_share_the_configured_reader(tmp_path, monkeypatch
         assert client.get("/api/board", headers={**headers, "origin": "https://example.com"}).status_code == 403
         def get_workspace(request):
             assert request.url.port == 9876 and "x-voice-token" not in request.headers
-            return httpx.Response(200, json=WORKSPACE)
+            return httpx.Response(200, json={**WORKSPACE, "events": [None, *WORKSPACE["cards"]]})
         harness.board._transport = httpx.MockTransport(get_workspace)
         response = client.get("/api/board", headers=headers)
         assert response.status_code == 200 and "private" not in response.text
         assert len(response.json()["tasks"]) == 2
+        assert "events" not in response.json()
+        frame = client.get("/api/board?timeline=true", headers=headers)
+        assert len(frame.json()["events"]) == 1 and "private" not in frame.text
+        report = client.get("/api/board/report?project=work", headers=headers)
+        assert report.json()["tasks"] == {"done": 1} and "private" not in report.text
+        assert client.get("/api/board/report?project=missing", headers=headers).status_code == 503
         harness.board._expires = 0
         harness.board._transport = httpx.MockTransport(lambda request: httpx.Response(503))
         assert client.get("/api/board", headers=headers).status_code == 503
+        assert client.get("/api/board/report", headers=headers).status_code == 503
         assert client.get("/api/status").status_code == 200
 
 

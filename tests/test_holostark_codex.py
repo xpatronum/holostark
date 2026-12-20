@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from src.harness.codex import CodexHarness
+from src.harness.mask import ScreenReport
 from src.harness.mask import AgentRequest, ApprovalRequired, TextDelta, ToolCompleted, ToolStarted, TurnCompleted
 from src.holostark.board import Workspace
 from src.holostark.errors import ProviderError
@@ -92,6 +93,9 @@ else:
         assert "private" not in str(reply)
         if mode == "tools":
             assert json.loads(reply["result"]["contentItems"][0]["text"])["projects"] == 0
+            send(id=992, method="item/tool/call", params={"threadId":"t1", "tool":"read_board",
+                 "arguments":{"view":"agents"}})
+            assert json.loads(input())["result"]["success"]
     notify("item/started", item={"id": "a", "type": "agentMessage", "phase": "commentary"})
     notify("item/agentMessage/delta", itemId="a", delta="commentary")
     notify("item/reasoning/textDelta", itemId="r", delta="reasoning")
@@ -195,8 +199,14 @@ async def test_search_and_read_only_board_events(cli, monkeypatch, mode):
     harness = CodexHarness(web_search="live" if mode == "tools" else "disabled", board=board)
     events = [event async for event in harness.stream(AgentRequest(MESSAGES))]
     assert [event.tool for event in events if isinstance(event, ToolStarted)] == (
-        ["web", "board"] if mode == "tools" else ["board"]
+        ["web", "board", "board"] if mode == "tools" else ["board"]
     )
+    reports = [event.report for event in events if isinstance(event, ScreenReport)]
+    if mode == "tools":
+        assert [r["metric"] for r in reports] == ["tasks", "agents"]
+        assert reports[0]["sampled_ms"] == reports[1]["sampled_ms"]
+    else:
+        assert not reports
     assert isinstance(events[-4], ToolCompleted)
     assert events[-3:-1] == [TextDelta("Привет"), TextDelta("!")]
     assert isinstance(events[-1], TurnCompleted)
