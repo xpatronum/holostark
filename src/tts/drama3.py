@@ -1,9 +1,12 @@
 """Fish Audio Drama 3 Voice Lab backed by one local audio.cpp server."""
+import asyncio
 import base64
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from http.client import HTTPConnection
 from io import BytesIO
 import json
+import logging
 import os
 from pathlib import Path
 import socket
@@ -15,7 +18,7 @@ import wave
 
 from fastapi import HTTPException
 
-from src.holostark.launcher.native import MODEL_PATH, lab_server
+from src.holostark.launcher.native import LocalDrama3, lab_server
 from src.holostark.launcher.platform import detect_host, system_name
 from src.tts.evaluation import error_rates
 from src.tts.mask import IVoiceEngine
@@ -57,6 +60,7 @@ class Settings:
     executable: Path = SERVER
     port: int = 18095
     cpu_layers: int = 22
+    local: LocalDrama3 = field(default_factory=LocalDrama3)
 
     model_id = "drama-3"
     sample_rate = 44100
@@ -64,10 +68,11 @@ class Settings:
     checkpoint_header = "X-Drama3-Reference"
 
     @classmethod
-    def environment(cls):
+    def environment(cls, local: LocalDrama3 | None = None):
         def path(name, default):
             return Path(os.getenv(name, str(PROJECT_ROOT / default))).expanduser().resolve()
 
+        local = local or LocalDrama3.load(PROJECT_ROOT)
         device = _device()
         layers = {"cpu": "40", "metal": "0", "cuda:0": "22"}
         dataset = path("DRAMA3_DATASET", "data/voice")
@@ -79,7 +84,8 @@ class Settings:
             references = "0011,0012,0015"
         return cls(
             device=device,
-            model=path("DRAMA3_MODEL", MODEL_PATH),
+            model=local.weights(PROJECT_ROOT),
+            local=local,
             dataset=dataset,
             output=path("DRAMA3_OUTPUT", "outputs/fish/drama3"),
             asr_path=path("DRAMA3_ASR_PATH", ".models/ASR--faster-whisper-large-v3"),
@@ -149,6 +155,16 @@ def native_config(settings, refs):
     backend = settings.device.partition(":")[0]
     presets = {key: {"voice_ref": str(row["path"]), "reference_text": row["metadata"]["reference_text"]}
                for key, row in refs.items()}
+    options = {}
+    if settings.local.adapter:
+        adapter = (PROJECT_ROOT / Path(settings.local.adapter).expanduser()).resolve()
+        if not all((adapter / name).is_file() for name in ("adapter.json", "adapter.safetensors")):
+            raise FileNotFoundError("Check the configured Drama 3 adapter directory")
+        options["fish_drama3.lora"] = str(adapter)
+    if settings.local.codec_batch_frames is not None:
+        options["fish_drama3.codec_batch_frames"] = settings.local.codec_batch_frames
+    if settings.local.device_sampling is not None:
+        options["fish_drama3.device_sampling"] = settings.local.device_sampling
     return {
         "host": HOST, "port": settings.port, "backend": backend, "device": 0, "threads": 8,
         "max_loaded_models": 1, "lazy_load": True, "idle_unload_ms": 600000,
@@ -158,6 +174,7 @@ def native_config(settings, refs):
             "task": "tts", "mode": "streaming", "voice_presets": presets,
             "default_voice_preset": settings.references[0],
             "session_options": {
+                **options,
                 "moe_cpu_expert_layers": settings.cpu_layers,
                 "moe_cpu_expert_mmap": True,
                 "fish_drama3.context_length": 2048,
@@ -310,6 +327,53 @@ class DramaEngine(IVoiceEngine):
                 "quality": error_rates(text, transcript, language), "asr_model": self.settings.asr_model,
                 "asr_revision": self.settings.asr_revision,
                 "asr_low_confidence": not segments or any(s.avg_logprob < -0.8 or s.no_speech_prob > 0.4 for s in segments)}
+
+    @classmethod
+    async def _start_local(cls) -> IVoiceEngine | None:
+        local = LocalDrama3.load(PROJECT_ROOT)
+        if not local.autostart:
+            return None
+        settings = Settings.environment(local)
+        try:
+            _, writer = await asyncio.open_connection(HOST, settings.port)
+        except ConnectionRefusedError:
+            pass
+        else:
+            writer.close()
+            await writer.wait_closed()
+            return None
+
+        refs, default, _ = discover(settings)
+        settings.output.mkdir(mode=0o700, parents=True, exist_ok=True)
+        engine = cls(settings, refs)
+        loading = asyncio.create_task(asyncio.to_thread(engine.load, default))
+        try:
+            await asyncio.shield(loading)
+        except BaseException:
+            # Wait for the loader thread before cleanup, even on startup cancellation.
+            await asyncio.gather(loading, return_exceptions=True)
+            await asyncio.to_thread(engine.close)
+            raise
+        return engine
+
+    @classmethod
+    @asynccontextmanager
+    async def console_runtime(cls):
+        """The console can share a running server or own one local engine."""
+        engine = None
+        if not os.getenv("HOLOSTARK_DRAMA3_BASE_URL"):
+            try:
+                engine = await cls._start_local()
+            except (OSError, ValueError, RuntimeError) as exc:
+                logging.getLogger("uvicorn.error").warning(
+                    "Local Drama 3 startup failed (%s). Check holostark doctor and configs/drama3.local.yaml.",
+                    type(exc).__name__,
+                )
+        try:
+            yield
+        finally:
+            if engine is not None:
+                await asyncio.to_thread(engine.close)
 
 
 def create_app(settings=None, engine_factory=DramaEngine):

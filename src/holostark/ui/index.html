@@ -41,11 +41,28 @@
         <div class="screen-toolbar">
           <h2>HoloStar</h2>
           <div role="group" aria-label="Вид экрана">
+            <button id="boardView" aria-pressed="false" hidden>Доска</button>
             <button id="answerView" aria-pressed="true"><svg><use href="#monitor"/></svg>Результат</button>
-            <button id="agentsView" aria-pressed="false"><svg><use href="#network"/></svg>Агенты <span id="agentCount">0</span></button>
+            <button id="agentsView" aria-pressed="false"><svg><use href="#network"/></svg><span id="agentsLabel">Агенты</span> <span id="agentCount">0</span></button>
           </div>
         </div>
-        <div class="screen-center">
+        <section class="work-board" id="workBoard" aria-label="Доска проектов" hidden>
+          <div class="board-top">
+            <select id="boardProject" aria-label="Проект"><option value="">Все проекты</option></select>
+            <button id="boardRefresh" title="Обновить данные" aria-label="Обновить доску">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+            </button>
+          </div>
+          <div class="board-filters" role="group" aria-label="Фильтры доски">
+            <button id="boardTasks" aria-pressed="true">Задачи <span id="taskTotal"></span></button>
+            <button id="boardAgents" aria-pressed="false">Агенты <span id="rosterTotal"></span></button>
+            <select id="boardState" aria-label="Статус"><option value="">Все статусы</option></select>
+          </div>
+          <ol id="boardRows" tabindex="0" aria-label="Карточки доски"></ol>
+          <p id="boardMessage" role="status" hidden></p>
+          <div class="board-sync"><span id="boardSync"></span><span id="boardAccess">Только чтение</span></div>
+        </section>
+        <div class="screen-center" id="screenCenter">
           <div class="signature" aria-hidden="true">
             <div class="orbit"><img src="/assets/mark.svg" width="54" height="54" alt=""></div>
             <strong>J.A.R.V.I.S.</strong>
@@ -63,14 +80,24 @@
         </div>
       </section>
       <div class="controls">
-        <h1 id="name">Готов к работе</h1>
-        <p id="guide">Начните фразу со слова «Джарвис»</p>
+        <div class="voice-state">
+          <h1 id="name">Готов к работе</h1>
+          <p id="guide">Начните фразу со слова «Джарвис»</p>
+          <p id="mic-status" hidden>
+            <span id="mic-mode" role="status"></span>
+            <span id="mic-timer" role="timer" hidden></span>
+          </p>
+        </div>
         <button id="listen" class="primary" disabled><svg><use href="#mic"/></svg><span>Включить микрофон</span></button>
       </div>
       <div class="meters mono"><span id="level">ВХОД &nbsp; — дБ</span><span id="similarity">СХОДСТВО &nbsp; —</span></div>
     </section>
     <section class="chat" aria-labelledby="title">
-      <div class="chathead"><h2 id="title">Диалог</h2><button id="clear" title="Очистить диалог и сбросить контекст"><svg><use href="#reset"/></svg>Новый диалог</button></div>
+      <div class="chathead">
+        <h2 id="title">Диалог</h2>
+        <button id="defer" hidden title="Прервать ответ и проверить задачу перед отправкой">В бэклог</button>
+        <button id="clear" title="Очистить диалог и сбросить контекст"><svg><use href="#reset"/></svg>Новый диалог</button>
+      </div>
       <div id="thread">
         <div id="intro">
           <div class="who mono"><span class="beacon"></span>J.A.R.V.I.S.</div>
@@ -93,6 +120,20 @@
       <div class="hint" id="privacy"></div>
     </section>
   </div>
+  <dialog id="backlog" aria-labelledby="draftTitle">
+    <form id="draft">
+      <h2 id="draftTitle">Задача в HoloStar</h2>
+      <label for="destination">Проект и канал</label>
+      <select id="destination" required></select>
+      <label for="draftText">Что сделать</label>
+      <textarea id="draftText" rows="4" maxlength="1600" required></textarea>
+      <p id="draftStatus" role="status"></p>
+      <div>
+        <button type="button" id="draftClose">Отмена</button>
+        <button class="primary" id="draftSubmit" disabled>В очередь</button>
+      </div>
+    </form>
+  </dialog>
   <section class="modules" aria-label="Настройки провайдеров">
     <label><svg><use href="#mic"/></svg><span>Источник</span>
       <select id="source"><option value="windows">Windows · AEC</option><option value="browser">Браузер</option></select><svg><use href="#chevron"/></svg></label>

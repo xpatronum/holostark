@@ -56,7 +56,11 @@ i.on {background:#5ce8b6;box-shadow:0 0 10px #27e1b688}
 .controls {position:relative;margin:0 20px 20px}
 h1,h2,h3,p {margin:0}
 h1,h3 {font-size:clamp(25px,2.1vw,34px);line-height:1.25;font-weight:550;letter-spacing:-.6px}
-#guide {color:var(--soft);font-size:15px;margin-top:8px;overflow-wrap:anywhere;max-height:46px;overflow:hidden}
+#guide,#mic-status {color:var(--soft);font-size:15px;margin-top:8px;overflow-wrap:anywhere;max-height:46px;overflow:hidden}
+#mic-timer {display:inline-block;margin-left:4px;font:13px var(--mono);font-variant-numeric:tabular-nums;color:var(--ice)}
+.presenting .voice-state {text-align:left}
+.presenting #mic-status {margin-top:2px;font-size:12px;line-height:1.25}
+.presenting #mic-timer {font-size:12px}
 button {justify-content:center;gap:9px;padding:0}
 .primary,button.send {background:linear-gradient(110deg,#83f7f7,#4bd7f5);box-shadow:0 0 26px #0accf01a,inset 0 1px #beffff;color:#022332;border-radius:10px;font-weight:650}
 .primary {margin:22px auto 0;padding:14px 28px;min-width:245px}

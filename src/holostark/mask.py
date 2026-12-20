@@ -21,6 +21,10 @@ class IRegistry(abc.ABC):
     def create(self, kind: str, key: str | None = None) -> Provider:
         """Build by registered ID. Omission selects the first provider of this kind."""
 
+    def default_speech(self) -> str:
+        """Initial browser selection, independent of microphone availability."""
+        return next(iter(self.describe().get("speech", {})), "off")
+
     @abc.abstractmethod
     def describe(self) -> dict[str, dict[str, str]]:
         """Return display labels indexed by kind and provider identifier."""
@@ -46,8 +50,8 @@ class IDisplay(Protocol):
 
     def __init__(self, output: IOutput): ...
 
-    async def navigate(self, text: str) -> bool:
-        """Handle a local navigation command without starting a turn."""
+    async def navigate(self, text: str) -> str | None:
+        """Return the requested view when navigation handled the command."""
         ...
 
     async def begin(self, text: str) -> bool:

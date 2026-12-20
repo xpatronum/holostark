@@ -7,6 +7,19 @@ body[data-view="off"] :is(#boardNav,#screenLink) {display:none}
 .presenting #name {font-size:14px;font-weight:500;color:var(--soft);letter-spacing:0}
 .presenting .primary {margin:0;min-width:0;padding:10px 15px;font-size:14px}
 .present {color:var(--soft);font-size:13px;margin-top:8px;border-bottom:1px dotted #467089}
+#backlog {width:min(460px,94vw);padding:0;border:1px solid #355369;border-radius:16px;background:var(--surface);color:var(--bright)}
+#backlog::backdrop {background:#030911bf}
+#draft {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:22px;border:none}
+#draft h2 {font-size:20px;margin:0 0 8px}
+#draft label,#draft p {font-size:14px;color:var(--soft);margin:0}
+#draft select,#draft textarea {grid-area:auto;padding:10px 12px;border:1px solid #355369;border-radius:8px;background:var(--surface)}
+#draft select {appearance:auto}
+#draft textarea {max-height:28vh;resize:vertical}
+#draft textarea:focus {border-color:var(--ice)}
+#draft div {display:flex;gap:14px;justify-content:flex-end;margin-top:6px}
+#draftSubmit {min-width:0;margin:0;padding:9px 14px;font-size:15px}
+#defer {color:var(--ice)}
+@media(max-width:480px) {#defer,#clear {font-size:12px;padding:3px}}
 #display,.screen-center {display:flex;flex-direction:column;min-height:0;flex:1}
 .screen-toolbar {border-bottom:1px solid var(--rule);padding:20px 0 17px}
 .screen-toolbar div {border-radius:9px;background:#071522;padding:3px;gap:3px;border:1px solid #203b4e}
@@ -63,4 +76,45 @@ body[data-view="off"] :is(#boardNav,#screenLink) {display:none}
   #screenAgents time {border:none;padding:0}
   .presenting #name {font-size:12px;text-align:left}
   .presenting .primary {font-size:13px;padding:9px;flex:none}
+}
+
+/* The persistent board shares the HUD with results and live launches. */
+.work-board {display:flex;flex-direction:column;min-height:0;flex:1;text-align:left}
+.board-top,.board-filters,.board-sync {display:flex;align-items:center;gap:14px}
+.board-top {justify-content:space-between;margin:18px 0 10px}
+.work-board select {appearance:auto;width:auto;padding:5px 2px;color:var(--soft);font-size:13px;grid-column:auto;grid-row:auto}
+#boardProject {max-width:83%;color:var(--bright);font-size:clamp(18px,1.5vw,23px);letter-spacing:-.035em}
+#boardRefresh {border:1px solid var(--rule);border-radius:8px;padding:7px;color:var(--soft);background:#102439}
+#boardRefresh svg {width:16px;height:16px}
+#boardRefresh:hover {color:var(--ice);border-color:#41708a}
+.board-filters {border-bottom:1px solid var(--rule);gap:20px}
+.board-filters button {color:var(--soft);font-size:14px;gap:7px;padding:10px 0;border-bottom:2px solid transparent}
+.board-filters button[aria-pressed="true"] {color:var(--ice);border-bottom-color:currentColor}
+.board-filters button span {font:12px var(--mono);padding:2px 5px;border-radius:5px;background:#8db4d51a}
+#boardState {max-width:43%;margin-left:auto}
+#boardRows,#boardMessage {flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#32516a transparent}
+#boardRows {list-style:none;margin:0;padding:0 5px 0 0}
+#boardRows li {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 12px;padding:15px 2px;border-bottom:1px solid #88b4da22}
+#boardRows strong {font-size:15px;line-height:1.4;letter-spacing:-.01em;font-weight:550;overflow-wrap:anywhere}
+#boardRows small,#boardRows time {color:var(--soft);font-size:12px;line-height:1.55;letter-spacing:0;margin:0;padding:0;border:0}
+#boardRows small {overflow-wrap:anywhere}
+#boardRows time {justify-self:end;font-variant-numeric:tabular-nums}
+#boardRows span {justify-self:end;border-radius:5px;background:#a5c4e014;color:#a9bfd1;font-size:12px;padding:3px 8px}
+#boardRows [data-state="working"] {background:#1c637250;color:var(--ice)}
+#boardRows [data-state="done"] {background:#19554c60;color:#8ee2c0}
+#boardRows [data-state="blocked"] {background:#76393466;color:#ffb9a2}
+#boardRows [data-state="queued"] {background:#69572d55;color:#ffda98}
+#boardMessage {display:grid;place-items:center;text-align:center;color:var(--soft);font-size:15px}
+.board-sync {justify-content:space-between;gap:6px;border-top:1px solid var(--rule);font-size:12px;color:var(--soft);padding:12px 0}
+@media(max-width:600px),(min-width:801px) and (max-width:1080px) {
+  .screen-toolbar:has(#boardView:not([hidden])) h2,.screen-toolbar svg {display:none}
+  .screen-toolbar div {width:100%;justify-content:space-between}
+  .screen-toolbar button {flex:1;justify-content:center;padding:6px;font-size:13px}
+  .board-filters {gap:12px}
+  .board-filters button,#boardState {font-size:12px;gap:3px}
+  #boardRows li {gap:5px 8px;padding:12px 0}
+  #boardRows strong {font-size:14px}
+  .board-top {margin:10px 0 4px}
+  #boardRows small,#boardRows span,#boardRows time,.board-sync {font-size:11px}
+  #boardRows span {padding:3px 5px}
 }

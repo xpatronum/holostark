@@ -147,6 +147,39 @@ def test_reject_conflicting_vectors_when_reloading(ready):
         vp.VoiceProfile(ready.path)
 
 
+def test_dialogue_calibration_is_runtime_only(ready):
+    policy = vp.VoicePolicy()
+    data = ready.path.read_bytes()
+    profile = vp.VoiceProfile(ready.path, policy=policy)
+    assert profile.status()["threshold"] == .37
+    for duration, wake, follow in ((.45, .22, .2), (.75, .27, .25), (1.25, .32, .3), (3, .37, .35)):
+        clip = phrase(195, duration)
+        assert profile.verify(clip)["matched"]
+        assert profile.verify(clip)["threshold"] == wake
+        assert profile.verify_follow_up(clip)["threshold"] == follow
+        assert not profile.verify_follow_up(phrase(400, duration))["matched"]
+    assert ready.path.read_bytes() == data
+    mixed = np.concatenate([phrase(195, 4), phrase(400, 2)])
+    assert not profile.verify_follow_up(mixed)["matched"]
+    assert not profile.verify_follow_up(phrase(195, .18))["matched"]
+    assert not profile.verify_follow_up(np.zeros(16000, "f"))["matched"]
+    profile.set_threshold(.68)
+    assert profile.verify(phrase(195, .45))["threshold"] == .68
+    assert profile.verify_follow_up(phrase(195, .45))["threshold"] == .68
+
+
+def test_voice_policy_is_strict_and_configurable():
+    from src.holostark.config import ConsoleConfig
+
+    cfg = ConsoleConfig(harness={"type": "codex"}, voice={"follow_up_seconds": 120, "long_threshold": .4})
+    assert cfg.voice.follow_up_seconds == 120
+    assert cfg.voice.threshold(3, follow_up=True) == .38
+    for bad in ({"follow_up_seconds": -1}, {"short_threshold": .5}, {"long_threshold": float("nan")},
+                {"minimum_seconds": .01}, {"follow_up_seconds": True}, {"brief_threshold": .05}):
+        with pytest.raises(ValueError):
+            vp.VoicePolicy(**bad)
+
+
 def test_brief_acoustic_wake_still_requires_identity_and_respects_manual_threshold(ready):
     brief = phrase(200, 0.55)
     assert not ready.verify(brief)["matched"]

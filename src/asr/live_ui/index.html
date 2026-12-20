@@ -39,9 +39,9 @@
   <hr>
   <div class="line"><h2>Сходство</h2><strong id="score">—</strong></div>
   <div class="scale"><div id="fill"></div><i id="cut"></i></div>
-  <div class="line"><label for="threshold">Порог <output id="value"></output></label><button class="link" id="auto">Авто</button></div>
+  <div class="line"><label for="threshold"><span id="thresholdMode">Порог</span> <output id="value"></output></label><button class="link" id="auto">Авто</button></div>
   <input type="range" min="0.20" max="0.90" step="0.001" value="0.4" id="threshold" disabled>
-  <p class="hint">Чем выше порог, тем строже проверка. Сходство с профилем измеряется от −1 до 1.</p>
+  <p class="hint">В режиме «Авто» для коротких фраз и продолжения диалога порог ниже. Ползунок задаёт один ручной порог для всех фраз. Чем он выше, тем строже проверка.</p>
   <button id="noise" disabled>Проверить фон · 20 с</button>
   <p id="noiseResult" class="hint"></p>
 </section>

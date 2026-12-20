@@ -20,6 +20,26 @@ BASE = "http://127.0.0.1:8097"
 WS = "ws://127.0.0.1:8097/dialogue"
 
 
+@pytest.mark.parametrize("ready,expected", [(True, "drama3"), (False, "off")])
+def test_default_speech_without_microphone(monkeypatch, ready, expected):
+    from src.tts.streaming import Drama3Provider
+
+    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+    monkeypatch.setattr(Drama3Provider, "available_by_default", lambda self: ready)
+    with TestClient(live.create_app(native=False), base_url=BASE) as client:
+        status = client.get("/api/status").json()
+        assert status["profile"] is None
+        assert status["default_speech"] == expected
+        assert "drama3" in status["providers"]["speech"]
+
+
+def test_speech_selection_keeps_plugin_factories_lazy():
+    registry = Registry()
+    assert registry.default_speech() == "off"
+    registry.add("speech", "custom", "Test", lambda: pytest.fail("unexpected provider creation"))
+    assert registry.default_speech() == "custom"
+
+
 def test_plugins(monkeypatch):
     ext = types.SimpleNamespace(register=lambda r: r.add("text", "mine", "My model", Model))
     monkeypatch.setitem(sys.modules, "local_extension", ext)
@@ -93,10 +113,11 @@ class Input:
         assert mode == "dialogue" and not native
         self.closed = False
 
-    def feed(self, pcm):
+    def feed(self, pcm, follow_up=False):
         # Bad wake or identity flags must never route an utterance into the LLM.
         who, text = {1: (False, "Джарвис, посторонний"), 2: (True, "Фильм"),
-                     3: (True, "Джарвис, ответь"), 4: (True, "Джарвис, стоп")}[pcm[0]]
+                     3: (True, "Джарвис, ответь"), 4: (True, "Джарвис, стоп"),
+                     5: (True, "Джарвис.")}[pcm[0]]
         return [dict(type="result", matched=who, wake=True, text=text)]
 
     def close(self):
@@ -298,3 +319,122 @@ def test_audio_provider_switch_keeps_context_and_rejects_invalid_changes(lab):
         ws.send_json(dict(type="ask", text="third"))
         assert "audio" not in messages(ws)
         assert [m["content"] for m in model.inputs[-1][1::2]] == ["first", "second", "third"]
+
+
+def test_wake_acknowledgement_speaks_without_harness_or_history(lab):
+    client, token, model, voice = lab
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token, speech="drama3"))
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(dict(type="mic", source="browser"))
+        assert ws.receive_json()["type"] == "listening"
+        ws.send_bytes(bytes([5, 0]))
+        event = ws.receive_json()
+        assert event["awaiting_command"] and event["follow_up_seconds"] == 180
+        events = messages(ws)
+        assert events[:2] == ["turn", "delta"] and events[-1] == "done"
+        assert "audio" in events and b"".join(e for e in events if isinstance(e, bytes)) == bytes(range(4))
+        assert voice.phrases == ["Слушаю, сэр."] and not model.inputs
+        ws.send_json(dict(type="ask", text="следующая команда"))
+        assert messages(ws)[-1] == "done"
+        assert len(model.inputs[0]) == 2 and model.inputs[0][-1]["content"] == "следующая команда"
+
+
+def test_rolling_window_name_alone_expiry_and_stop(lab, monkeypatch):
+    from src.holostark.conversation import DialogueWindow
+
+    time = [100.0]
+    monkeypatch.setattr("src.holostark.conversation.DialogueWindow",
+                        lambda seconds: DialogueWindow(seconds, lambda: time[0]))
+    seen = []
+
+    def feed(self, data, follow_up=False):
+        seen.append(follow_up)
+        text = {1: "Джарвис", 2: "Посмотри журнал", 3: "Стоп", 4: "Посторонний"}[data[0]]
+        # An unsolicited follow_up flag alone cannot authorize an inactive session.
+        return [dict(type="result", matched=data[0] != 4, wake=data[0] == 1, text=text, follow_up=True)]
+
+    monkeypatch.setattr(Input, "feed", feed)
+    client, token, model, voice = lab
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token, speech="off", follow_up=True))
+        assert ws.receive_json()["type"] == "ready"
+
+        def start():
+            ws.send_json(dict(type="mic", source="browser", follow_up=True))
+            assert ws.receive_json() == {"type": "listening", "seconds": None}
+
+        def speak(n, reply="Слушаю, сэр."):
+            ws.send_bytes(bytes([n, 0]))
+            event = ws.receive_json()
+            if n == 1:
+                assert ws.receive_json()["type"] == "turn"
+                assert ws.receive_json()["text"] == reply
+                assert ws.receive_json()["type"] == "text_done"
+                assert ws.receive_json()["type"] == "done"
+            return event
+
+        start()
+        assert not speak(2)["follow_up"]
+        assert speak(1)["awaiting_command"]
+        assert not model.inputs
+        time[0] += 145
+        ws.send_bytes(bytes([4, 0]))
+        assert speak(2)["follow_up"]
+        assert messages(ws)[-1] == "done"
+        assert model.inputs[-1][-1]["content"] == "Посмотри журнал"
+        time[0] += 179
+        assert speak(2)["follow_up"]
+        assert messages(ws)[-1] == "done"
+        time[0] += 180
+        assert not speak(2)["follow_up"]
+        assert not seen[-1]
+        assert speak(1, "Слушаю.")["awaiting_command"]
+        assert speak(3)["follow_up_seconds"] == 0
+        assert ws.receive_json()["type"] == "cancelled"
+        assert not speak(2)["follow_up"]
+        assert speak(1, "Слушаю.")["awaiting_command"]
+        ws.send_json({"type": "reset"})
+        assert ws.receive_json()["type"] == "cancelled"
+        assert not speak(2)["follow_up"]
+        assert speak(1)["awaiting_command"]
+        ws.send_json({"type": "mute"})
+        assert ws.receive_json()["type"] == "muted"
+        start()
+        assert not speak(2)["follow_up"]
+        assert len(model.inputs) == 2
+
+
+@pytest.mark.parametrize("pause", ["Джарвис!", "Подожди.", "Джарвис, остановись, пожалуйста!", "Стоп-стоп!"])
+def test_voice_pause_is_silent_and_next_question_does_not_need_a_name(lab, monkeypatch, pause):
+    client, token, model, voice = lab
+
+    def feed(self, data, follow_up=False):
+        text = {1: "Джарвис", 2: "wait", 3: pause, 4: "Стоп, а почему так?", 5: "Хватит"}[data[0]]
+        return [dict(type="result", matched=data[0] != 5, wake=text.startswith("Джарвис"),
+                     follow_up=follow_up, text=text)]
+
+    monkeypatch.setattr(Input, "feed", feed)
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token, speech="drama3"))
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(dict(type="mic", source="browser"))
+        assert ws.receive_json()["type"] == "listening"
+        ws.send_bytes(bytes([1, 0]))
+        assert ws.receive_json()["awaiting_command"]
+        assert messages(ws)[-1] == "done"
+        ws.send_bytes(bytes([2, 0]))
+        assert ws.receive_json()["follow_up"]
+        assert ws.receive_json()["type"] == "turn"
+        assert ws.receive_json()["type"] == "delta"
+        ws.send_bytes(bytes([5, 0]))  # An unmatched speaker cannot interrupt.
+        ws.send_bytes(bytes([3, 0]))
+        assert ws.receive_json()["text"] == pause
+        assert ws.receive_json() == {"type": "cancelled", "follow_up_seconds": 180}
+        assert voice.phrases == ["Слушаю, сэр."] and model.closed
+        ws.send_bytes(bytes([4, 0]))
+        assert ws.receive_json()["follow_up"]
+        assert messages(ws)[-1] == "done"
+        assert [m[-1]["content"] for m in model.inputs] == ["wait", "Стоп, а почему так?"]
+        assert len(model.inputs[-1]) == 2
+        assert voice.phrases[1:] == ["Первая.", "Вторая"]

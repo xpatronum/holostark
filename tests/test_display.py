@@ -167,7 +167,7 @@ def test_voice_requires_a_verified_wake_request(runtime, monkeypatch):
         def __init__(self, profile, mode, native, recognizer, *, wake_factory=None):
             assert mode == "dialogue" and not native and wake_factory is None
 
-        def feed(self, data):
+        def feed(self, data, follow_up=False):
             return [dict(type="result", matched=data[0] != 1, wake=data[0] != 2,
                          text="Джарвис, выведи план на экран")]
 

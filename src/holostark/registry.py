@@ -10,6 +10,7 @@ from src.harness.direct import DirectHarness
 from src.harness.mask import IAgentHarness
 from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
+from .board import HoloStarReader, IBoardReader
 from .config import Codex, ConsoleConfig, Hermes, OpenAICompatible, load_config
 from .errors import ProviderError
 from .launcher.models import JarvisModel
@@ -21,7 +22,8 @@ class Registry(IRegistry):
     interfaces = {"text": (ILLMProvider, IAgentHarness), "speech": ISpeechProvider,
                   "asr": IRecognitionProvider, "wake": IWakeDetector}
 
-    def __init__(self):
+    def __init__(self, *, speech_ready: Callable[[], bool] | None = None):
+        self._speech_ready = speech_ready
         self._catalog: dict[str, dict[str, tuple[str, Callable[[], Provider]]]] = {
             kind: {} for kind in self.interfaces
         }
@@ -34,6 +36,18 @@ class Registry(IRegistry):
                 or not isinstance(label, str) or not label.strip()):
             raise ValueError(f"Invalid or duplicate provider: {kind}/{key}")
         self._catalog[kind][key] = label, factory
+
+    def prefer(self, kind: str, key: str) -> None:
+        """Move an explicitly configured provider to the default position."""
+        entries = self._catalog[kind]
+        if key not in entries:
+            raise ValueError(f"Unknown default provider for {kind}")
+        self._catalog[kind] = {key: entries[key], **entries}
+
+    def default_speech(self) -> str:
+        if self._speech_ready is not None and not self._speech_ready():
+            return "off"
+        return super().default_speech()
 
     def describe(self) -> dict[str, dict[str, str]]:
         return {kind: {k: v[0] for k, v in entries.items()} for kind, entries in self._catalog.items()}
@@ -57,7 +71,7 @@ class Registry(IRegistry):
         return provider
 
 
-def _register_harness(registry: IRegistry, config: ConsoleConfig) -> None:
+def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardReader | None) -> None:
     from src.harness.codex import CodexHarness
     from src.harness.hermes import HermesHarness
     from src.llm.anthropic import AnthropicProvider
@@ -65,7 +79,8 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig) -> None:
 
     harness = config.harness
     if isinstance(harness, Codex):
-        factory = partial(CodexHarness, model=harness.model, effort=harness.effort)
+        factory = partial(CodexHarness, model=harness.model, effort=harness.effort,
+                          web_search=harness.web_search, board=board)
         registry.add("harness", "codex", "Codex CLI", factory)
         return
     endpoint = harness if isinstance(harness, Hermes) else config.llm
@@ -82,20 +97,25 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig) -> None:
         registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(provider(**options)))
 
 
-def build_registry(config: ConsoleConfig | None = None) -> Registry:
+def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None) -> Registry:
     """Composition root. Factories run only when the user selects a provider."""
     from src.asr.live_gigaam import GigaAM
     from src.asr.wakeword import AudioCppWakeDetector
     from src.tts.streaming import Drama3Provider
 
-    registry = Registry()
+    registry = Registry(speech_ready=lambda: Drama3Provider().available_by_default())
     config = config or load_config()
-    _register_harness(registry, config)
-    registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", Drama3Provider)
+    if board is None and config.board:
+        board = HoloStarReader(config.board.port)
+    _register_harness(registry, config, board)
+    # Separate clients share only pre-rendered cues within this console process.
+    registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", partial(Drama3Provider, clips={}))
     registry.add("asr", "gigaam", "GigaAM v4", GigaAM)
     for name in os.getenv("HOLOSTARK_PLUGINS", "").split(","):
         if name.strip():
             import_module(name.strip()).register(registry)
+    if preferred := os.getenv("HOLOSTARK_DEFAULT_ASR"):
+        registry.prefer("asr", preferred)
     # An explicitly configured plugin takes precedence over the installed model.
     model = JarvisModel()
     wake = config.microphone.wake_word

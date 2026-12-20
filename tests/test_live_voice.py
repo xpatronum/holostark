@@ -58,8 +58,10 @@ def test_unverified_followup_never_reaches_recognition(monkeypatch):
         calls.append("verify")
         return dict(matched=next(decisions), score=.5)
 
-    stream = types.SimpleNamespace(start=lambda: calls.append("start"), push=lambda _: calls.append("push"),
-                                   finish=lambda: calls.append("finish") or "Джарвис, стоп", close=lambda: None)
+    stream = types.SimpleNamespace(
+        start_verified=lambda: calls.append("verified"), push=lambda _: calls.append("push"),
+        finish=lambda: calls.append("finish") or "Джарвис, стоп", close=lambda: None,
+    )
     monkeypatch.setattr(live_signal, "VoiceActivity", lambda: lambda x: float(x[0] != 0))
     listener = Listener(types.SimpleNamespace(verify=verify, preview=lambda _: .99),
                         "dialogue", False, recognizer=lambda: stream)
@@ -68,7 +70,7 @@ def test_unverified_followup_never_reaches_recognition(monkeypatch):
         calls.clear()
         events = listener.feed(block)
         if accepted:
-            assert calls[:2] == ["verify", "start"] and calls[-1] == "finish"
+            assert calls[:2] == ["verify", "verified"] and calls[-1] == "finish"
             assert events[0]["wake"]
         else:
             assert calls == ["verify"]

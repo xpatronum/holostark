@@ -1,0 +1,169 @@
+"""Local HoloStar API clients. Only the console can submit reviewed drafts."""
+
+import asyncio
+from collections import Counter
+import time
+from typing import Literal, Protocol
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .errors import ProviderError
+
+
+class Channel(BaseModel):
+    run: str
+    title: str
+
+
+class Project(BaseModel):
+    id: str
+    title: str
+    chats: list[Channel]
+
+
+class Entry(BaseModel):
+    run: str
+    title: str
+    state: str
+    ts: int
+
+
+class Agent(Entry):
+    callsign: str
+    role: str
+
+
+class Task(Entry):
+    owner: str | None = None
+    agent: str | None = None
+
+
+class BoardQuery(BaseModel):
+    """Only local filters. No URL, table, operation or query language from the model."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    view: Literal["overview", "projects", "agents", "tasks"]
+    project: str = Field(default="", max_length=128, description="Project ID, empty for all projects")
+    state: str = Field(default="", max_length=32, description="Exact state, empty for all states")
+    offset: int = Field(default=0, ge=0, le=1000000)
+
+
+class Workspace(BaseModel):
+    # Only these fields reach the client. Never proxy events, bodies, notes or settings.
+    projects: list[Project]
+    cards: list[Agent]
+    tasks: list[Task]
+
+    def inspect(self, query: BoardQuery) -> dict:
+        projects = [p for p in self.projects if not query.project or p.id == query.project]
+        if query.project and not projects:
+            return {"error": "Unknown project. Use overview without a project filter."}
+        channels = {c.run: (p.id, c.title) for p in projects for c in p.chats}
+        agents = [a for a in self.cards if a.run in channels]
+        tasks = [t for t in self.tasks if t.run in channels]
+        if query.view == "overview":
+            return {
+                "projects": len(projects),
+                "channels": len(channels),
+                "agents_by_state": dict(Counter(a.state for a in agents)),
+                "tasks_by_state": dict(Counter(t.state for t in tasks)),
+            }
+        if query.view == "projects":
+            return {"total": len(projects), "items": [
+                {"id": p.id, "title": p.title[:100], "channels": len(p.chats)}
+                for p in projects[query.offset:query.offset + 20]
+            ]}
+        rows = agents if query.view == "agents" else tasks
+        if query.state:
+            rows = [row for row in rows if row.state == query.state]
+        rows.sort(key=lambda row: row.ts, reverse=True)
+        items = []
+        for row in rows[query.offset:query.offset + 20]:
+            project, channel = channels[row.run]
+            item = {"project": project, "channel": channel[:100], "title": row.title[:180],
+                    "state": row.state, "updated_ms": row.ts}
+            if isinstance(row, Agent):
+                item["agent"] = row.callsign[:80]
+            else:
+                item["owner"] = (row.owner or row.agent or "")[:80]
+            items.append(item)
+        return {"total": len(rows), "items": items}
+
+
+class IBoardReader(Protocol):
+    async def snapshot(self) -> Workspace: ...
+
+
+class TaskDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    run: str = Field(pattern=r"^[\w][\w.-]{0,79}$")
+    text: str = Field(min_length=1, max_length=1600)
+
+
+class IBacklog(Protocol):
+    async def enqueue(self, draft: TaskDraft) -> None: ...
+
+
+class HoloStarBacklog:
+    """Submit one unassigned task. Never retry a write with an unknown outcome."""
+
+    def __init__(self, port: int, reader: IBoardReader, *, transport: httpx.AsyncBaseTransport | None = None):
+        self._endpoint = f"http://127.0.0.1:{port}/api/tasks"
+        self._reader = reader
+        self._transport = transport
+
+    async def enqueue(self, draft: TaskDraft) -> None:
+        workspace = await self._reader.snapshot()
+        if not any(c.run == draft.run for p in workspace.projects for c in p.chats):
+            raise ProviderError("Канал не найден. Обновите доску.")
+        line = " ".join(draft.text.split())
+        title = line if len(line) <= 140 else line[:139] + "…"
+        data = {"run": draft.run, "title": title, "body": draft.text if title != draft.text else ""}
+        try:
+            async with asyncio.timeout(8), httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, transport=self._transport
+            ) as client:
+                response = await client.post(self._endpoint, json=data)
+                response.raise_for_status()
+                result = response.json()
+                if (not isinstance(result, dict) or not result.get("id") or result.get("state") != "queued"
+                        or result.get("run") != draft.run):
+                    raise ValueError
+        except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+            raise ProviderError("Отправка не подтверждена. Перед повтором проверьте доску.") from exc
+
+
+class HoloStarReader:
+    """Share a short snapshot across concurrent console views and voice requests."""
+
+    def __init__(self, port: int, *, transport: httpx.AsyncBaseTransport | None = None):
+        self._endpoint = f"http://127.0.0.1:{port}/api/workspace"
+        self._transport = transport
+        self._lock = asyncio.Lock()
+        self._snapshot: Workspace | None = None
+        self._expires = 0.0
+
+    def invalidate(self):
+        self._expires = 0.0
+
+    async def snapshot(self) -> Workspace:
+        async with self._lock:
+            if self._snapshot is not None and time.monotonic() < self._expires:
+                return self._snapshot
+            try:
+                async with asyncio.timeout(6), httpx.AsyncClient(
+                    trust_env=False, follow_redirects=False, transport=self._transport
+                ) as client, client.stream("GET", self._endpoint) as response:
+                    response.raise_for_status()
+                    data = bytearray()
+                    async for block in response.aiter_bytes():
+                        if len(data) + len(block) > 4 * 1024 * 1024:
+                            raise ProviderError("Слишком большой ответ HoloStar.")
+                        data.extend(block)
+                    current = Workspace.model_validate_json(data)
+            except (httpx.HTTPError, TimeoutError, ValidationError) as exc:
+                raise ProviderError("Нет связи с доской HoloStar. Проверьте API и RethinkDB.") from exc
+            self._snapshot = current
+            self._expires = time.monotonic() + 2
+            return current

@@ -11,6 +11,7 @@ import numpy as np
 
 from src.holostark.launcher.platform import ROOT
 from .mask import ISpeakerProfile, ProfileStatus, Samples, Verification
+from .policy import VoicePolicy
 from .speaker import ENCODER_SHA256, SpeakerEncoder
 
 MODEL = ROOT / ".models/Wespeaker--resnet34/model.onnx"
@@ -54,7 +55,8 @@ def _threshold(value):
 
 
 class VoiceProfile(ISpeakerProfile):
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, policy: VoicePolicy | None = None):
+        self._policy = policy
         self.path = Path(path)
         self._lock = RLock()
         self._vectors = np.empty((0, 256), dtype=np.float32)
@@ -98,6 +100,8 @@ class VoiceProfile(ISpeakerProfile):
                 consistency = float(np.median(pairs))
             # Heuristic starting point only. Calibrate with held-out speech in the room.
             auto = round(min(0.52, max(0.35, 0.70 * consistency)), 3) if n >= REQUIRED else 0.4
+            if self._policy is not None:
+                auto = self._policy.long_threshold
             return dict(count=n, required=REQUIRED, ready=n >= REQUIRED, limit=MAX_SAMPLES,
                         consistency=consistency, threshold=self._manual or auto,
                         auto_threshold=auto, manual=self._manual is not None)
@@ -160,12 +164,15 @@ class VoiceProfile(ISpeakerProfile):
             return float(self._center() @ self._encoder(x))
 
     def verify(self, audio: Samples) -> Verification:
-        return self._verify(audio, keyword=False)
+        return self._verify(audio, follow_up=False)
+
+    def verify_follow_up(self, audio: Samples) -> Verification:
+        return self._verify(audio, follow_up=True)
 
     def verify_wake(self, audio: Samples) -> Verification:
-        return self._verify(audio, keyword=True)
+        return self._verify(audio, follow_up=False, keyword=True)
 
-    def _verify(self, audio: Samples, *, keyword: bool) -> Verification:
+    def _verify(self, audio: Samples, *, follow_up: bool, keyword: bool = False) -> Verification:
         with self._lock:
             info = self.status()
             threshold = info["threshold"]
@@ -176,12 +183,14 @@ class VoiceProfile(ISpeakerProfile):
             if not info["ready"]:
                 return result("Сначала запишите три образца голоса.")
             try:
-                x = _speech(audio, 0.32 if keyword else 0.85)
+                minimum = 0.32 if keyword else 0.85
+                x = _speech(audio, self._policy.minimum_seconds if self._policy else minimum)
             except ValueError as exc:
                 return result(str(exc))
-            # Very short names give lower embedding scores than enrollment phrases.
-            # Limit the relaxed automatic threshold to acknowledgement of a name.
-            if keyword and len(x) < RATE and not info["manual"]:
+            adaptive = self._policy is not None and not info["manual"]
+            if adaptive:
+                threshold = self._policy.threshold(len(x) / RATE, follow_up=follow_up)
+            elif keyword and len(x) < RATE and not info["manual"]:
                 threshold = min(threshold, 0.40)
             center = self._center()
             score = float(center @ self._encoder(x))
@@ -189,11 +198,12 @@ class VoiceProfile(ISpeakerProfile):
                 return result("Сходство с профилем ниже порога.", score)
             # A long, strongly matched prefix must not mask a different speaker
             # taking over the command. Short windows have lower scores than full clips.
-            window_floor = max(0.15, threshold * 0.55, score * 0.45)
+            window_floor = (max(0.15, threshold * 0.5, score * 0.35) if adaptive and follow_up
+                            else max(0.15, threshold * 0.55, score * 0.45))
             for window in self._windows(x):
                 if center @ window < window_floor:
                     return result("Часть фразы не совпала с профилем. Повторите без помех.", score)
             match = result("Голос совпал с профилем.", score, True)
-            if score < info["threshold"]:
+            if keyword and not adaptive and score < info["threshold"]:
                 match["name_only"] = True
             return match

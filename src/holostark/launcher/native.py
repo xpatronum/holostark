@@ -6,6 +6,9 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+import yaml
+
 from .platform import ROOT, system_name
 
 AUDIOCPP_COMMIT = "7c0253d24a754f77484c2930a1b84e2e1435d3e8"
@@ -17,6 +20,36 @@ LAB_BUILD = ROOT / ".models/audio.cpp/build"
 MIC_MODELS = "gigaam_asr,open_wake_word"
 MIC_BUILD = ROOT / ".models/speaker-probe/live"
 MODEL_PATH = ROOT / ".models" / MODEL_REPO.replace("/", "--") / GGUF
+
+
+class LocalDrama3(BaseModel):
+    """Optional machine-local assets shared by the console and Voice Lab."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True,
+                              str_min_length=1, hide_input_in_errors=True)
+    autostart: bool = False
+    model: str | None = None
+    adapter: str | None = None
+    codec_batch_frames: int | None = Field(default=None, ge=1)
+    device_sampling: bool | None = None
+
+    @staticmethod
+    def config_path(root: Path) -> Path:
+        return root / "configs/drama3.local.yaml"
+
+    @classmethod
+    def load(cls, root: Path):
+        path = cls.config_path(root)
+        if not path.is_file():
+            return cls()
+        try:
+            return cls.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        except (yaml.YAMLError, UnicodeError, ValidationError):
+            raise ValueError("Check configs/drama3.local.yaml") from None
+
+    def weights(self, root: Path) -> Path:
+        path = os.getenv("DRAMA3_MODEL") or self.model
+        return (root / Path(path).expanduser()).resolve() if path else MODEL_PATH
 
 
 def mic_library(system: str) -> Path:
@@ -92,7 +125,7 @@ def _build(source: Path, dest: Path, model: str, backend: str, targets: list[str
     if model == MIC_MODELS:
         flags.extend(["-DENGINE_ENABLE_NATIVE_CPU=ON", "-DENGINE_ENABLE_CPU_ALL_VARIANTS=OFF"])
         if system_name() == "macos":
-            # Apple Clang has no bundled OpenMP. Avoid a second libomp alongside torch.
+            # Apple Clang has no bundled OpenMP. Avoid loading a second libomp beside torch.
             flags.extend(["-DENGINE_ENABLE_OPENMP=OFF", "-DGGML_OPENMP=OFF"])
     else:
         flags.append("-DAUDIOCPP_DEPLOYMENT_BUILD=ON")

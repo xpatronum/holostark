@@ -6,10 +6,57 @@ const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=voice-token]").content;
 const pulse=reactor($("reactor"));
 let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first;
-let switching, stopping=false;
+let switching, stopping=false, capabilities={};
 const settings=["source","asr","text","speech"];
 const send=data=>ws.send(JSON.stringify(data));
 const seconds=ms=>(ms/1000).toFixed(2).replace(".",",")+" с";
+
+// Store only provider choices confirmed by the server.
+class ProviderSelection {
+  constructor(select,key) {
+    this.select=select;
+    this.key=key;
+  }
+  restore(fallback) {
+    let saved;
+    try {saved=localStorage.getItem(this.key)} catch {}
+    const choices=new Set([...this.select.options].map(option=>option.value));
+    if(choices.has(saved))this.select.value=saved;
+    else if(choices.has(fallback))this.select.value=fallback;
+  }
+  remember(value) {
+    try {localStorage.setItem(this.key,value)} catch {}
+  }
+}
+const speechSelection=new ProviderSelection($("speech"),"holostark.speech");
+// The old GigaAM default was not an explicit choice of wake mode.
+const asrSelection=new ProviderSelection($("asr"),"holostark.asr.v2");
+
+class MicrophoneSession {
+  ready=false;
+  dialogueUntil=0;
+  start(seconds) {
+    this.ready=true;
+    this.listenUntil=Number.isFinite(seconds)?Date.now()+seconds*1000:null;
+  }
+  // This clock only displays the window granted by the server.
+  followUp(seconds) {
+    if(!this.ready||!Number.isFinite(seconds))return;
+    this.dialogueUntil=seconds>0?Date.now()+seconds*1000:0;
+  }
+  render() {
+    const now=Date.now(), active=this.dialogueUntil>now;
+    const until=active?this.dialogueUntil:this.listenUntil;
+    const mode=$("mic-mode"), timer=$("mic-timer");
+    const label=active?"Можно без имени":"Жду «Джарвис»";
+    if(mode.textContent!==label)mode.textContent=label;
+    timer.hidden=until===null;
+    if(timer.hidden)return;
+    const left=Math.max(0,Math.ceil((until-now)/1000));
+    timer.setAttribute("aria-label",active?"До следующего обращения по имени":"До выключения микрофона");
+    timer.textContent=[Math.floor(left/60),left%60].map(n=>String(n).padStart(2,"0")).join(":");
+  }
+}
 
 class Player {
   constructor() {this.sources=new Set();this.next=0}
@@ -70,14 +117,17 @@ function update() {
   $("linkState").textContent=connected?"На связи":ws?"Подключение":"Нет связи";
   $("name").textContent=playing?"Говорю":pending||replying?"Думаю…":
     mic?(mic.ready?"Слушаю":"Подключаю микрофон…"):"Готов к работе";
-  $("guide").textContent=info&&!info.profile?"Доступен ввод с клавиатуры":mic?.ready?"Начните с «Джарвис» · "+mic.left+" с":
-    !info?.profile?.ready?"Настройте голос или напишите сообщение":
-    playing?"Можно прервать ответ":busy?"Готовлю ответ":"Начните фразу со слова «Джарвис»";
+  $("guide").hidden=!!mic?.ready;
+  $("mic-status").hidden=!mic?.ready;
+  if(mic?.ready)mic.render();
+  else $("guide").textContent=playing?"Можно прервать ответ":busy?"Готовлю ответ":
+    !info?.profile?"Доступен ввод с клавиатуры":!info.profile.ready?
+    "Для голосового ввода запишите три фразы в профиле":"Начните фразу со слова «Джарвис»";
   $("listen").classList.toggle("recording",!!mic);
   $("listen").querySelector("span").textContent=mic?"Выключить микрофон":
-    info?.profile?.ready?"Включить микрофон":"Настроить профиль";
+    !info?.profile?"Микрофон недоступен":info.profile.ready?"Включить микрофон":"Настроить микрофон";
   $("listen").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
-  $("listen").disabled=!info?.profile||pending||!!switching;
+  $("listen").disabled=!mic&&(!info?.profile||pending||!!switching);
   $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
   $("warm").disabled=warming;
   $("warm").lastChild.textContent=warming?"Идёт прогрев…":"Прогреть голос";
@@ -87,12 +137,15 @@ function update() {
     (!info?.profile&&["source","asr"].includes(key));
   $("clear").disabled=!info;
   $("privacy").textContent=$("text").value==="codex"?
-    "Codex получает текст и контекст диалога. Команды отключены.":
+    "Codex получает текст и контекст."+
+    (capabilities.web_search==="live"?" Веб-поиск включён.":capabilities.web_search==="cached"?" Поиск по индексу.":"")+
+    (capabilities.read_board?" Доска доступна для чтения.":"")+" Команды Mac и ПК отключены.":
     $("text").value==="hermes"?
     "Hermes получает текст и контекст. Профиль шлюза может хранить историю и запускать инструменты.":
     $("text").value==="direct"?
     "Запрос и контекст идут напрямую на настроенный сервер модели. Инструменты отключены.":
     "Текст и контекст отправляются выбранному провайдеру.";
+  if(mic?.ready&&mic.listenUntil===null)$("privacy").textContent+=" Микрофон работает до ручного отключения.";
 }
 function scroll(){ $("thread").scrollTop=$("thread").scrollHeight }
 function bubble(role,text) {
@@ -115,12 +168,13 @@ function interrupt(){
   rejecting=true; stopReply();
 }
 function cancel(){
+  mic?.followUp(0);
   interrupt();
   if(ws?.readyState===WebSocket.OPEN)send({type:"cancel"});
 }
 function micOff(){
-  clearInterval(mic?.timer);
-  mic?.close?.();mic=null;
+  const session=mic;mic=null;
+  session?.close?.();
   $("level").textContent="ВХОД  — дБ";update();
 }
 function mute(){
@@ -134,32 +188,39 @@ function handle(e){
     rejecting=false;stopReply();notice();replying=true;first=null;
     $("timing").textContent="Жду ответ…";update();
     bubble("user",e.text);response=bubble("assistant streaming","");
-  } else if(e.type==="cancelled"){rejecting=false;stopReply();$("timing").textContent=""}
+  } else if(e.type==="cancelled"){mic?.followUp(e.follow_up_seconds??0);rejecting=false;stopReply();$("timing").textContent=""}
   else if(e.type==="error"){stopReply();notice(e.message);$("timing").textContent=""}
   else if(e.type==="notice")notice(e.message);
   else if(e.type==="provider"){
     if(e.message&&switching)$(switching.key).value=switching.previous;
     if(e.kind)$(e.kind).dataset.selected=e.key;
+    if(e.kind==="speech")speechSelection.remember(e.key);
+    if(e.kind==="asr")asrSelection.remember(e.key);
     switching=null;notice(e.message);
   }
   else if(e.type==="muted")micOff();
-  else if(e.type==="listening" && mic){
-    const session=mic;
-    session.ready=true;session.left=e.seconds;
-    session.timer=setInterval(()=>{if(mic===session){session.left=Math.max(0,session.left-1);update()}},1000);
-  } else if(e.type==="meter" && mic){
+  else if(e.type==="listening")mic?.start(e.seconds);
+  else if(e.type==="follow_up")mic?.followUp(e.seconds);
+  else if(e.type==="meter" && mic){
     pulse((e.db+65)/50);
     $("level").textContent="ВХОД  "+Math.round(e.db)+" дБ";
     return;
   } else if(e.type==="result"){
-    if(!e.matched)return;
+    if(!mic?.ready||!e.matched)return;
     $("similarity").textContent="СХОДСТВО  "+(e.score==null?"—":e.score.toFixed(3));
-    if(e.wake)interrupt();
-    notice(e.wake?"":"Голос совпал. Начните со слова «Джарвис».");
+    if(e.wake||e.follow_up){
+      mic.followUp(e.follow_up_seconds);
+      if(!display?.shortcut(e.text||""))interrupt();
+      notice();
+    }else if(!replying&&!pending&&!player.sources.size){
+      notice(mic.dialogueUntil>Date.now()?"Не разобрал фразу. Повторите, пожалуйста.":
+        "Голос узнал. Не разобрал обращение «Джарвис».");
+    }
   } else if(!rejecting && replying){
     if(e.type==="activity"){
+      const tool=e.tool==="web"?"Ищу в интернете…":e.tool==="board"?"Читаю доску…":"Запущен инструмент…";
       $("timing").textContent=({
-        tool_started:"Запущен инструмент…",tool_completed:"Инструмент завершил работу",
+        tool_started:tool,tool_completed:"Инструмент завершил работу",
         subagent_started:"Запущен субагент…",approval_required:"Запрошено разрешение"
       })[e.stage]||"Жду ответ…";
     } else if(e.type==="delta"){
@@ -177,10 +238,11 @@ function handle(e){
       if(!player.rate&&$("notice").hidden&&$("speech").value!=="off")$("timing").textContent+="   /   Синтез речи…";
     } else if(e.type==="audio"){
       player.rate=e.rate;
-      $("timing").textContent="Текст · "+seconds(first)+"   /   Звук · "+seconds(e.ms);
+      if(!e.cue)$("timing").textContent="Текст · "+seconds(first)+"   /   Звук · "+seconds(e.ms);
     } else if(e.type==="speech_error"){
       player.stop();notice(e.message);$("timing").textContent="Текст · "+seconds(first);
     } else if(e.type==="done"){
+      mic?.followUp(e.follow_up_seconds);
       replying=false;response=null;
     }
   }
@@ -189,6 +251,7 @@ function handle(e){
 let ready;
 function connect() {
   if(ws && ws.readyState<2)return ready;
+  if(mic?.ready)micOff();
   const socket=ws=new WebSocket("ws://"+location.host+"/dialogue");
   socket.binaryType="arraybuffer";
   update();
@@ -202,10 +265,11 @@ function connect() {
       if(socket!==ws)return;
       if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
       const event=JSON.parse(data);
-      if(event.type==="ready"){resolve();update();return}
-      // The server handles verified voice shortcuts and sends a separate navigation event.
-      if(event.type==="result" && event.matched && event.wake && display?.shortcut(event.text))return;
-      if(event.type==="navigate")pending=false;
+      if(event.type==="ready"){capabilities=event.capabilities||{};resolve();update();return}
+      if(event.type==="navigate"){
+        pending=false;
+        if(event.view==="backlog")interrupt();
+      }
       if(!rejecting||["turn","navigate","cancelled","error"].includes(event.type))display?.handle(event);
       handle(event);
     };
@@ -213,7 +277,7 @@ function connect() {
       reject(Error("Нет соединения с HoloStark."));
       if(socket!==ws)return;
       if(stopping)remoteStop("unconfirmed");
-      switching=null;
+      switching=null;capabilities={};
       ws=null;micOff();stopReply();notice("Соединение прервано. Повторите запрос или обновите страницу.");
       display?.reset();
     };
@@ -221,7 +285,7 @@ function connect() {
   return ready;
 }
 function disconnect() {
-  const socket=ws;ws=null;
+  const socket=ws;ws=null;capabilities={};
   socket?.close();micOff();stopReply();
 }
 async function ask(text) {
@@ -238,7 +302,7 @@ async function ask(text) {
 $("compose").onsubmit=e=>{
   e.preventDefault();
   const input=$("question"), view=display?.shortcut(input.value);
-  if(!view)return ask(input.value);
+  if(!view||view==="backlog")return ask(input.value);
   display.handle({type:"navigate",view});
   input.value="";input.style.height="";update();
 };
@@ -250,6 +314,9 @@ $("question").oninput=e=>{
 };
 for(const b of document.querySelectorAll(".ideas button")) b.onclick=()=>ask(b.textContent);
 $("interrupt").onclick=cancel;
+$("defer").onclick=()=>{
+  if(ws?.readyState===WebSocket.OPEN&&display?.backlog)send({type:"ask",text:"В бэклог"});
+};
 $("warm").onclick=async()=>{
   warming=true;notice();update();
   try{
@@ -267,6 +334,7 @@ $("warm").onclick=async()=>{
   finally{warming=false;update()}
 };
 $("clear").onclick=()=>{
+  mic?.followUp(0);
   interrupt();
   if(ws?.readyState===1)send({type:"reset"});
   $("messages").replaceChildren();$("intro").hidden=false;
@@ -276,7 +344,7 @@ $("clear").onclick=()=>{
 $("listen").onclick=async()=>{
   if(!info.profile?.ready){location.assign("/profile");return}
   if(mic){mute();return}
-  const session=mic={ready:false};notice();update();
+  const session=mic=new MicrophoneSession();notice();update();
   try {
     await Promise.all([player.unlock(),connect()]);
     if(session!==mic)return;
@@ -307,13 +375,19 @@ for (const key of settings) $(key).onchange=()=>{
     $("timing").textContent="";update();
   }
 };
-function clock(){ $("clock").textContent=new Date().toLocaleTimeString("ru-RU") }
+function clock(){
+  $("clock").textContent=new Date().toLocaleTimeString("ru-RU");
+  if(mic?.ready)mic.render();
+}
 window.addEventListener("pagehide",disconnect);
 clock();setInterval(clock,1000);
 try {
   const r=await fetch("/api/status"); if(!r.ok)throw Error();
   info=await r.json();
-  if(display)display.shortcuts=new Map(Object.entries(info.shortcuts));
+  if(display){
+    display.shortcuts=new Map(Object.entries(info.shortcuts));
+    if(info.board)display.enableWorkspace(token,info.backlog);
+  }
   // Wake detection and other server-only providers have no browser selector.
   for(const kind of ["text","speech","asr"])
     for(const [id,label] of Object.entries(info.providers[kind]||{}))$(kind).add(new Option(label,id));
@@ -322,6 +396,7 @@ try {
   else $("source").title=info.devices.mic.name;
   $("profile").textContent=!info.profile?"Микрофон не настроен":info.profile.ready?
     "Профиль голоса · Образцов "+info.profile.count+" ↗":"Настроить голос ↗";
-  if(!info.profile)$("speech").value="off";
+  speechSelection.restore(info.default_speech);
+  asrSelection.restore(info.default_asr);
   update();await connect();
 } catch {notice("Нет соединения с HoloStark. Обновите страницу.")}

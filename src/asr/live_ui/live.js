@@ -24,10 +24,11 @@ function message(text, kind = "") {
   $("message").textContent = text;
   $("message").className = kind;
 }
-function similarity(n) {
+function similarity(n, cutoff = profile.threshold) {
   $("score").textContent = score(n);
   $("fill").style.width = (Math.max(0, n || 0) * 100) + "%";
-  $("fill").style.background = n >= profile.threshold ? "var(--cyan)" : "var(--warn)";
+  $("cut").style.left = cutoff * 100 + "%";
+  $("fill").style.background = n >= cutoff ? "var(--cyan)" : "var(--warn)";
 }
 function threshold(value) {
   $("value").textContent = score(value);
@@ -56,6 +57,7 @@ function draw() {
   $("threshold").value = p.threshold;
   $("auto").disabled = recording || !p.manual;
   threshold(p.threshold);
+  $("thresholdMode").textContent = p.manual ? "Ручной порог для всех фраз" : "Авто · порог для длинных фраз";
   $("status").textContent = recording ? (session.live ? "Микрофон включён" : "Подключение") :
     (p.ready ? "Профиль готов" : "Настройка");
   $("status").classList.toggle("active", recording);
@@ -122,7 +124,7 @@ function result(s, event) {
     if (event.matched) s.falseHits++;
     noiseStats(s);
   }
-  similarity(event.score);
+  similarity(event.score, event.threshold);
   const row = document.createElement("div");
   row.className = "event";
   const time = document.createElement("time");
@@ -132,7 +134,8 @@ function result(s, event) {
   mark.textContent = (s.mode === "noise" ? (event.matched ? "Ложное" : "Фон") :
     (event.matched ? "Мой голос" : "Отклонено")) + " · " + score(event.score);
   const text = document.createElement("span");
-  text.textContent = event.text || event.reason;
+  const cutoff = event.score == null ? "" : " · порог " + score(event.threshold);
+  text.textContent = (event.text || event.reason) + cutoff;
   row.append(time,mark,text);
   if (!$("list").querySelector(".event")) $("list").replaceChildren();
   $("list").prepend(row);

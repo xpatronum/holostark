@@ -7,7 +7,8 @@ import sys
 import pytest
 
 from src.harness.codex import CodexHarness
-from src.harness.mask import AgentRequest, ApprovalRequired, TextDelta, TurnCompleted
+from src.harness.mask import AgentRequest, ApprovalRequired, TextDelta, ToolCompleted, ToolStarted, TurnCompleted
+from src.holostark.board import Workspace
 from src.holostark.errors import ProviderError
 
 
@@ -43,7 +44,7 @@ assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
 for f in ["shell_tool", "plugins", "apps", "hooks", "multi_agent"]:
     assert sys.argv[sys.argv.index(f)-1] == "--disable"
 assert "Вопрос?" not in str(sys.argv)
-read("initialize")
+initialize = read("initialize")
 send(id=1, result={})
 read("initialized")
 read("config/read")
@@ -55,6 +56,13 @@ assert cfg["model"] == "test-model"
 assert cfg["config"]["mcp_servers"]["foreign"]["enabled"] is False
 assert "Кратко." in cfg["developerInstructions"] and "Вопрос?" not in cfg["developerInstructions"]
 mode = os.getenv("FAKE_MODE")
+web = "live" if mode == "tools" else "disabled"
+assert cfg["config"]["web_search"] == web and 'web_search="'+web+'"' in sys.argv
+if mode in ("tools", "foreign", "write", "outage", "malformed"):
+    assert initialize["capabilities"]["experimentalApi"]
+    assert [tool["name"] for tool in cfg["dynamicTools"]] == ["read_board"]
+else:
+    assert "dynamicTools" not in cfg
 send(id=3, result={"thread": {"id": "t1"}, "approvalPolicy": "never",
                    "sandbox": {"type": "readOnly", "networkAccess": mode == "unsafe"}})
 turn = read("turn/start")
@@ -70,6 +78,20 @@ elif mode == "invalid":
     print("secret xyz", flush=True)
 else:
     send(id=4, result={"turn": {"id": "u1"}})
+    if mode == "tools":
+        for phase in ("started", "completed"):
+            notify("item/"+phase, item={"type":"webSearch", "query":"private-query"})
+    if mode in ("tools", "foreign", "write", "outage", "malformed", "unconfigured"):
+        args = {"view": "overview"}
+        if mode == "malformed":
+            args["url"] = "https://example.com"
+        send(id=991, method="item/tool/call", params={"threadId":"other" if mode=="foreign" else "t1",
+            "tool":"write_board" if mode=="write" else "read_board", "arguments":args})
+        reply = json.loads(input())
+        assert reply["id"] == 991 and reply["result"]["success"] == (mode == "tools")
+        assert "private" not in str(reply)
+        if mode == "tools":
+            assert json.loads(reply["result"]["contentItems"][0]["text"])["projects"] == 0
     notify("item/started", item={"id": "a", "type": "agentMessage", "phase": "commentary"})
     notify("item/agentMessage/delta", itemId="a", delta="commentary")
     notify("item/reasoning/textDelta", itemId="r", delta="reasoning")
@@ -149,4 +171,47 @@ async def test_first_delta_before_completion_and_shutdown(cli, monkeypatch, canc
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
+    assert_reaped(cli)
+
+
+class Board:
+    reads = 0
+
+    def __init__(self, offline=False):
+        self.offline = offline
+
+    async def snapshot(self):
+        self.reads += 1
+        if self.offline:
+            raise ProviderError("private error")
+        return Workspace(projects=[], cards=[], tasks=[])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["tools", "malformed", "outage"])
+async def test_search_and_read_only_board_events(cli, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_MODE", mode)
+    board = Board(offline=mode == "outage")
+    harness = CodexHarness(web_search="live" if mode == "tools" else "disabled", board=board)
+    events = [event async for event in harness.stream(AgentRequest(MESSAGES))]
+    assert [event.tool for event in events if isinstance(event, ToolStarted)] == (
+        ["web", "board"] if mode == "tools" else ["board"]
+    )
+    assert isinstance(events[-4], ToolCompleted)
+    assert events[-3:-1] == [TextDelta("Привет"), TextDelta("!")]
+    assert isinstance(events[-1], TurnCompleted)
+    assert board.reads == (0 if mode == "malformed" else 1)
+    assert_reaped(cli)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["foreign", "write", "unconfigured"])
+async def test_reject_cross_thread_and_unregistered_tools(cli, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_MODE", mode)
+    board = Board()
+    harness = CodexHarness(board=None if mode == "unconfigured" else board)
+    with pytest.raises(ProviderError):
+        async for _ in harness.stream(AgentRequest(MESSAGES)):
+            pass
+    assert not board.reads
     assert_reaped(cli)

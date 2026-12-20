@@ -38,12 +38,11 @@ class HoloStar:
             tokens = tokens[:-1]
         return " ".join(tokens)
 
-    async def navigate(self, text: str) -> bool:
+    async def navigate(self, text: str) -> str | None:
         view = self.shortcuts.get(self._command(text))
-        if not view:
-            return False
-        await self.output.send_json({"type": "navigate", "view": view})
-        return True
+        if view:
+            await self.output.send_json({"type": "navigate", "view": view})
+        return view
 
     async def begin(self, text: str) -> bool:
         if not self._request.match(self._command(text)):
@@ -53,3 +52,27 @@ class HoloStar:
 
     async def show(self, card: ScreenCard) -> None:
         await self.output.send_json({"type": "display", "view": "card", "title": card.title, "text": card.text})
+
+
+class WorkspaceScreen(HoloStar):
+    """Add shortcuts for persisted projects without changing the standalone display."""
+
+    shortcuts = {
+        **HoloStar.shortcuts,
+        "открой доску": "workspace", "покажи доску": "workspace", "покажи проекты": "workspace",
+        "покажи задачи": "tasks", "покажи задачи на доске": "tasks", "покажи задачи на экране": "tasks",
+        "покажи агентов": "roster", "покажи агентов на доске": "roster",
+        "покажи агентов на экране": "roster", "покажи запуски": "agents",
+        "show board": "workspace", "show tasks": "tasks", "show agents": "roster",
+    }
+
+
+class BacklogScreen(WorkspaceScreen):
+    """The shortcut only opens a review dialog. It cannot submit a task."""
+
+    shortcuts = {
+        **WorkspaceScreen.shortcuts,
+        "в бэклог": "backlog", "в беклог": "backlog", "в backlog": "backlog",
+        "отправь в бэклог": "backlog", "отправь в беклог": "backlog",
+        "добавь в бэклог": "backlog", "добавь в беклог": "backlog",
+    }

@@ -39,8 +39,10 @@ class Activity(AgentEvent):
     stage: ClassVar[str]
 
 
+@dataclass(frozen=True)
 class ToolStarted(Activity):
     stage = "tool_started"
+    tool: str = ""
 
 
 class ToolCompleted(Activity):
@@ -75,6 +77,10 @@ class IAgentHarness(abc.ABC):
     @abc.abstractmethod
     def stream(self, request: AgentRequest) -> AsyncIterator[AgentEvent]:
         """End with TurnCompleted or raise ProviderError with a safe message."""
+
+    def capabilities(self) -> dict[str, str | bool]:
+        """Public capabilities of this connection. No provider settings or credentials."""
+        return {}
 
     async def cancel(self) -> StopStatus | None:
         """Stop remote work once per turn. Local harnesses have no remote result."""
