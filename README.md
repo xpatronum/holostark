@@ -129,3 +129,9 @@ uv run --locked --group dev python -m pytest -q
 ```
 
 Run the browser logic tests with `node --test tests/*.mjs` on Node.js 22 or later. The Python tests use mock providers. Optional local integration checks run when their CPU models and fixtures are available.
+
+## License
+
+HoloStark uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and related parties defined there.
+
+Third-party dependencies and downloaded models retain their own licenses. The [Jarvis v2 weights](docs/live-voice.md) are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).

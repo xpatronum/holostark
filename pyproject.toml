@@ -7,6 +7,8 @@ name = "holostark"
 version = "0.1.0"
 description = "Streaming AI voice assistant with pluggable providers and an integrated display"
 readme = "README.md"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1",
