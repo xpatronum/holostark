@@ -44,7 +44,18 @@ The web interface and voice enrollment prompts are currently in Russian. The gui
 
 [HoloStar](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. When a harness reports a subagent launch, the screen switches to the launches list. A launch is a record of an event. It does not establish whether that agent is still running.
 
-`uv run holostark run` includes the screen. Use `uv run holostark run --board` to start on it or `--no-board` to disable it. The old `setup board`, `run board` and `service board` commands have been retired. The basic screen works without a database. For saved projects and agent status, [connect a HoloStar workspace and enable Codex web search](docs/holostark.md#web-search-and-board-access). The optional connector reads existing RethinkDB data through a separately deployed HoloStar API. [Manual backlog submission](docs/holostark.md#review-a-question-for-the-backlog) requires its own opt-in and a review in the console. See [screen integration](docs/holostark.md#native-screen) for display events and shortcuts.
+`uv run holostark run` includes the [screen](docs/holostark.md#native-screen). Use `--no-board` to disable it. The assistant and its display work without a database.
+
+### HoloStar workspace
+
+For projects, agent status, a task board and channel discussions, start the optional [RethinkDB container](docker-compose.rethinkdb.yaml) and open the [workspace](http://127.0.0.1:8097/#workspace) in the same voice console.
+
+```sh
+docker compose -f docker-compose.rethinkdb.yaml up -d --wait
+uv run --extra board holostark run --board --no-mic --config configs/rethinkdb.example.yaml
+```
+
+Remove `--no-mic` for voice input. If you already have a console configuration, copy just the [board section](configs/rethinkdb.example.yaml) into `configs/console.local.yaml` and omit `--config`. The [workspace guide](docs/workspace.md) covers storage, agent updates and the existing HoloStar API on port 8787. [Codex web search](docs/holostark.md#web-search-and-board-access) and [reviewed backlog submissions](docs/holostark.md#review-a-question-for-the-backlog) are independent settings.
 
 ## Choose features
 

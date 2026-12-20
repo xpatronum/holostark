@@ -1,0 +1,6 @@
+# Use this as a standalone console config or copy the board section into console.local.yaml.
+board:
+  type: rethinkdb
+  port: 28015
+  database: holostark
+  backlog: true  # Enable the separate reviewed "В бэклог" action in chat.

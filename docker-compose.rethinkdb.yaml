@@ -1,0 +1,17 @@
+services:
+  rethinkdb:
+    image: rethinkdb:2.4.4-bookworm-slim
+    command: ["rethinkdb", "--bind", "all", "--no-http-admin", "--directory", "/data/rethinkdb_data", "--cores", "2", "--cache-size", "128"]
+    ports:
+      - "127.0.0.1:${HOLOSTARK_RETHINKDB_PORT:-28015}:28015"
+    volumes:
+      - board_data:/data
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/28015"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  board_data:

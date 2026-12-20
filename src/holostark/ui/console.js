@@ -386,7 +386,8 @@ try {
   info=await r.json();
   if(display){
     display.shortcuts=new Map(Object.entries(info.shortcuts));
-    if(info.board)display.enableWorkspace(token,info.backlog);
+    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace)
+      .catch(()=>notice("Доска не загрузилась. Обновите страницу."));
   }
   // Wake detection and other server-only providers have no browser selector.
   for(const kind of ["text","speech","asr"])

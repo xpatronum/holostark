@@ -28,6 +28,7 @@
   <nav aria-label="Разделы">
     <a id="voiceNav" href="#voice" aria-current="page"><svg><use href="#wave"/></svg>Ассистент</a>
     <a id="boardNav" href="#board"><svg><use href="#monitor"/></svg>Экран<span id="badge" hidden></span></a>
+    <a id="projectsNav" href="#workspace" hidden><svg><use href="#network"/></svg>Доска</a>
     <a href="/profile"><svg><use href="#user"/></svg>Профиль</a>
   </nav>
   <div class="system"><i id="linkDot"></i><span id="linkState">Подключение</span><time id="clock"></time></div>
@@ -144,4 +145,6 @@
   <footer><a id="screenLink" href="#board"><svg><use href="#monitor"/></svg>Вывести на экран</a>
     <a href="/profile" id="profile">Голосовой профиль ↗</a></footer>
 </main>
+<template id="starTemplate">WORKSPACE_TEMPLATE</template>
+<section id="holostar" hidden aria-label="HoloStar"></section>
 </body></html>

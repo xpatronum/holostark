@@ -11,7 +11,7 @@ export class HoloStar {
     this.route();
   }
 
-  enableWorkspace(token,backlog) {
+  async enableWorkspace(token,backlog,native) {
     const $=this.get;
     this.workspace=new Workspace($,token);
     if(backlog)this.backlog=new Backlog($,token,this.workspace);
@@ -19,6 +19,14 @@ export class HoloStar {
     $("boardView").onclick=()=>this.select("workspace");
     $("agentsLabel").textContent="Запуски";
     this.select("workspace");
+    // An existing console process can still serve the compact view during an upgrade.
+    if(native!==undefined){
+      const {ProjectBoard}=await import("./holostar.js");
+      this.projects=new ProjectBoard($,token,native);
+      $("projectsNav").hidden=false;
+      if(!location.hash&&document.body.dataset.view==="board")history.replaceState(null,"","#workspace");
+    }
+    this.route();
   }
 
   reset() {
@@ -42,6 +50,7 @@ export class HoloStar {
 
   route() {
     const $=this.get;
+    this.projects?.route();
     const show=location.hash ? location.hash==="#board" : document.body.dataset.view==="board";
     $("display").hidden=!show;
     this.workspace?.show(show&&this.view==="workspace");
@@ -55,6 +64,11 @@ export class HoloStar {
   open(view) {
     if(view==="last")this.result=this.last||this.answer;
     if(this.workspace&&["workspace","tasks","roster"].includes(view)){
+      const tab=view==="tasks"?"tasks":view==="roster"?"agents":"board";
+      if(this.projects){
+        this.projects.navigate(tab,view==="workspace"?this.projects.run:"");
+        return;
+      }
       if(view!=="workspace")this.workspace.select(view==="tasks"?"tasks":"cards");
       this.select("workspace");
     }else if(view!=="screen")this.select(view==="agents"?"agents":"answer");

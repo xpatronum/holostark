@@ -1,0 +1,126 @@
+<link rel="stylesheet" href="/assets/holostar.css">
+<svg width="0" height="0" aria-hidden="true" class="symbols">
+<symbol id="sidebar-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+<symbol id="history-icon" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></symbol>
+<symbol id="star-icon" viewBox="0 0 24 24"><path d="m12 3 2.8 5.9 6.6 1-4.8 4.6 1.1 6.5-5.7-3.1L6.3 21l1.1-6.5-4.8-4.6 6.6-1z"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+<symbol id="tasks-icon" viewBox="0 0 24 24"><path d="M4 6l2 2 3-4m3 2h9M4 13l2 2 3-4m3 2h9M5 20h3m4 0h9"/></symbol>
+<symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 10h10M7 14h6"/></symbol>
+<symbol id="send" viewBox="0 0 24 24"><path d="M22 2 2 10l8 3 4 9zM10 13l12-11"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+<symbol id="command-icon" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+<symbol id="columns" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 7v9m4-9v5m4-5v7"/></symbol>
+<symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+<symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="expand-icon" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
+<symbol id="collapse" viewBox="0 0 24 24"><path d="M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6"/></symbol>
+<symbol id="orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="12" ry="3.5" transform="rotate(-35 12 12)"/></symbol>
+<symbol id="radio" viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4"/></symbol>
+<symbol id="group" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1m0-16a4 4 0 0 1 0 8m2 3a5 5 0 0 1 4 5"/></symbol>
+<symbol id="chip" viewBox="0 0 32 32"><path fill="none" stroke="currentColor" stroke-width="2.3" d="m16 3 11 6v14l-11 6-11-6V9zM5 9l11 7 11-7m-11 7v13M10 6l12 7v6"/><path fill="currentColor" d="m16 9 5 3-5 3-5-3z"/></symbol>
+<symbol id="prism" viewBox="0 0 32 32"><path fill="currentColor" fill-rule="evenodd" d="M16 2 31 27H1zm0 6L6 24h20zM16 13l5 8H11z"/></symbol>
+<symbol id="shield" viewBox="0 0 32 32"><path fill="currentColor" fill-rule="evenodd" d="m16 2 12 5v12L16 30 4 19V7zm0 3L7 9v8l9 9 9-9V9z"/><path fill="currentColor" d="m10 10 6 3 6-3v4l-6 3-6-3zm0 6 6 3 6-3v3l-6 4-6-4z"/></symbol>
+<symbol id="bolt" viewBox="0 0 32 32"><path fill="currentColor" d="M17 2 5 19h9l-2 11 15-18h-9l4-10z"/></symbol>
+</svg>
+<div id="shell">
+  <button id="shade" aria-label="Закрыть меню"></button>
+  <aside id="rail" aria-label="Рабочее пространство">
+    <div class="rail-head"><a href="#workspace" aria-label="HoloStar"><svg aria-hidden="true" viewBox="0 0 534 72" fill-rule="evenodd">
+        <path fill="#f4ffff" d="M2 6H18V28H44V6H60V66H44V42H18V66H2Z M101 5A32 31 0 1 1 101 67A32 31 0 1 1 101 5 M101 20A16 16 0 1 0 101 52A16 16 0 1 0 101 20 M142 6H158V51H197L188 66H142Z M227 5A32 31 0 1 1 227 67A32 31 0 1 1 227 5 M227 20A16 16 0 1 0 227 52A16 16 0 1 0 227 20"/>
+        <path fill="#82f4f1" d="M326 6L317 20H286Q281 20 281 25Q281 29 286 29H307Q326 29 326 47.5Q326 66 307 66H264L273 52H305Q310 52 310 47.5Q310 43 305 43H285Q265 43 265 24.5Q265 6 285 6Z M333 6H394V21H371V66H355V21H324Z M381 66L415 5H427L461 66H442L421 26L407 52H425L432 66Z M468 6H505Q529 6 529 26Q529 41 515 45L533 66H512L493 42V34H504Q513 34 513 27Q513 20 504 20H484V66H468Z"/>
+        </svg></a>
+      <button id="hideRail" aria-label="Свернуть меню"><svg class="icon" aria-hidden="true"><use href="#sidebar-icon"/></svg></button>
+    </div>
+    <button id="search"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg> Поиск <kbd>⌘ K</kbd></button>
+    <nav aria-label="Все проекты">
+      <a href="#workspace" data-tab="board"><svg class="icon" aria-hidden="true"><use href="#command-icon"/></svg> Обзор</a>
+      <a href="#workspace?tab=agents" data-tab="agents"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> Все агенты</a>
+      <a href="#workspace?tab=tasks" data-tab="tasks"><svg class="icon" aria-hidden="true"><use href="#tasks-icon"/></svg> Все задачи</a>
+      <a href="#workspace?tab=history" data-tab="history"><svg class="icon" aria-hidden="true"><use href="#history-icon"/></svg> История</a>
+    </nav>
+    <div id="projectList"></div>
+    <button id="addProject" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Добавить проект</button>
+    <a class="back" href="#voice"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg> К ассистенту</a>
+  </aside>
+  <div id="pane">
+    <header>
+      <button id="showRail" aria-label="Открыть меню"><svg class="icon" aria-hidden="true"><use href="#sidebar-icon"/></svg></button>
+      <div id="crumbs"></div>
+      <button id="quickSearch" aria-label="Поиск по доске"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg></button>
+      <button id="openTasks"><svg class="icon" aria-hidden="true"><use href="#tasks-icon"/></svg> Задачи <span id="total">0</span></button>
+      <button id="openHistory"><svg class="icon" aria-hidden="true"><use href="#history-icon"/></svg> История</button>
+      <span id="connection" role="status">Подключение</span>
+      <time id="time"></time>
+      <button id="stopMic" hidden aria-label="Выключить микрофон">Микрофон вкл.</button>
+      <button id="stopReply" hidden>Стоп</button>
+      <a href="#voice" class="exit" aria-label="Вернуться к ассистенту"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg> Ассистент</a>
+    </header>
+    <main>
+      <div id="warning" role="alert" hidden></div>
+      <div class="heading">
+        <h1 id="title">Обзор</h1>
+        <button id="star" aria-label="Добавить в избранное" hidden><svg class="icon" aria-hidden="true"><use href="#star-icon"/></svg></button>
+        <div class="actions">
+          <button id="newProject" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Проект</button>
+          <button id="newChannel" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Канал</button>
+          <button id="newTask" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Задача</button>
+        </div>
+      </div>
+      <div class="tabs">
+        <button data-tab="board"><svg class="icon" aria-hidden="true"><use href="#orbit"/></svg> Доска</button>
+        <button data-tab="tasks"><svg class="icon" aria-hidden="true"><use href="#columns"/></svg> Задачи</button>
+        <button data-tab="messages" hidden><svg class="icon" aria-hidden="true"><use href="#chat"/></svg> Обсуждение</button>
+        <div id="summary"></div>
+      </div>
+      <div class="context">
+        <button id="copy" hidden>Скопировать RUN</button>
+        <span id="readonly" hidden>Только чтение</span>
+        <a id="result" href="#board">Экран диалога ↗</a>
+      </div>
+      <div id="board">
+        <div class="pair">
+          <section class="panel" id="mapPanel">
+            <div class="panel-head"><svg class="icon" aria-hidden="true"><use href="#orbit"/></svg> <h2>Карта агентов</h2><span id="progress"></span>
+              <button id="expand" aria-label="Развернуть карту" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></button>
+            </div>
+            <div id="map">
+              <canvas id="space" aria-hidden="true"></canvas><div id="nodes"></div>
+              <div id="pager" hidden><button id="prev" aria-label="Назад">‹</button><span id="page"></span><button id="next" aria-label="Далее">›</button></div>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><svg class="icon" aria-hidden="true"><use href="#radio"/></svg> <h2>События</h2>
+              <button id="eventLog" aria-label="Открыть историю"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></button></div>
+            <div id="timeline"></div>
+          </section>
+        </div>
+      </div>
+      <section id="team">
+        <div class="team-head"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> <h2>Команда</h2><span id="size"></span>
+          <div class="switch"><button id="cards"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> Агенты</button><button id="lanes"><svg class="icon" aria-hidden="true"><use href="#columns"/></svg> Канбан</button></div>
+        </div>
+        <div id="members"></div>
+      </section>
+      <section id="tasks" hidden></section>
+      <section id="history" class="panel" hidden></section>
+      <section id="discussion" hidden>
+        <select id="channel" aria-label="Канал обсуждения"></select>
+        <div id="posts" role="log"></div>
+        <form id="compose">
+          <select id="recipient" aria-label="Получатель"></select>
+          <textarea id="message" required maxlength="4000" rows="2" placeholder="Сообщение в канал" aria-label="Сообщение"></textarea>
+          <button class="primary" aria-label="Отправить сообщение"><svg class="icon" aria-hidden="true"><use href="#send"/></svg> Отправить</button>
+        </form>
+        <p id="postStatus" role="status"></p>
+      </section>
+    </main>
+  </div>
+</div>
+<dialog id="sheet" aria-labelledby="caption">
+  <form id="editor">
+    <div class="sheet-head"><h2 id="caption"></h2><button type="button" id="close" aria-label="Закрыть">×</button></div>
+    <div id="fields"></div>
+    <p id="error" role="alert"></p>
+    <button id="save" class="primary">Сохранить</button>
+  </form>
+</dialog>

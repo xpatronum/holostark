@@ -161,3 +161,13 @@ footer a {gap:10px}
 #warm {font:13px "Segoe UI",system-ui,sans-serif;color:var(--soft);min-height:32px}
 #warm:hover {color:var(--ice)}
 #warm svg {width:16px}
+
+/* The full board keeps the conversation and the audio session mounted. */
+body.projects-open {overflow:hidden}
+body.projects-open > header,body.projects-open > main {visibility:hidden}
+body.projects-open #backlog[open] {visibility:visible}
+#holostar {position:fixed;inset:0;z-index:20;background:#121315}
+@media(max-width:460px) {
+  nav:has(#projectsNav:not([hidden])) a {font-size:13px}
+  nav:has(#projectsNav:not([hidden])) svg {display:none}
+}

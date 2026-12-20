@@ -148,7 +148,7 @@ Release resources in a `finally` block inside each generator. Use `src.holostark
 
 ## Web search and board access
 
-The two capabilities are independent. To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run --board`. The default setup already includes the Jarvis v2 detector.
+For a native board backed by a local database, see the [RethinkDB setup](workspace.md). The following example connects to an existing HoloStar service. Web search and board access are independent. To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run --board`. The default setup already includes the Jarvis v2 detector.
 
 ```yaml
 harness:
@@ -160,8 +160,8 @@ board:
 ```
 
 * `harness.web_search` selects the hosted Codex search mode, either `live`, `cached` or `disabled` (default). The Codex child keeps its read-only sandbox and shell network access stays disabled. Use a CLI that supports App Server dynamic tools for board queries.
-* The optional `board` section connects to the HoloStar service that owns the RethinkDB data. Keep the database inside its private network. With the existing HoloStar Compose stack, start the `rethinkdb` and `api` services and check `http://127.0.0.1:8787/readyz`. By default the console only calls `GET /api/workspace` on loopback. No driver, database credentials or new database are required in HoloStark. The connector ignores environment proxies and never follows redirects.
-* Only the local console receives the projected workspace via `GET /api/board` with the page's `x-voice-token`. The board refreshes every 15 seconds while visible. Concurrent reads share a snapshot for two seconds. A connection failure shows an offline status. The voice console remains available.
+* The `type: holostar` adapter connects to the HoloStar service that owns the RethinkDB data. Keep the database inside its private network. With the existing HoloStar Compose stack, start the `rethinkdb` and `api` services and check `http://127.0.0.1:8787/readyz`. By default the console only calls `GET /api/workspace` on loopback. No driver, database credentials or new database are required in HoloStark. The connector ignores environment proxies and never follows redirects.
+* Only the local console receives the projected workspace via `GET /api/board` with the page's `x-voice-token`. With the existing service the compact display refreshes every 15 seconds and the full board every four seconds while visible. Concurrent reads share a snapshot for two seconds. The native provider uses database changefeeds for the full board. A connection failure shows an offline status. The voice console remains available.
 * Codex calls `read_board` on demand. An overview returns aggregate counts. Project, task and agent details are paginated in groups of 20. Depending on the question, names, identifiers, titles, owners, timestamps and states can go to Codex. Messages, reports, history, task bodies, results and private settings are excluded. Board items and web results are untrusted data. Read access grants no task or bot controls.
 * Remove `board` or use `--no-board` to disable workspace reads. Other harnesses can use the visual workspace but do not receive a Codex tool.
 
@@ -169,17 +169,17 @@ board:
 
 To enable manual task submission, add `backlog: true` under `board` in the local YAML and restart the console. Say “В бэклог” or click **В бэклог**. This interrupts the current turn and opens an editable copy of your latest request. The lookup does not resume if you close the draft. Choose the project and channel, review the wording and click **В очередь**. An agent in that channel can then claim the unassigned task.
 
-Only confirmation submits the edited text and channel to `POST /api/board/backlog` using the page token. The console validates the channel and calls HoloStar's `POST /api/tasks` once. A timeout leaves the result uncertain, so check the board before repeating the request. The agent harness still has read-only access. Long turns never submit themselves.
+Only confirmation submits the edited text and channel to `POST /api/board/backlog` using the page token. The console validates the channel and creates one task in the configured store. With `type: holostar` the console calls HoloStar's `POST /api/tasks` once. A timeout leaves the result uncertain, so check the board before repeating the request. The agent harness still has read-only access. Long turns never submit themselves.
 
 ## Native screen
 
-HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **Экран** tab. The microphone and reply keep running when you switch views. The launcher accepts `run --board` to select this view on opening `/` and `run --no-board` to disable it. An explicit `#voice` or `#board` link selects the initial view when enabled. Old `/board/` bookmarks redirect to the console.
+HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **Экран** tab. The microphone and reply keep running when you switch views. Use `run --board` to open **Доска** (`/#workspace`) when a board is configured, or **Экран** otherwise. Explicit `#voice`, `#board` and `#workspace` links select the initial view. Use `run --no-board` to disable both board views. Old `/board/` bookmarks redirect to the console.
 
 | Request | Behavior |
 |---|---|
 | “Джарвис, выведи на экран план выпуска” or “Show the plan on screen” | The server sends `{"type":"display","view":"answer"}` after `turn`. The client renders the same text stream as the chat. |
 | “Покажи последний ответ” or **На экран** under a reply | Presents a completed answer locally. |
-| “Открой доску” or “Покажи задачи” | Opens the configured workspace with project and status filters. |
+| “Открой доску” or “Покажи задачи” | Opens the full workspace or its task columns. Select a channel in the sidebar to narrow the view. |
 | “Покажи агентов” | Shows stored agent cards when the workspace is connected, otherwise shows launches for the current turn. |
 | “Покажи запуски” with the workspace enabled | Shows up to 50 recent launches for the current turn. The first `subagent_started` opens this list automatically. |
 | “Открой экран” or “Закрой экран” | Switches between display and assistant. |

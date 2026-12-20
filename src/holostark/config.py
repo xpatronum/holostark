@@ -53,6 +53,13 @@ class BoardSettings(Settings):
     backlog: bool = False
 
 
+class RethinkSettings(Settings):
+    type: Literal["rethinkdb"]
+    port: int = Field(default=28015, ge=1, le=65535)
+    database: str = Field(default="holostark", pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,62}$")
+    backlog: bool = False
+
+
 class WakeWord(Settings):
     """Source of the checksum-pinned Jarvis v2 model, or a local copy of that file."""
 
@@ -131,7 +138,7 @@ class SpeechSettings(Settings):
 
 
 class ConsoleConfig(Settings):
-    board: BoardSettings | None = None
+    board: Annotated[BoardSettings | RethinkSettings, Field(discriminator="type")] | None = None
     voice: VoicePolicy = Field(default_factory=VoicePolicy)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
     history_turns: int = Field(default=6, ge=0, le=50)

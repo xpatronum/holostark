@@ -11,7 +11,7 @@ from src.harness.mask import IAgentHarness
 from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
 from .board import HoloStarReader, IBoardReader
-from .config import Codex, ConsoleConfig, Hermes, OpenAICompatible, load_config
+from .config import BoardSettings, Codex, ConsoleConfig, Hermes, OpenAICompatible, load_config
 from .errors import ProviderError
 from .launcher.models import JarvisModel
 from .mask import IRegistry, Provider
@@ -105,7 +105,7 @@ def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader |
 
     registry = Registry(speech_ready=lambda: Drama3Provider().available_by_default())
     config = config or load_config()
-    if board is None and config.board:
+    if board is None and isinstance(config.board, BoardSettings):
         board = HoloStarReader(config.board.port)
     _register_harness(registry, config, board)
     # Separate clients share only pre-rendered cues within this console process.
