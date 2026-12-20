@@ -3,6 +3,7 @@ from collections.abc import Callable
 from functools import partial
 from importlib import import_module
 import os
+from pathlib import Path
 import re
 
 from src.asr.mask import IRecognitionProvider, IWakeDetector
@@ -119,7 +120,18 @@ def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader |
     # An explicitly configured plugin takes precedence over the installed model.
     model = JarvisModel()
     wake = config.microphone.wake_word
-    if config.microphone.active and wake and model.path.is_file() and not registry.describe()["wake"]:
-        registry.add("wake", "jarvis-v2", "Jarvis v2",
-                     lambda: AudioCppWakeDetector(model.verified(), threshold=wake.threshold))
+    mic = config.microphone
+    if mic.active and not registry.describe()["wake"]:
+        if wake and model.path.is_file():
+            registry.add("wake", "jarvis-v2", "Jarvis v2",
+                         lambda: AudioCppWakeDetector(model.verified(), threshold=wake.threshold))
+        if micro := mic.micro_wake_word:
+            from src.asr.wakeword import MicroWakeDetector
+            path = Path(micro.model)
+            if not path.is_file():
+                raise ValueError("Missing microphone.micro_wake_word.model file")
+            registry.add("wake", "micro-wake-word", "microWakeWord",
+                         partial(MicroWakeDetector, path, threshold=micro.threshold))
+    if mic.active and mic.default_wake:
+        registry.prefer("wake", mic.default_wake)
     return registry

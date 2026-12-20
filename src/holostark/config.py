@@ -67,10 +67,19 @@ class WakeWord(Settings):
         return value
 
 
+class MicroWakeWord(Settings):
+    """A trusted local streamable TFLite model and adjacent JSON manifest."""
+
+    model: str
+    threshold: float | None = Field(default=None, gt=0, lt=1)
+
+
 class MicrophoneSettings(Settings):
     enabled: bool = True
     auto_setup: bool = True
     wake_word: WakeWord | None = Field(default_factory=WakeWord)
+    micro_wake_word: MicroWakeWord | None = None
+    default_wake: str | None = None
 
     @property
     def active(self) -> bool:
@@ -131,6 +140,7 @@ class SpeechSettings(Settings):
 
 
 class ConsoleConfig(Settings):
+    speaker_verification: bool = True
     board: BoardSettings | None = None
     voice: VoicePolicy = Field(default_factory=VoicePolicy)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
@@ -140,6 +150,24 @@ class ConsoleConfig(Settings):
     )
     microphone: MicrophoneSettings = Field(default_factory=MicrophoneSettings)
     llm: Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_follow_up(cls, value):
+        # Accept the previous local console schema without silently overriding
+        # an explicit voice policy.
+        if not isinstance(value, dict):
+            return value
+        value = value.copy()
+        voice = value.get("voice", {})
+        if "follow_up_seconds" in value:
+            if not isinstance(voice, dict) or "follow_up_seconds" in voice:
+                raise ValueError("specify follow_up_seconds once under voice")
+            value["voice"] = {**voice, "follow_up_seconds": value.pop("follow_up_seconds")}
+        elif value.get("speaker_verification") is False and isinstance(voice, dict):
+            # Never grant a three-minute unnamed window to every nearby voice by default.
+            value["voice"] = {"follow_up_seconds": 0, **voice}
+        return value
 
     @model_validator(mode="after")
     def check_pair(self):
@@ -156,10 +184,16 @@ class _Loader(yaml.SafeLoader):
         return result
 
 
+def default_config(root: Path) -> Path:
+    current = root / "configs/console.local.yaml"
+    legacy = root / "configs/local.yaml"
+    return legacy if not current.is_file() and legacy.is_file() else current
+
+
 def load_config(path: str | Path | None = None) -> ConsoleConfig:
     path = path or os.getenv("HOLOSTARK_CONFIG")
     if not path:
-        path = ROOT / "configs/console.local.yaml"
+        path = default_config(ROOT)
         if not path.is_file():
             return ConsoleConfig()
     path = Path(path).expanduser()
@@ -172,6 +206,9 @@ def load_config(path: str | Path | None = None) -> ConsoleConfig:
         wake = config.microphone.wake_word
         if wake and not wake.source.startswith("hf://"):
             wake.source = str((path.parent / Path(wake.source).expanduser()).resolve())
+        micro = config.microphone.micro_wake_word
+        if micro:
+            micro.model = str((path.parent / Path(micro.model).expanduser()).resolve())
         return config
     except ValidationError as exc:
         # Never echo the source YAML, credentials or arbitrary endpoint parameters.

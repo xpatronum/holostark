@@ -1,0 +1,17 @@
+[Unit]
+Description=HoloStark streaming TTS with Fish Audio Drama 3 and audio.cpp
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_ROOT@
+Environment="HOLOSTARK_HOME=@HOME@"
+ExecStart=":@PYTHON@" -m src.holostark run tts
+KillMode=mixed
+TimeoutStopSec=45
+NoNewPrivileges=true
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

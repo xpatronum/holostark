@@ -14,7 +14,9 @@ uv run holostark run
 
 The first launch prepares the microphone, builds audio.cpp on CPU and downloads GigaAM, WeSpeaker, Silero VAD and [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf). Subsequent launches reuse the local files. Open the [voice profile](http://127.0.0.1:8097/profile) and enroll your voice. Microphone capture starts only when you turn it on.
 
-Jarvis v2 is for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To skip it, set `microphone: {wake_word: null}` in [`configs/console.local.yaml`](docs/live-voice.md#microphone-settings) before launch. Use `--no-mic` for a keyboard-only start. Voice Lab for speech output is a separate [optional feature](#choose-features).
+Jarvis v2 is for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To skip it, set `microphone: {wake_word: null}` in [`configs/console.local.yaml`](docs/live-voice.md#microphone-settings) before launch. Use `--no-mic` for a keyboard-only start. For speech output, choose the [standalone Drama 3 server](docs/drama3.md#standalone-speech-server) or Voice Lab.
+
+Have a local microWakeWord model? [Compare both detectors](docs/live-voice.md#compare-wake-detectors) on the same microphone input before enrollment. Select a detector for your next conversation without changing the assistant or voice.
 
 ## Start with the keyboard
 
@@ -59,6 +61,8 @@ For a smaller install, choose individual features below. `doctor --json` reports
 
 | Feature | Setup command | What it adds |
 |---|---|---|
+| [Standalone speech](docs/drama3.md#standalone-speech-server) | `uv run holostark setup tts` | Installs the native Drama 3 server and weights. Run it with `uv run holostark run tts`. |
+| [microWakeWord](docs/live-voice.md#compare-wake-detectors) | `uv run holostark setup wake` | Installs the optional TFLite dependencies. Supply your own model. |
 | [Voice Lab](docs/drama3.md) | `uv run holostark setup lab` | Builds the audio.cpp server and downloads 22.9 GiB of Drama 3 weights. Supply a reference WAV and transcript before starting. |
 | [Microphone](docs/live-voice.md) | `uv run holostark setup mic` | Optional preinstallation of the dependencies and weights that `run` prepares automatically. |
 | [Windows playback capture](docs/live-voice.md#choose-a-capture-mode) | `uv run holostark setup capture` | Adds WASAPI capture on Windows or WSL. Echo cancellation also needs SpeexDSP. |

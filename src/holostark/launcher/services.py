@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from .platform import PROJECT, ROOT
 
 TEMPLATES = {
+    "tts": "configs/tts/holostark-tts.service.in",
     "lab": "configs/tts/holostark-drama3.service.in",
 }
 

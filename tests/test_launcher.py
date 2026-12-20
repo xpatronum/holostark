@@ -184,3 +184,15 @@ def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view):
     assert command[command.index("--port") + 1] == "8097"
     assert cli.os.environ["HOLOSTARK_DISPLAY"] == view
     assert "board" not in cli.FEATURES and "board" not in cli.services.TEMPLATES
+
+
+def test_native_speech_child_inherits_cuda_selection(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(cli.os, "chdir", Mock())
+    monkeypatch.setattr(cli.os, "execv", Mock())
+    monkeypatch.setattr(cli.os, "environ", {"CUDA_VISIBLE_DEVICES": "1"})
+    path = tmp_path / "configs/drama3.local.yaml"
+    path.parent.mkdir()
+    path.write_text("autostart: true")
+    cli._run(cli._parser().parse_args(["run", "--no-mic"]), platform.Host("linux", "x86_64"))
+    assert cli.os.environ["CUDA_VISIBLE_DEVICES"] == "1"

@@ -21,6 +21,8 @@ class Detection:
 class IWakeDetector(abc.ABC):
     """Local keyword spotting on mono float32 at 16 kHz. A hit never authenticates a speaker."""
 
+    prefix_samples = 28000  # 1.75 s at 16 kHz, including VAD preroll.
+
     @abc.abstractmethod
     def reset(self) -> None:
         """Start a new utterance, discarding any unfinished one."""
@@ -36,6 +38,29 @@ class IWakeDetector(abc.ABC):
     @abc.abstractmethod
     def close(self) -> None:
         """Release the stream."""
+
+
+@dataclass(frozen=True)
+class WakeMatch:
+    score: float
+    threshold: float
+    offset: int = 0  # Samples to skip before decoding a late address.
+
+    @property
+    def detected(self) -> bool:
+        return self.score >= self.threshold
+
+
+class IWakeLocator(IWakeDetector):
+    """Optional localization for detectors that can separate an opening from playback."""
+
+    threshold: float
+    match: WakeMatch
+    echo_cancelled: bool = False
+
+    @abc.abstractmethod
+    def locate(self, audio: Samples, *, echo_cancelled: bool = False) -> WakeMatch:
+        """Return the raw score, the effective cutoff and the audio start to decode."""
 
 
 class IRecognitionProvider(abc.ABC):

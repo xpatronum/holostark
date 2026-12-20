@@ -42,6 +42,23 @@ per recording. Replace the sample text with an exact transcript of your audio.
   console's environment. Otherwise the console uses the first ID in its own
   `DRAMA3_REFERENCES` variable or falls back to `0011`.
 
+### Standalone speech server
+
+To serve the reference above directly through audio.cpp without the Voice Lab interface, run these commands from the checkout. The first command builds the native server and downloads the weights.
+
+```sh
+uv run holostark setup tts
+uv run holostark run tts
+```
+
+Leave this terminal open and run `uv run holostark run` in another terminal. The native endpoint defaults to `http://127.0.0.1:18095/v1`. Run only one server on that port. You can instead install the standalone service on Linux or WSL with systemd.
+
+```sh
+uv run holostark service tts
+systemctl --user daemon-reload
+systemctl --user enable --now holostark-tts.service
+```
+
 ### Start speech with the console
 
 Once you have an audio.cpp server binary, weights and the reference above, create the local file `configs/drama3.local.yaml` under the workspace root. It is ignored by Git.
@@ -53,7 +70,7 @@ autostart: true
 # adapter: data/voice/adapter
 ```
 
-Run `uv run holostark run` and open the [console](http://127.0.0.1:8097/). Select **Drama 3** in the speech menu and click **Прогреть голос** before the first reply. This also works with keyboard input and no microphone. The model loads on first use. A local server started by the console stops when the console exits.
+Run `uv run holostark run` and open the [console](http://127.0.0.1:8097/). Select **Drama 3** in the speech menu. The console automatically warms the built-in local voice in the background. The first reply can still take longer if warmup is in progress. To disable automatic warmup and cue preloading, set `speech.preload_cues: false` in the console YAML. For manual warmup click **Прогреть голос**. This also works with keyboard input and no microphone. A local server started by the console stops when the console exits.
 
 The default native address is `http://127.0.0.1:18095/v1`. When using Voice Lab as well, start it first so the console can reuse its server. Setting `HOLOSTARK_DRAMA3_BASE_URL` selects an external server and skips autostart. Absent the local file, autostart is off. Check `uv run holostark doctor` for the configured mode, binary and weights.
 

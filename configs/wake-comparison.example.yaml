@@ -1,0 +1,21 @@
+# Copy this file to configs/console.local.yaml. Supply your own trusted TFLite
+# file and its JSON manifest under .models/wakeword. Model paths are relative
+# to this YAML. The local comparison works before speaker enrollment.
+microphone:
+  enabled: true
+  auto_setup: true
+  default_wake: jarvis-v2
+  wake_word:
+    source: hf://justatom/holostark-jarvis-v2-gguf
+    threshold: 0.94
+  micro_wake_word:
+    model: ../.models/wakeword/ru_jarvis.tflite
+    # Leave threshold unset to use the manifest's adaptive thresholds.
+
+# With verification off, anyone nearby can issue requests to the assistant.
+speaker_verification: true
+voice:
+  follow_up_seconds: 15
+harness:
+  type: codex
+  web_search: disabled

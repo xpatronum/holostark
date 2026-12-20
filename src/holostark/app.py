@@ -19,6 +19,7 @@ from src.asr.capture import endpoints, packets, windows_command
 from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
+from src.holostark.comparison import install_comparison
 from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
@@ -28,6 +29,7 @@ from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
 from src.holostark.mask import IDisplay, IEventSink, IRegistry
 from src.holostark.transport import install_dialogue
+from src.holostark.warmup import VoiceWarmup
 from src.tts.mask import ISpeechProvider
 
 UI = PROJECT / "src/asr/live_ui"
@@ -37,7 +39,8 @@ LIMITS = {"enroll": 25, "listen": 120, "noise": 20}
 log = logging.getLogger("uvicorn.error")
 
 
-async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
+async def _prepare_cues(registry: IRegistry, settings: SpeechSettings,
+                        warmup: VoiceWarmup | None = None) -> None:
     phrases = tuple(p for p in (settings.web_reply, settings.board_reply, settings.waiting_reply) if p)
     if not phrases:
         return
@@ -49,6 +52,8 @@ async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
             provider = registry.create("speech", key)
             if isinstance(provider, ISpeechProvider):
                 await provider.prepare(phrases)
+                if warmup:
+                    warmup.prepared(provider)
     except Exception as exc:
         log.warning("Could not preload local voice cues (%s)", type(exc).__name__)
 
@@ -61,7 +66,6 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     token = secrets.token_urlsafe(32)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     busy = asyncio.Lock()
-    warming = asyncio.Lock()
     path = profile_path or OUTPUT / "profile.json"
 
     @asynccontextmanager
@@ -78,31 +82,33 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                 app.state.backlog = HoloStarBacklog(config.board.port, board)
                 app.state.display_factory = BacklogScreen
         app.state.providers = providers or build_registry(config, board=board)
-        # Only server configuration can choose the detector. Create it on the mic worker.
+        # Expose registered IDs only. Native sessions belong to the microphone worker.
         app.state.wake_factory = (partial(app.state.providers.create, "wake")
                                   if app.state.providers.describe().get("wake") else None)
         app.state.history_turns = config.history_turns
         app.state.speech_settings = config.speech
         app.state.voice = config.voice
+        verify = app.state.speaker_verification = config.speaker_verification
         enable_mic = os.getenv("HOLOSTARK_MIC", "auto") != "off" and (
             config.microphone.enabled and (
-                profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file()
+                not verify or profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file()
             )
         )
         if enable_mic and profile_factory is None:
             try:
-                import torch
-                # Both optional native extensions must load before advertising microphone support.
                 import onnxruntime  # noqa: F401
-                import torchaudio  # noqa: F401
-                torch.set_num_threads(2)
+                if verify:
+                    import torch
+                    import torchaudio  # noqa: F401
+                    torch.set_num_threads(2)
             except (ImportError, OSError):
                 log.warning("Microphone dependencies unavailable. Starting in text mode.")
                 enable_mic = False
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice") as executor:
             app.state.executor = executor
             app.state.profile = None
-            if enable_mic:
+            app.state.microphone = enable_mic
+            if enable_mic and verify:
                 app.state.profile = profile_factory(path) if profile_factory else VoiceProfile(path, policy=config.voice)
             command = windows_command() if native and enable_mic else None
             app.state.devices = await asyncio.to_thread(endpoints, command)
@@ -113,15 +119,14 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             else:
                 runtime = nullcontext()
             async with runtime:
-                preload = None
-                if native and providers is None and config.speech.preload_cues:
-                    preload = asyncio.create_task(_prepare_cues(app.state.providers, config.speech))
+                warmup = app.state.warmup = VoiceWarmup()
+                warmup.enabled = warmup.enabled and config.speech.preload_cues
+                if native and providers is None and warmup.enabled:
+                    warmup.task = asyncio.create_task(_prepare_cues(app.state.providers, config.speech, warmup))
                 try:
                     yield
                 finally:
-                    if preload:
-                        preload.cancel()
-                        await asyncio.gather(preload, return_exceptions=True)
+                    await warmup.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -147,6 +152,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         return reply
 
     install_dialogue(app, token, valid, busy, packets, Listener, LIMITS["listen"], events)
+    install_comparison(app, token, valid, busy)
 
     @app.get("/board/")
     def display_link():
@@ -163,7 +169,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @app.get("/assets/{name}")
     def asset(name: str):
-        if name in {"console.js", "console.css", "reactor.js", "mark.svg", "capture.js",
+        if name in {"comparison.js", "console.js", "console.css", "reactor.js", "mark.svg", "capture.js",
                     "display.js", "display.css", "workspace.js"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
@@ -176,8 +182,11 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     def status():
         registry: IRegistry = app.state.providers
         catalog = registry.describe()
-        return dict(profile=app.state.profile.status() if app.state.profile else None,
-                    devices=app.state.devices,
+        wake = catalog.get("wake", {})
+        return dict(microphone=app.state.microphone, speaker_verification=app.state.speaker_verification,
+                    wake_detectors=wake, default_wake=next(iter(wake), None),
+                    profile=app.state.profile.status() if app.state.profile else None,
+                    devices=app.state.devices, voice_warmup=app.state.warmup.status,
                     phrases=PHRASES, limits=LIMITS, busy=busy.locked(),
                     providers=catalog, default_speech=registry.default_speech(),
                     follow_up_seconds=app.state.voice.follow_up_seconds,
@@ -212,20 +221,18 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @app.post("/api/warmup")
     async def warmup(speech: str | None = None):
-        if warming.locked():
-            return JSONResponse({"error": "Прогрев уже идёт."}, 409)
-        async with warming:
-            start = time.monotonic()
-            try:
-                provider = app.state.providers.create("speech", speech)
-                async with asyncio.timeout(90):
-                    async for _ in provider.stream("Готов к работе, сэр."):
-                        pass
-                return {"ms": round((time.monotonic() - start) * 1000)}
-            except ProviderError as exc:
-                return JSONResponse({"error": str(exc)}, 503)
-            except TimeoutError:
-                return JSONResponse({"error": "Прогрев занял больше 90 секунд."}, 504)
+        controller = app.state.warmup
+        if controller.busy or controller.playing:
+            return JSONResponse({"error": "Голос уже занят."}, 409)
+        start = time.monotonic()
+        try:
+            provider = app.state.providers.create("speech", speech)
+            await controller.run(provider)
+            return {"ms": round((time.monotonic() - start) * 1000)}
+        except ProviderError as exc:
+            return JSONResponse({"error": str(exc)}, 503)
+        except TimeoutError:
+            return JSONResponse({"error": "Прогрев занял больше 90 секунд."}, 504)
 
     @app.post("/api/profile")
     async def settings(request: Request):

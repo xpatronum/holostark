@@ -57,6 +57,33 @@ microphone:
 
 Jarvis v2 contains converted [openWakeWord](https://github.com/dscripka/openWakeWord#license) components. The weights are licensed for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To avoid downloading them, disable the bundled model before the first launch.
 
+## Compare wake detectors
+
+Jarvis v2 is the default. To compare it with microWakeWord, copy [wake-comparison.example.yaml](../configs/wake-comparison.example.yaml) to `configs/console.local.yaml` or merge its microphone settings into your existing file. Supply a trusted streaming TFLite model at `microphone.micro_wake_word.model`. Relative paths resolve from the YAML file. For example, `../.models/wakeword/ru_jarvis.tflite` can read settings from an adjacent `ru_jarvis.json`. Personal model weights are excluded from the repository.
+
+Leave `microphone.micro_wake_word.threshold` unset to use the manifest's adaptive thresholds. An explicit number between 0 and 1 overrides all three cutoffs. Set `microphone.default_wake` to `jarvis-v2` or `micro-wake-word` to choose the initial detector. The browser remembers an explicit selection when that detector remains available.
+
+Automatic microphone setup includes the extra dependencies when microWakeWord is configured. To install just those dependencies manually, run `uv run holostark setup wake`. Then restart the console.
+
+1. Choose **Источник** (source) and open **Сравнить** (compare) above the reactor. Switch off the conversation microphone if prompted. Enrollment is optional for this test.
+2. Select **С именем**, click **Начать попытку** and wait for the on-screen prompt. Say “Джарвис, ты здесь?” once. Repeat with different tones and distances.
+3. Switch to **Без имени** and say a similar phrase such as “Проверь сервис”. Compare detections on named trials and false triggers on unnamed trials. Cancelled or incomplete trials leave the totals unchanged.
+4. Use **Сбросить** to reset the totals or **Выбрать** to choose a detector. Close the dialog and turn the conversation microphone on manually.
+
+Every detector receives the same utterance in memory. The test stores no recording, skips voice verification and transcription, and never invokes the assistant. The results describe acoustic detection only. The full console can also recognize a name from the transcript.
+
+## Use the console without a voice profile
+
+Speaker verification is on by default. To skip enrollment in a private environment, set top-level `speaker_verification: false`. By default this requires the name on each new request. To allow follow-ups for 15 seconds after each voice reply, explicitly opt in with both settings below.
+
+```yaml
+speaker_verification: false
+voice:
+  follow_up_seconds: 15
+```
+
+**Any nearby speaker or media playback can then send requests.** An initial request still needs a wake name. During the window, even speech without the name can reach the assistant. Keep the microphone off around sensitive conversations and do not give an unverified session access to sensitive actions.
+
 ## Start the console
 
 Stop any keyboard-only server first. Start the console without `--no-mic` and leave `HOLOSTARK_MIC` unset.
@@ -77,7 +104,7 @@ Once the server is ready, check its status.
 curl -fsS http://127.0.0.1:8097/api/status
 ```
 
-If `profile` is `null`, check the WeSpeaker model path and the Python dependencies. Use `tmux capture-pane -pt jarvis-live` to inspect the log and `tmux send-keys -t jarvis-live C-c` to stop the server.
+With verification disabled, `profile` is normally `null`. If verification is enabled and `profile` is `null`, check the WeSpeaker model path and the Python dependencies. Use `tmux capture-pane -pt jarvis-live` to inspect the log and `tmux send-keys -t jarvis-live C-c` to stop the server.
 
 ## Enroll your voice
 
@@ -100,11 +127,11 @@ Listening lasts up to two minutes or until the wake word and speaker checks pass
 
 ## How recognition works
 
-In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. The listener buffers at most 405 frames of 32 ms per utterance in memory. WeSpeaker verifies each completed utterance before GigaAM v4 RNN-T Q8_0 transcribes it on the CPU through audio.cpp. This order adds recognition time after the end of speech.
+In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. The listener buffers at most 405 frames of 32 ms per utterance in memory. With verification enabled, WeSpeaker verifies each completed utterance before GigaAM v4 RNN-T Q8_0 transcribes it on the CPU through audio.cpp. This order adds recognition time after the end of speech.
 
-The console silently drops rejected phrases, including follow-ups and stop commands. The profile page can show diagnostic similarity scores. Noise tests never invoke recognition. Only explicit enrollment can transcribe a prompt before a profile exists.
+The console silently drops rejected phrases, including follow-ups and stop commands. The profile page can show diagnostic similarity scores. Noise tests never invoke recognition. In verified mode only explicit enrollment can transcribe a prompt before a profile exists.
 
-When enabled, Jarvis v2 processes up to the first 1.75 seconds of each utterance, including audio buffered before VAD fired. It uses the same audio.cpp CPU library as GigaAM. The default detection threshold is 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. Outside enrollment, the server verifies the speaker before transcription. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. An unrelated phrase cannot trigger a command on the strength of a detector hit alone.
+When enabled, Jarvis v2 processes up to the first 1.75 seconds of each utterance, including audio buffered before VAD fired. It uses the same audio.cpp CPU library as GigaAM. The default detection threshold is 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. When enabled, verification precedes transcription outside enrollment. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. In verified mode an unrelated phrase cannot trigger a command on the strength of a detector hit alone.
 
 WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. Automatic thresholds depend on trimmed speech duration and whether a conversation is active. A manual threshold overrides both adjustments. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
 
@@ -112,13 +139,13 @@ Developers can replace the recognizer or speaker profile through [`IRecognitionP
 
 ## Continue without repeating the name
 
-In the main console, enable the microphone and say “Jarvis” or “Jarvis, check the connection”. An isolated name opens a 180-second window. As the first turn in a new conversation it gets “Слушаю, сэр.” Later, after the window closes, an isolated name gets “Слушаю.” With speech off, the reply appears as text only. This exchange skips the agent and stays out of its history. Configure these phrases with `speech.wake_reply` and `speech.repeat_wake_reply`. The timer restarts after each accepted voice request and when the server finishes streaming its answer. During the window, a verified utterance can reach the selected provider without a wake word. This includes background speech if it matches the profile. The microphone stays on until you mute, disconnect or leave the console. When the timer expires, say the name again.
+In the main console, enable the microphone and say “Jarvis” or “Jarvis, check the connection”. An isolated name starts a conversation. The default follow-up window is 180 seconds with speaker verification or zero without it. As the first turn in a new conversation it gets “Слушаю, сэр.” Later, after the window closes, an isolated name gets “Слушаю.” With speech off, the reply appears as text only. This exchange skips the agent and stays out of its history. Configure these phrases with `speech.wake_reply` and `speech.repeat_wake_reply`. The browser starts the timer after the last audio block plays or immediately when a text-only reply finishes. During the window, an accepted utterance can reach the selected provider without a wake word. With verification enabled, each follow-up must match the profile. The microphone stays on until you mute, disconnect or leave the console. When the timer expires, say the name again.
 
-During the window, say just the name, “Подожди” or “Остановись” to interrupt silently and keep listening. A new question also replaces the current answer. “Стоп, а почему так?” is a question. These shortcuts require the same speaker verification as other commands.
+During the window, say just the name, “Подожди” or “Остановись” to interrupt silently and keep listening. A new question also replaces the current answer. “Стоп, а почему так?” is a question. With the microphone on, say “Стоп” on its own to interrupt generation or queued audio, even for a typed question. The configured speaker check also applies to interruptions.
 
 Say “stop” or “стоп” during the window, use the interrupt button, start a new conversation or mute to close the window. Verification failures do not prolong it. Typed input cannot open a window. Reconnecting starts with no active window. The two-minute profile check on `/profile` is independent.
 
-Configure the `voice` section of your existing console YAML. Defaults are shown below. Setting `follow_up_seconds` to 0 restores a wake word per command and the two-minute microphone timer. The profile slider sets a fixed similarity threshold. Choose **Auto** to use the duration bands again.
+Configure the `voice` section of your existing console YAML. Verified defaults are shown below. Setting `follow_up_seconds` to 0 requires a wake word per request. In verified mode this also restores the two-minute microphone timer. The profile slider sets a fixed similarity threshold. Choose **Auto** to use the duration bands again.
 
 ```yaml
 voice:

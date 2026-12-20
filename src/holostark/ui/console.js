@@ -1,4 +1,5 @@
 import {reactor} from "./reactor.js";
+import {setupComparison} from "./comparison.js";
 import {capture} from "./capture.js";
 import {HoloStar} from "./display.js";
 
@@ -7,6 +8,21 @@ const token=document.querySelector("meta[name=voice-token]").content;
 const pulse=reactor($("reactor"));
 let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first;
 let switching, stopping=false, capabilities={};
+let autoWarm, warmTimer;
+function trackWarmup(socket,state){
+  if(socket!==ws)return;
+  clearTimeout(warmTimer);
+  autoWarm=state;
+  update();
+  if(state==="warming"||state==="ready"){
+    warmTimer=setTimeout(async()=>{
+      try{
+        const r=await fetch("/api/status");
+        trackWarmup(socket,r.ok?(await r.json()).voice_warmup:"idle");
+      }catch{trackWarmup(socket,"idle")}
+    },state==="warming"?1200:540000);
+  }
+}
 const settings=["source","asr","text","speech"];
 const send=data=>ws.send(JSON.stringify(data));
 const seconds=ms=>(ms/1000).toFixed(2).replace(".",",")+" с";
@@ -32,7 +48,13 @@ const speechSelection=new ProviderSelection($("speech"),"holostark.speech");
 // The old GigaAM default was not an explicit choice of wake mode.
 const asrSelection=new ProviderSelection($("asr"),"holostark.asr.v2");
 
+const wakeSelection=new ProviderSelection($("wake"),"holostark.wake");
+const hasMicrophone=()=>info?.microphone??!!info?.profile;
+const canListen=()=>hasMicrophone()&&(info.speaker_verification===false||info.profile?.ready);
+let micId=0;
 class MicrophoneSession {
+  id=++micId;
+  abort=new AbortController();
   ready=false;
   dialogueUntil=0;
   start(seconds) {
@@ -48,7 +70,7 @@ class MicrophoneSession {
     const now=Date.now(), active=this.dialogueUntil>now;
     const until=active?this.dialogueUntil:this.listenUntil;
     const mode=$("mic-mode"), timer=$("mic-timer");
-    const label=active?"Можно без имени":"Жду «Джарвис»";
+    const label=active?"Можно без имени":replying||player.sources.size?"Скажите «Стоп», чтобы прервать":"Жду «Джарвис»";
     if(mode.textContent!==label)mode.textContent=label;
     timer.hidden=until===null;
     if(timer.hidden)return;
@@ -77,7 +99,7 @@ class Player {
     const node=this.ctx.createBufferSource();
     node.buffer=buffer;
     node.connect(this.ctx.destination);
-    node.onended=()=>{this.sources.delete(node);update()};
+    node.onended=()=>{this.sources.delete(node);confirmPlayback();update()};
     this.sources.add(node);
     const now=this.ctx.currentTime;
     this.next=Math.max(this.next, now+(this.next<=now ? .105 : 0));
@@ -92,6 +114,12 @@ class Player {
   }
 }
 const player=new Player();
+let playbackId=null;
+function confirmPlayback(){
+  if(!playbackId||replying||player.sources.size||ws?.readyState!==WebSocket.OPEN)return;
+  send({type:"played",playback_id:playbackId});
+  playbackId=null;
+}
 const display=document.body.dataset.view==="off" ? null : new HoloStar($);
 
 function notice(message="") {
@@ -121,20 +149,24 @@ function update() {
   $("mic-status").hidden=!mic?.ready;
   if(mic?.ready)mic.render();
   else $("guide").textContent=playing?"Можно прервать ответ":busy?"Готовлю ответ":
-    !info?.profile?"Доступен ввод с клавиатуры":!info.profile.ready?
+    !hasMicrophone()?"Доступен ввод с клавиатуры":!canListen()?
     "Для голосового ввода запишите три фразы в профиле":"Начните фразу со слова «Джарвис»";
   $("listen").classList.toggle("recording",!!mic);
   $("listen").querySelector("span").textContent=mic?"Выключить микрофон":
-    !info?.profile?"Микрофон недоступен":info.profile.ready?"Включить микрофон":"Настроить микрофон";
+    !hasMicrophone()?"Микрофон недоступен":canListen()?"Включить микрофон":"Настроить микрофон";
   $("listen").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
-  $("listen").disabled=!mic&&(!info?.profile||pending||!!switching);
+  $("listen").disabled=!mic&&(!hasMicrophone()||pending||!!switching);
+  $("wake").disabled=!!mic||busy||stopping||!!switching;
+  $("compare").disabled=busy||stopping||!!switching;
   $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
-  $("warm").disabled=warming;
-  $("warm").lastChild.textContent=warming?"Идёт прогрев…":"Прогреть голос";
+  const localWarm=$("speech").value==="drama3"?autoWarm:null;
+  $("warm").disabled=warming||localWarm==="warming";
+  $("warm").lastChild.textContent=$("warm").disabled?"Идёт прогрев…":
+    localWarm==="ready"?"Голос прогрет":"Прогреть голос";
   $("interrupt").hidden=!busy;
   $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending||!!switching;
   for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
-    (!info?.profile&&["source","asr"].includes(key));
+    (!hasMicrophone()&&["source","asr"].includes(key));
   $("clear").disabled=!info;
   $("privacy").textContent=$("text").value==="codex"?
     "Codex получает текст и контекст."+
@@ -145,6 +177,7 @@ function update() {
     $("text").value==="direct"?
     "Запрос и контекст идут напрямую на настроенный сервер модели. Инструменты отключены.":
     "Текст и контекст отправляются выбранному провайдеру.";
+  if(info?.speaker_verification===false&&hasMicrophone())$("privacy").textContent+=" Доступен любой голос.";
   if(mic?.ready&&mic.listenUntil===null)$("privacy").textContent+=" Микрофон работает до ручного отключения.";
 }
 function scroll(){ $("thread").scrollTop=$("thread").scrollHeight }
@@ -158,7 +191,7 @@ function bubble(role,text) {
   scroll(); return row;
 }
 function stopReply(){
-  player.stop();replying=pending=false;
+  playbackId=null;player.stop();replying=pending=false;
   response?.classList.remove("streaming");
   if(response&&!response.textContent)response.remove();
   response=null;update();
@@ -174,23 +207,48 @@ function cancel(){
 }
 function micOff(){
   const session=mic;mic=null;
-  session?.close?.();
+  clearTimeout(session?.retry);
+  clearTimeout(session?.stable);
+  session?.abort.abort();
   $("level").textContent="ВХОД  — дБ";update();
 }
 function mute(){
-  if(mic && ws?.readyState===1)send({type:"mute"});
+  if(mic?.sent&&ws?.readyState===1)send({type:"mute",mic_id:mic.id});
   micOff();
 }
+function recoverMic(session,reason){
+  if(session!==mic||session.retry)return;
+  const delay=[1,2,4,8,16][session.attempt];
+  mute();
+  if(!delay||!canListen()||$("wake-dialog").open){
+    notice(reason+" Микрофон выключен. Включите его вручную.");
+    return;
+  }
+  const waiting=mic=new MicrophoneSession();
+  waiting.retry=setTimeout(()=>{
+    if(mic!==waiting)return;
+    if($("wake-dialog").open)micOff();
+    else startMic(session.attempt+1);
+  },delay*1000);
+  notice(reason+" Повтор через "+delay+" с.");
+  update();
+}
 function handle(e){
+  if(e.mic_id!=null&&e.mic_id!==mic?.id)return;
   if(e.remote_status)remoteStop(e.remote_status);
   else if(stopping&&["turn","cancelled","error"].includes(e.type))remoteStop();
   if(e.type==="turn"){
     rejecting=false;stopReply();notice();replying=true;first=null;
     $("timing").textContent="Жду ответ…";update();
     bubble("user",e.text);response=bubble("assistant streaming","");
-  } else if(e.type==="cancelled"){mic?.followUp(e.follow_up_seconds??0);rejecting=false;stopReply();$("timing").textContent=""}
+  } else if(e.type==="interrupt"){interrupt()}
+  else if(e.type==="cancelled"){mic?.followUp(e.follow_up_seconds??0);rejecting=false;stopReply();$("timing").textContent=""}
   else if(e.type==="error"){stopReply();notice(e.message);$("timing").textContent=""}
-  else if(e.type==="notice")notice(e.message);
+  else if(e.type==="notice"){
+    if(mic)mic.failure=e.message;
+    if(e.reset_follow_up)mic?.followUp(0);
+    notice(e.message);
+  }
   else if(e.type==="provider"){
     if(e.message&&switching)$(switching.key).value=switching.previous;
     if(e.kind)$(e.kind).dataset.selected=e.key;
@@ -198,21 +256,32 @@ function handle(e){
     if(e.kind==="asr")asrSelection.remember(e.key);
     switching=null;notice(e.message);
   }
-  else if(e.type==="muted")micOff();
-  else if(e.type==="listening")mic?.start(e.seconds);
+  else if(e.type==="muted"&&mic){
+    mic.sent=false;
+    if(e.retryable)recoverMic(mic,mic.failure||"Поток микрофона прерван.");
+    else micOff();
+  }
+  else if(e.type==="listening"&&mic){
+    const session=mic;
+    session.start(e.seconds);
+    if(session.attempt){
+      session.stable=setTimeout(()=>{session.attempt=0},30000);
+      notice();
+    }
+  }
   else if(e.type==="follow_up")mic?.followUp(e.seconds);
   else if(e.type==="meter" && mic){
     pulse((e.db+65)/50);
     $("level").textContent="ВХОД  "+Math.round(e.db)+" дБ";
     return;
   } else if(e.type==="result"){
-    if(!mic?.ready||!e.matched)return;
-    $("similarity").textContent="СХОДСТВО  "+(e.score==null?"—":e.score.toFixed(3));
+    if(!mic?.ready||(info.speaker_verification!==false&&!e.matched))return;
+    if(info.speaker_verification!==false)$("similarity").textContent="СХОДСТВО  "+(e.score==null?"—":e.score.toFixed(3));
     if(e.wake||e.follow_up){
       mic.followUp(e.follow_up_seconds);
       if(!display?.shortcut(e.text||""))interrupt();
       notice();
-    }else if(!replying&&!pending&&!player.sources.size){
+    }else if(info.speaker_verification!==false&&!replying&&!pending&&!player.sources.size){
       notice(mic.dialogueUntil>Date.now()?"Не разобрал фразу. Повторите, пожалуйста.":
         "Голос узнал. Не разобрал обращение «Джарвис».");
     }
@@ -244,6 +313,7 @@ function handle(e){
     } else if(e.type==="done"){
       mic?.followUp(e.follow_up_seconds);
       replying=false;response=null;
+      if(e.playback_id){playbackId=e.playback_id;confirmPlayback()}
     }
   }
   update();
@@ -258,14 +328,16 @@ function connect() {
   ready=new Promise((resolve,reject)=>{
     socket.onopen=()=>{
       for(const key of ["speech","asr"])$(key).dataset.selected=$(key).value;
-      socket.send(JSON.stringify({token,harness:$("text").value,
+      socket.send(JSON.stringify({token,playback_ack:true,harness:$("text").value,
         speech:$("speech").value,asr:$("asr").value}));
     };
     socket.onmessage=({data})=>{
       if(socket!==ws)return;
       if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
       const event=JSON.parse(data);
-      if(event.type==="ready"){capabilities=event.capabilities||{};resolve();update();return}
+      if(event.type==="ready"){
+        capabilities=event.capabilities||{};resolve();trackWarmup(socket,event.warmup);return
+      }
       if(event.type==="navigate"){
         pending=false;
         if(event.view==="backlog")interrupt();
@@ -295,6 +367,7 @@ async function ask(text) {
   try {
     await Promise.all([player.unlock(),connect()]);
     if(!pending)return;
+    mic?.followUp(0);
     send({type:"ask",text});
     $("question").value="";$("question").style.height="";
   } catch(e){pending=false;notice(e.message);update()}
@@ -341,27 +414,38 @@ $("clear").onclick=()=>{
   $("timing").textContent="";notice();update();
   display?.reset();
 };
-$("listen").onclick=async()=>{
-  if(!info.profile?.ready){location.assign("/profile");return}
+$("listen").onclick=()=>{
   if(mic){mute();return}
-  const session=mic=new MicrophoneSession();notice();update();
+  if(!canListen()){location.assign("/profile");return}
+  return startMic(0);
+};
+async function startMic(attempt){
+  const session=mic=new MicrophoneSession();
+  session.attempt=attempt;
+  if(!attempt)notice();
+  update();
   try {
-    await Promise.all([player.unlock(),connect()]);
+    await Promise.all([attempt?null:player.unlock(),connect()]);
     if(session!==mic)return;
     const source=$("source").value;
     if(source==="browser"){
-      session.close=await capture(data=>{
+      await capture(data=>{
         if(mic!==session||!session.ready||ws?.readyState!==1)return;
-        if(ws.bufferedAmount>64000){mute();notice("Микрофон перегружен. Повторите запись.");return}
+        if(ws.bufferedAmount>64000){recoverMic(session,"Микрофон перегружен.");return}
         ws.send(data);
-      },()=>{if(mic===session)mute()});
-      if(session!==mic){session.close();return}
+      },()=>recoverMic(session,"Потерян сигнал микрофона."),session.abort.signal);
+      if(session!==mic)return;
     }
-    send({type:"mic",source});
+    send({type:"mic",source,mic_id:session.id,wake:$("wake").value||undefined});
+    session.sent=true;
   } catch(e) {
+    if(session!==mic)return;
+    if(e.name==="NotReadableError"||e.name==="AbortError"){
+      recoverMic(session,"Не удалось открыть микрофон.");return;
+    }
     micOff();notice(e.name==="NotAllowedError"?"Разрешите доступ к микрофону браузера.":e.message);
   }
-};
+}
 for (const key of settings) $(key).onchange=()=>{
   if(key==="text"){
     $("clear").click();disconnect();
@@ -388,7 +472,21 @@ try {
     display.shortcuts=new Map(Object.entries(info.shortcuts));
     if(info.board)display.enableWorkspace(token,info.backlog);
   }
-  // Wake detection and other server-only providers have no browser selector.
+  const wakes=Object.entries(info.wake_detectors||{});
+  if(info.speaker_verification===false){
+    $("profileNav").hidden=$("profile").hidden=true;
+    $("signature").textContent="";
+    $("similarity").textContent=hasMicrophone()?"ЛЮБОЙ ГОЛОС":"";
+  }
+  if(hasMicrophone()&&wakes.length){
+    $("signature").hidden=true;
+    $("wake-picker").hidden=false;
+    for(const [id,label] of wakes)$("wake").add(new Option(label,id));
+    wakeSelection.restore(info.default_wake);
+    $("wake").onchange=()=>wakeSelection.remember($("wake").value);
+    $("compare").hidden=wakes.length<2;
+    if(wakes.length>=2)setupComparison($,token,info.wake_detectors,()=>!!mic,mute);
+  }
   for(const kind of ["text","speech","asr"])
     for(const [id,label] of Object.entries(info.providers[kind]||{}))$(kind).add(new Option(label,id));
   $("speech").add(new Option("Без озвучки","off"));

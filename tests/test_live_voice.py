@@ -14,9 +14,31 @@ from src.asr import live_signal
 from src.asr.capture import capture
 from src.holostark import app as live
 from src.asr.mask import IRecognitionProvider
-from src.asr.live_signal import Listener, PHRASES, is_call, prompt_matches, Echo, MODELS
+from src.asr.live_signal import Listener, PHRASES, canonical_call, is_call, prompt_matches, Echo, MODELS
 
 BASE = "http://127.0.0.1:8097"
+
+
+@pytest.mark.parametrize("name", [
+    "Джарвис", "ДЖОРВИС", "джервис", "джарвес", "Джэрвис", "джарвиз", "Джорвез",
+    "джар вис", "джор-вис", "джарвись", "жарвис", "Джавис", "Джаравис", "Jarvis", "Jorvis",
+    "Джарус", "ДЖОРУС", "джарвус", "Джаруз",
+    "Джарви", "Джерви", "Джарлис", "Джарвиш", "Жарвес", "Джарес", "Жарес",
+])
+def test_wake_aliases_only_replace_the_initial_name(name):
+    assert is_call(name)
+    assert canonical_call(f"«{name}, повтори слово джорвис!»") == "«Джарвис, повтори слово джорвис!»"
+
+
+@pytest.mark.parametrize("text", [
+    "", "Покажи Джарвиса", "Эй, Джарвис", "Он сказал Джорвис", "Джарвисов", "Джорвиса",
+    "Джар висит", "Джарвис2", "Джордж", "сервис", "жар висел", "Jarvision",
+    "Дарвин, расскажи", "Парус", "Джаруса", "Джарусов", "Позови Джарус", "Джарус2",
+    "Джарвин", "Джаред", "Жорес", "В Джарви", "Джара за", "В Java",
+])
+def test_mentions_and_unrelated_words_do_not_wake(text):
+    assert not is_call(text)
+    assert canonical_call(text) is None
 
 
 def test_calls_and_prompts():
@@ -160,6 +182,9 @@ def lab(tmp_path, monkeypatch):
         def reset(self):
             return self.status()
 
+    cfg = tmp_path / "voice.yaml"
+    cfg.write_text("speaker_verification: true\n")
+    monkeypatch.setenv("HOLOSTARK_CONFIG", str(cfg))
     monkeypatch.setenv("HOLOSTARK_MIC", "auto")
     app = live.create_app(tmp_path / "voice.json", native=False, profile_factory=Profile)
     with TestClient(app, base_url=BASE) as client:

@@ -22,14 +22,9 @@ from src.holostark.launcher.platform import ROOT as PROJECT_ROOT
 from src.tts.evaluation import aggregate, error_rates
 from src.tts.mask import IVoiceEngine
 from src.tts.pauses import parse_pauses
+from src.tts.presets import validate_text
 
 LOGGER = logging.getLogger(__name__)
-
-
-def validate_text(text: str) -> str:
-    if not text.strip() or "<|" in text or "<custom_token_" in text:
-        raise ValueError("Введите текст без управляющих токенов модели")
-    return text.strip()
 
 
 class GenerateRequest(BaseModel):

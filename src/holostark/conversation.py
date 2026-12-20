@@ -3,9 +3,11 @@ import asyncio
 from collections import deque
 from contextlib import aclosing, suppress
 from enum import Enum, auto
-import time
 import logging
+import secrets
+import time
 
+from src.asr.live_signal import interruption_kind
 from src.harness.mask import (
     AgentRequest, ApprovalRequired, IAgentHarness, StopStatus, SubagentStarted, TextDelta,
     ToolCompleted, ToolStarted, TurnCompleted,
@@ -41,22 +43,17 @@ class VoiceAction(Enum):
         """Only complete, verified utterances are eligible for local interruption."""
         if not command:
             return cls.PAUSE if active else cls.WAKE
-        phrase = " ".join(command).removeprefix("пожалуйста ").removesuffix(" пожалуйста")
-        if phrase in {"стоп", "замолчи", "отмена", "stop"}:
-            return cls.STOP
-        if phrase in {"остановись", "останови", "подожди", "погоди", "хватит", "пауза", "стой",
-                      "прервись", "не продолжай", "помолчи", "прекрати", "хватит говорить",
-                      "так стоп", "все стоп", "стоп джарвис"} or set(command) == {"стоп"}:
-            return cls.PAUSE
-        return cls.ASK
+        return {"stop": cls.STOP, "pause": cls.PAUSE}.get(interruption_kind(command), cls.ASK)
 
 
 class DialogueWindow:
-    """Only verified voice turns can open a window on this connection."""
+    """Only accepted voice turns can open a window on this connection."""
 
-    def __init__(self, seconds: int, clock=time.monotonic):
+    def __init__(self, seconds: int, clock=None):
         self.seconds = seconds
-        self._clock = clock
+        self._clock = clock or time.monotonic
+        self._opened = 0.0
+        self.ticket = self.pending = None
         self._deadline = 0.0
         self.generation = 0
 
@@ -64,22 +61,35 @@ class DialogueWindow:
     def active(self) -> bool:
         return self._clock() < self._deadline
 
+    def at(self, received_at: float) -> str | None:
+        """A sentence retains its eligibility from the first voiced frame."""
+        if self._opened <= received_at < self._deadline:
+            return self.ticket
+        return None
+
     def renew(self) -> int:
-        self._deadline = self._clock() + self.seconds
+        self.ticket = secrets.token_urlsafe(16)
+        self._opened = self._clock()
+        self._deadline = self._opened + self.seconds
         return self.seconds
 
     def close(self) -> None:
         # Invalidate recognition and responses in flight when muted or reset.
         self.generation += 1
+        self.ticket = self.pending = None
         self._deadline = 0.0
 
 
 class Conversation:
     def __init__(self, socket: IOutput, harness: IAgentHarness, speech: ISpeechProvider | None,
                  milestone: IEventSink, history_turns: int = 6, *, speech_settings: SpeechSettings | None = None,
-                 follow_up_seconds: int = 0):
+                 follow_up_seconds: int = 0, playback_ack: bool = False):
         self.socket, self.harness, self.speech = socket, harness, speech
         self.window = DialogueWindow(follow_up_seconds)
+        self.playback_ack = playback_ack
+        self._turn_id = None
+        self._started_at = 0.
+        self._playing = False
         self._speech_settings = speech_settings or SpeechSettings()
         self._opened = False
         self._pipeline: SpeechPipeline | None = None
@@ -105,16 +115,37 @@ class Conversation:
 
     @property
     def busy(self) -> bool:
-        return self.task is not None and not self.task.done()
+        return self._playing or (self.task is not None and not self.task.done())
+
+    def owns_turn(self, turn_id: str) -> bool:
+        return self._turn_id is not None and self._turn_id == turn_id
 
     def set_speech(self, speech: ISpeechProvider | None) -> None:
         if self.busy:
             raise ProviderError("Дождитесь завершения ответа.")
         self.speech = speech
 
-    async def cancel(self, notify=True, *, keep_listening=False):
-        self.window.close()
+    def interruptible_at(self, received_at: float) -> str | None:
+        if received_at >= self._started_at and self.busy:
+            return self._turn_id
+        return None
+
+    def played(self, playback_id) -> bool:
+        """Acknowledge this turn once. Only voice requests may open a window."""
+        if not self.playback_ack or not self.owns_turn(playback_id):
+            return False
+        self._playing = False
+        if playback_id != self.window.pending:
+            return False
+        self.window.pending = None
+        self.window.renew()
+        return True
+
+    async def cancel(self, notify=True, *, keep_listening=False, turn_id=None):
         async with self.lock:
+            if turn_id is not None and not self.owns_turn(turn_id):
+                return
+            self.window.close()
             if keep_listening:
                 self.window.renew()
             await self._cancel(notify)
@@ -129,18 +160,26 @@ class Conversation:
     async def close(self):
         self.window.close()
         async with self.lock:
-            await self._cancel(False)
+            await self._cancel(False, disconnect=True)
             self.history.clear()
             await self.harness.close()
 
-    async def _cancel(self, notify):
+    async def _cancel(self, notify, *, disconnect=False):
+        flush = not disconnect and self.playback_ack and (self._playing or self._pipeline is not None)
+        self._turn_id = None
+        self._playing = False
         if self.task:
             if self._pipeline:
                 self._pipeline.cancel()
             self.task.cancel()
-            with suppress(asyncio.CancelledError, OSError, RuntimeError):
-                await self.task
-            self.task = None
+            try:
+                # The UI must stop queued audio before remote cleanup finishes.
+                if flush:
+                    await self.socket.send_json({"type": "interrupt"})
+            finally:
+                with suppress(asyncio.CancelledError, OSError, RuntimeError):
+                    await self.task
+                self.task = None
         if notify:
             event = {"type": "cancelled", **self._remote_result()}
             if self.window.active:
@@ -151,18 +190,27 @@ class Conversation:
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 1600:
             raise ProviderError("Введите от 1 до 1600 символов.")
         async with self.lock:
+            # A shortcut consumes the same listening window as a question,
+            # even if display navigation returns without creating a turn.
+            if self.playback_ack:
+                self.window.close()
             if not acknowledge and self.display:
                 view = await self.display.navigate(query)
                 if view:
                     if view == "backlog":
                         await self._cancel(True)
                     return
+            generation = self.window.generation if spoken else None
             await self._cancel(False)
+            self._turn_id = secrets.token_urlsafe(16)
+            self._started_at = time.monotonic()
+            if self.speech:
+                with suppress(Exception):
+                    self.speech.begin_turn()
             turn = {"type": "turn", "text": query.strip(), **self._remote_result()}
             if acknowledge:
                 turn["acknowledge"] = True
             await self.socket.send_json(turn)
-            generation = self.window.generation if spoken else None
             self.task = asyncio.create_task(self._answer(query.strip(), generation, acknowledge))
 
     async def _text(self, user, acknowledge, voice: SpeechPipeline | None):
@@ -186,6 +234,8 @@ class Conversation:
         try:
             async with aclosing(self.harness.stream(request)) as stream:
                 async for event in stream:
+                    if asyncio.current_task().cancelling():
+                        raise asyncio.CancelledError
                     if completed:
                         raise ProviderError("Провайдер прислал данные после завершения ответа.")
                     if isinstance(event, TurnCompleted):
@@ -248,7 +298,13 @@ class Conversation:
             if voice:
                 await voice.finish()
             done = {"type": "done"}
-            if generation == self.window.generation:
+            if self.playback_ack:
+                self._playing = bool(voice and voice.audible)
+                if generation == self.window.generation and self.window.seconds:
+                    self.window.pending = self._turn_id
+                if self._playing or self.window.pending:
+                    done["playback_id"] = self._turn_id
+            elif generation == self.window.generation:
                 done["follow_up_seconds"] = self.window.renew()
             await send(done)
             self.milestone("done")
@@ -256,6 +312,9 @@ class Conversation:
             self.milestone("interrupted")
             raise
         except Exception as exc:
+            if asyncio.current_task().cancelling():
+                self.milestone("interrupted")
+                raise asyncio.CancelledError from exc
             self.milestone("blocked")
             message = str(exc) if isinstance(exc, ProviderError) else (
                 "Истекло время ответа." if isinstance(exc, TimeoutError) else "Ошибка потока ответа.")

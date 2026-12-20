@@ -9,6 +9,10 @@ from fastapi import WebSocketDisconnect
 from src.holostark.launcher.capture import speex_library, windows_command as windows_command
 
 
+class CaptureInterrupted(ValueError):
+    """An active capture device stopped delivering audio."""
+
+
 def endpoints(command):
     if command and speex_library().is_file():
         try:
@@ -59,10 +63,10 @@ async def packets(receive, command):
                     if stop in complete:
                         return
                     if read not in complete:
-                        raise ValueError("Нет сигнала Windows. Попробуйте микрофон браузера.")
+                        raise CaptureInterrupted("Нет сигнала Windows. Попробуйте микрофон браузера.")
                     yield read.result()
             except asyncio.IncompleteReadError:
-                raise ValueError("Микрофон Windows недоступен. Проверьте доступ или выберите браузер.")
+                raise CaptureInterrupted("Микрофон Windows недоступен. Проверьте доступ или выберите браузер.")
             finally:
                 for task in (stop, read):
                     if task:

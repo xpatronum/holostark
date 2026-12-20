@@ -1,10 +1,13 @@
-"""Streaming keyword spotting using the audio.cpp wake task."""
+"""Streaming keyword providers with bounded utterance prefixes."""
 
 import ctypes as ct
 from pathlib import Path
 
 from .audio_cpp import AudioStream, RATE
-from .mask import Detection, IWakeDetector, Samples
+from .mask import Detection, IWakeDetector, IWakeLocator, Samples
+from .micro import MicroWakeDetector
+
+__all__ = ["AudioCppWakeDetector", "MicroWakeDetector", "WakePrefix"]
 
 
 class AudioCppWakeDetector(AudioStream, IWakeDetector):
@@ -63,12 +66,14 @@ class AudioCppWakeDetector(AudioStream, IWakeDetector):
 class WakePrefix:
     """Score only the beginning of a VAD utterance, including its buffered onset."""
 
-    def __init__(self, detector: IWakeDetector):
+    def __init__(self, detector: IWakeDetector, *, echo_cancelled: bool = False):
         self.detector = detector
+        if isinstance(detector, IWakeLocator):
+            detector.echo_cancelled = echo_cancelled
 
     def start(self, onset: Samples) -> None:
         self.detector.reset()
-        self.remaining = RATE * 1750 // 1000
+        self.remaining = getattr(self.detector, "prefix_samples", IWakeDetector.prefix_samples)
         self.detected = False
         self.push(onset)
 

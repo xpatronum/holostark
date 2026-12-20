@@ -10,6 +10,9 @@ class ISpeechProvider(abc.ABC):
 
     sample_rate: int
 
+    def begin_turn(self) -> None:
+        """Optionally start non-blocking warmup while the assistant generates text."""
+
     async def prepare(self, phrases: tuple[str, ...]) -> None:
         """Optionally cache fixed voice cues before the first conversation."""
 

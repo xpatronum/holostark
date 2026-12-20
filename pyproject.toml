@@ -25,8 +25,10 @@ dependencies = [
 holostark = "src.holostark.launcher.cli:main"
 
 [project.optional-dependencies]
+tts = ["huggingface-hub==0.36.2"]
 lab = ["soundfile>=0.13,<1", "huggingface-hub==0.36.2"]
 evaluation = ["scipy>=1.15,<2", "faster-whisper==1.2.1", "ctranslate2==4.8.1", "av==18.0.0"]
+wake = ["pymicro-features==2.0.2", "ai-edge-litert==2.5.0"]
 mic = ["torch==2.9.1", "torchaudio==2.9.1", "onnxruntime>=1.20,<2"]
 capture = [
     "PyAudioWPatch==0.2.12.9; sys_platform == 'win32'",
@@ -51,7 +53,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.setuptools]
-packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "configs", "configs.tts"]
+packages = ["src.runtime", "src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "configs", "configs.tts"]
 
 [tool.setuptools.package-data]
 "configs" = ["*.example.yaml"]

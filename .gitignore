@@ -36,3 +36,4 @@ logs/
 *.gguf
 *.pt
 *.safetensors
+*.tflite

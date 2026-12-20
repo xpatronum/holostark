@@ -28,14 +28,18 @@
   <nav aria-label="Разделы">
     <a id="voiceNav" href="#voice" aria-current="page"><svg><use href="#wave"/></svg>Ассистент</a>
     <a id="boardNav" href="#board"><svg><use href="#monitor"/></svg>Экран<span id="badge" hidden></span></a>
-    <a href="/profile"><svg><use href="#user"/></svg>Профиль</a>
+    <a id="profileNav" href="/profile"><svg><use href="#user"/></svg>Профиль</a>
   </nav>
   <div class="system"><i id="linkDot"></i><span id="linkState">Подключение</span><time id="clock"></time></div>
 </div></header>
 <main class="wrap" id="desk">
   <div class="workspace">
     <section class="hud" data-state="idle" id="hud" aria-labelledby="name">
-      <div class="hudlabels mono"><span>J.A.R.V.I.S.</span><span id="signature">WESPEAKER</span></div>
+      <div class="hudlabels mono"><span>J.A.R.V.I.S.</span><span id="signature">WESPEAKER</span>
+        <div id="wake-picker" hidden>
+          <label title="Детектор обращения к Джарвису"><select id="wake" aria-label="Детектор обращения"></select><svg><use href="#chevron"/></svg></label>
+          <button id="compare" aria-haspopup="dialog">Сравнить</button>
+        </div></div>
       <div class="reactor"><canvas id="reactor" aria-hidden="true"></canvas></div>
       <section id="display" aria-label="Экран HoloStar" hidden>
         <div class="screen-toolbar">
@@ -120,6 +124,28 @@
       <div class="hint" id="privacy"></div>
     </section>
   </div>
+  <dialog id="wake-dialog" aria-labelledby="wake-title">
+    <div class="trial-top"><span class="mono">МИКРОФОН · <span id="trial-source"></span></span>
+      <button id="trial-close" aria-label="Закрыть сравнение">✕</button></div>
+    <h2 id="wake-title">Сравнение детекторов</h2>
+    <p>Одна фраза для всех моделей. Звук обрабатывается локально, без сохранения и отправки ассистенту.</p>
+    <div id="trial-results"></div>
+    <label class="trial-label" for="trial-kind">Что проверяем</label>
+    <select id="trial-kind">
+      <option value="positive">С именем · «Джарвис, ты здесь?»</option>
+      <option value="negative">Без имени · «Проверь сервис»</option>
+    </select>
+    <div class="trial-meter"><svg><use href="#wave"/></svg>
+      <meter id="trial-level" aria-label="Уровень микрофона" min="-80" max="0" value="-80"></meter>
+      <span class="mono" id="trial-db">— дБ</span></div>
+    <p role="status" id="trial-state"></p>
+    <div class="trial-actions">
+      <button id="trial-reset"><svg><use href="#reset"/></svg>Сбросить</button>
+      <button id="trial-mute" class="primary" hidden>Отключить микрофон диалога</button>
+      <button id="trial-start" class="primary"><svg><use href="#mic"/></svg>Начать попытку</button>
+      <button id="trial-cancel" class="primary recording" hidden>Отменить попытку</button>
+    </div>
+  </dialog>
   <dialog id="backlog" aria-labelledby="draftTitle">
     <form id="draft">
       <h2 id="draftTitle">Задача в HoloStar</h2>

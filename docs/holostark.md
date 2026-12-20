@@ -20,7 +20,7 @@ Browser ←───────────────────────
    └── PCM16 audio ← ISpeechProvider ← Bounded queue ← Complete phrases
 ```
 
-Jarvis v2 scores the start of the utterance while audio arrives. After speech ends, WeSpeaker checks the speaker before GigaAM transcribes the command. A detector hit can help correct a misheard name in the [address check](live-voice.md#microphone-settings). The listener also accepts an exact leading name without a hit.
+The selected [wake detector](live-voice.md#compare-wake-detectors) scores the opening of the utterance. By default, WeSpeaker checks the speaker before GigaAM transcribes the command. A detector hit can help correct a misheard name in the [address check](live-voice.md#microphone-settings). The listener also accepts an exact leading name without a hit.
 
 Each WebSocket connection owns one [`Conversation`](../src/holostark/conversation.py). As text arrives, the server sends it to the browser and queues complete phrases for synthesis. The browser keeps receiving text if synthesis fails.
 
@@ -53,7 +53,7 @@ Copy an example to `configs/local.yaml`, which Git ignores. Adjust the settings,
 uv run --locked holostark run --no-mic --config configs/local.yaml
 ```
 
-The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the launcher reads `configs/console.local.yaml` in the workspace if present. The defaults use Codex and [automatic microphone setup](live-voice.md#microphone-settings). Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
+The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the launcher looks for `configs/console.local.yaml` in the workspace, then falls back to `configs/local.yaml`. Existing top-level `follow_up_seconds` settings still work. New configurations should use `voice.follow_up_seconds`. Specify the duration only once. The defaults use Codex and [automatic microphone setup](live-voice.md#microphone-settings). Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
 
 Use `api_key: ${NAME}` to read a key from the server environment or `api_key: null` for an unauthenticated local server. Only `api_key` supports expansion. Keep secrets out of YAML and use HTTPS for remote endpoints. The browser receives registered IDs and labels. It cannot change endpoints, keys or model options.
 
@@ -140,7 +140,7 @@ A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The r
 - **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
 - **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for speech and ends a successful turn with one `TurnCompleted`. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
 - **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../src/asr/mask.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. After speaker verification in the console the worker calls `start_verified()` for the initial address or `start_follow_up()` inside the conversation window. Both default to `start()`. Wake-aware plugins can retry a missed name locally in the first case and skip keyword detection in the second. The server enforces the [window and speaker checks](live-voice.md#continue-without-repeating-the-name).
-- **Wake word** (`"wake"`) implements [`IWakeDetector`](../src/asr/mask.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server uses the first registered detector and owns one instance per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser cannot select a detector or assert a match.
+- **Wake word** (`"wake"`) implements [`IWakeDetector`](../src/asr/mask.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server creates one instance of the selected detector per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser can select a registered ID. The server alone decides whether the detector matched.
 
 To replace speaker verification, set the `profile_factory` argument of `create_app` to a function that accepts a path and returns an [`ISpeakerProfile`](../src/asr/mask.py). To change how the server reports activity, set `events` to a zero-argument factory that returns an [`IEventSink`](../src/holostark/mask.py).
 
@@ -184,7 +184,7 @@ HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **�
 | “Покажи запуски” with the workspace enabled | Shows up to 50 recent launches for the current turn. The first `subagent_started` opens this list automatically. |
 | “Открой экран” or “Закрой экран” | Switches between display and assistant. |
 
-The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks` and `roster`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The built-in Codex configuration disables delegation. Launches carry no tool arguments, remote IDs or inferred completion state.
+The console gets keyboard shortcuts from `GET /api/status`. An accepted wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks` and `roster`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The built-in Codex configuration disables delegation. Launches carry no tool arguments, remote IDs or inferred completion state.
 
 A harness can present separate plain text while giving a short spoken reply. In its `stream` method, yield the following events.
 
@@ -205,7 +205,7 @@ The application constructor accepts `create_app(display_factory=HoloStar, start_
 Read the token from the `voice-token` meta tag on `/` and open a same-origin WebSocket to `/dialogue`. Within five seconds, send the token and the provider IDs listed by `GET /api/status`. For a text-only session, replace the placeholder in this example with the page token.
 
 ```json
-{"token":"<page-token>","harness":"codex","speech":"off","asr":"gigaam"}
+{"token":"<page-token>","harness":"codex","speech":"off","asr":"gigaam","playback_ack":true}
 ```
 
 The assistant IDs come from `providers.text`. Older clients may send `text` in place of `harness` in the handshake. Omitting a provider field selects the first registered factory of that type. Use `"speech":"drama3"` for spoken replies. Wait for `ready` before sending commands. Codex reports `capabilities.web_search` and `capabilities.read_board` on this event.
@@ -215,11 +215,16 @@ The assistant IDs come from `providers.text`. Older clients may send `text` in p
 | `{"type":"ask","text":"Hello"}` | Sends `turn`, a sequence of `delta` events, `text_done` and finally `done`. |
 | `{"type":"mic","source":"browser"}` | Sends `listening`. The client then streams binary mono PCM16 frames at 16 kHz and receives `meter` and `result` events. |
 | `{"type":"mic","source":"windows"}` | Captures microphone input and system playback through WASAPI on the host. |
+| `{"type":"played","playback_id":"<id from done>"}` | Acknowledges the end of local playback. An eligible voice turn opens a follow-up window once. |
 | `{"type":"mute"}` | Stops microphone capture and sends `muted`. |
 | `{"type":"provider","kind":"speech","key":"off"}` | Switches `speech` or `asr` while idle with the microphone off. The reply echoes the selection or returns a `provider` event with a failure `message`. |
 | `{"type":"cancel"}` or `{"type":"reset"}` | Sends `cancelled`. A reset also clears conversation history. |
 
-`cancelled` confirms local interruption. A harness with remote work can return a `StopStatus` from `cancel()`. The corresponding `remote_status` appears on `cancelled`, on the replacement `turn`, or on `error`. Values are `cancelled`, `interrupted`, `completed`, `failed` and `unconfirmed`. An unconfirmed run may still be active.
+A `mic` request may include a `wake` ID from `GET /api/status` under `wake_detectors`. Omitting it uses `default_wake`. The console uses a separate `/compare-wake` socket for [one-shot comparison](live-voice.md#compare-wake-detectors).
+
+With `playback_ack: true`, acknowledge each `done.playback_id` after the last audio block finishes. If there is no local playback, acknowledge immediately. A `follow_up` event gives the remaining window in `seconds`. A typed request cannot open a window. Clients without playback acknowledgments receive no unverified follow-ups. For verified sessions, legacy clients use server completion timing.
+
+On `interrupt`, immediately discard queued audio and any pending playback acknowledgment. The server can send this before remote cleanup finishes. `cancelled` confirms local interruption. A harness with remote work can return a `StopStatus` from `cancel()`. The corresponding `remote_status` appears on `cancelled`, on the replacement `turn`, or on `error`. Values are `cancelled`, `interrupted`, `completed`, `failed` and `unconfirmed`. An unconfirmed run may still be active.
 
 An `activity` event carries a fixed `stage` value of `tool_started`, `tool_completed`, `subagent_started` or `approval_required`. Codex may include `tool` set to `web` or `board` at the start of a lookup. Tool names and payloads stay out of speech and conversation history. An approval request ends with an `error`.
 
@@ -227,4 +232,4 @@ An `audio` event gives the sample rate in `rate`. A progress cue has `cue: true`
 
 ## Data flow
 
-The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.
+The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or accepted voice requests along with recent conversation history. If you [disable verification](live-voice.md#use-the-console-without-a-voice-profile), nearby voices can also issue requests. The speech provider receives phrases from the answer. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.

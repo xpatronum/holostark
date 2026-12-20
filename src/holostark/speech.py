@@ -73,6 +73,10 @@ class SpeechPipeline:
         self._cue_audible = False
         self.worker = asyncio.create_task(self._play())
 
+    @property
+    def audible(self) -> bool:
+        return self.started or self._cue_audible
+
     def wait_for_answer(self):
         if self.settings.waiting_reply:
             self._timer = asyncio.get_running_loop().call_later(
@@ -106,7 +110,7 @@ class SpeechPipeline:
         await asyncio.gather(*(t for t in (self.worker, self._cue) if t), return_exceptions=True)
 
     async def _fail(self, message: str):
-        if not self.failed:
+        if not self.failed and not asyncio.current_task().cancelling():
             self.failed = True
             await self.output.send_json({"type": "speech_error", "message": message})
 
@@ -146,6 +150,9 @@ class SpeechPipeline:
                 await asyncio.gather(self._cue, return_exceptions=True)
             while phrase is not None:
                 await self._synthesize(phrase)
+                # A plugin may consume cancellation while closing its generator.
+                if asyncio.current_task().cancelling():
+                    raise asyncio.CancelledError
                 phrase = await self.queue.get()
         except TimeoutError:
             await self._fail("Синтезатор не прислал звук вовремя.")
@@ -166,6 +173,8 @@ class SpeechPipeline:
                     if first:
                         raise ProviderError("Синтезатор вернул пустой ответ.") from None
                     return
+                if asyncio.current_task().cancelling():
+                    raise asyncio.CancelledError
                 if not block or len(block) % 2:
                     raise ProviderError("Проверьте формат PCM16.")
                 if cue and first:

@@ -6,7 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from src.holostark.launcher import native
-from src.tts import drama3
+from src.runtime import audiocpp
+from src.tts import drama3, presets
 
 
 @pytest.fixture
@@ -54,7 +55,7 @@ def test_portable_reference_defaults_and_upgrade(tmp_path, monkeypatch):
 
 
 def test_native_log_filter_keeps_errors(capsys):
-    drama3._relay_cuda_logs(BytesIO(
+    audiocpp._relay_cuda_logs(BytesIO(
         b"CUDA Graph id 24 reused\nggml_backend_cuda_graph_compute: CUDA graph warmup complete\n"
         b"CUDA Graph id 24 failed\nother error\n"
     ))
@@ -64,7 +65,7 @@ def test_native_log_filter_keeps_errors(capsys):
 
 @pytest.mark.parametrize("backend,layers", [("cpu", 40), ("cuda", 22), ("metal", 0)])
 def test_lab_build_matches_runtime(commands, monkeypatch, backend, layers):
-    monkeypatch.setattr(drama3, "detect_host", lambda: SimpleNamespace(backend=backend))
+    monkeypatch.setattr(presets, "detect_host", lambda: SimpleNamespace(backend=backend))
     native.setup_lab(backend, download=False)
     configure = commands.call_args_list[-2].args[0]
     assert "-DAUDIOCPP_MODELS=fish_drama3" in configure

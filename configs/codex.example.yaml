@@ -1,5 +1,10 @@
 # The default when no config is supplied. Uses the local Codex CLI login.
 history_turns: 6
+speaker_verification: true
+# Follow-ups default to 180 seconds with verification and 0 without it.
+# With verification off, anyone nearby can speak to the assistant.
+# voice:
+#   follow_up_seconds: 15
 speech:
   wake_reply: "Слушаю, сэр."
   repeat_wake_reply: "Слушаю."
@@ -30,6 +35,10 @@ harness:
 microphone:
   enabled: true
   auto_setup: true
+  # For an optional second detector, see wake-comparison.example.yaml.
+  # default_wake: jarvis-v2
+  # micro_wake_word:
+  #   model: ../.models/wakeword/ru_jarvis.tflite
   # Set wake_word to null to skip the noncommercial Jarvis v2 model.
   wake_word:
     source: hf://justatom/holostark-jarvis-v2-gguf

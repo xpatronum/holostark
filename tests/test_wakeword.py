@@ -11,6 +11,7 @@ from src.asr import live_signal
 from src.asr.audio_cpp import LIBRARY
 from src.asr.mask import Detection, IWakeDetector
 from src.asr.wakeword import AudioCppWakeDetector, WakePrefix
+from src.holostark.config import ConsoleConfig
 from src.holostark.launcher import models
 from src.holostark.launcher.models import JarvisModel
 from src.holostark.registry import build_registry
@@ -139,18 +140,18 @@ def test_native_silence_and_session_reuse():
 def test_registry_prefers_an_explicit_wake_plugin_and_loads_weights_lazily(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "ROOT", tmp_path)
     monkeypatch.delenv("HOLOSTARK_PLUGINS", raising=False)
-    assert build_registry().describe()["wake"] == {}
+    assert build_registry(ConsoleConfig()).describe()["wake"] == {}
     model = JarvisModel()
     model.path.parent.mkdir(parents=True)
     model.path.write_bytes(b"broken")
-    registry = build_registry()
+    registry = build_registry(ConsoleConfig())
     assert list(registry.describe()["wake"]) == ["jarvis-v2"]
     with pytest.raises(RuntimeError, match="SHA-256"):
         registry.create("wake")
     plugin = SimpleNamespace(register=lambda r: r.add("wake", "mine", "My detector", Detector))
     monkeypatch.setitem(sys.modules, "sample_detector", plugin)
     monkeypatch.setenv("HOLOSTARK_PLUGINS", "sample_detector")
-    registry = build_registry()
+    registry = build_registry(ConsoleConfig())
     assert list(registry.describe()["wake"]) == ["mine"]
     assert isinstance(registry.create("wake"), Detector)
 

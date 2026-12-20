@@ -10,7 +10,7 @@ class Element {
   constructor(id){
     this.id=id;this.value='';this.dataset={};this.options=[];
     this.classList={add(){},remove(){},toggle(){},contains:()=>false};
-    this.lastChild={};this.nodes=new Map();this.hidden=false;
+    this.children=[];this.lastChild={};this.nodes=new Map();this.hidden=false;
     this.textContent='';this.style={};
   }
   getContext(){return {}}
@@ -18,7 +18,9 @@ class Element {
   querySelector(key){if(!this.nodes.has(key))this.nodes.set(key,new Element(key)); return this.nodes.get(key)}
   setAttribute(k,v){this[k]=v}
   removeAttribute(k){delete this[k]}
-  append(child){this.firstChild??=child}
+  append(...nodes){this.children.push(...nodes);this.firstChild??=nodes[0]}
+  showModal(){this.open=true}
+  close(){this.open=false;this.onclose()}
   remove(){}
   replaceChildren(){this.firstChild=null}
   click(){return this.onclick()}
@@ -26,7 +28,7 @@ class Element {
 class Socket {
   static OPEN=1;
   constructor(url){
-    this.readyState=0;this.sent=[];socket=this;
+    this.url=url;this.readyState=0;this.sent=[];socket=this;
     queueMicrotask(()=>{this.readyState=1;this.onopen();this.incoming({type:'ready'})})
   }
   send(raw){this.sent.push(JSON.parse(raw))}
@@ -56,7 +58,9 @@ async function boot(overrides={}){
 }
 async function listen(seconds=null){
   await $('listen').click();
-  assert.deepEqual(socket.sent.at(-1),{type:'mic',source:'windows'});
+  const {mic_id}=socket.sent.at(-1);
+  assert.ok(Number.isInteger(mic_id));
+  assert.deepEqual(socket.sent.at(-1),{type:'mic',source:'windows',mic_id});
   socket.incoming({type:'listening',seconds});
   assert.equal($('mic-status').hidden,false);
   assert.equal($('mic-mode').textContent,'Жду «Джарвис»');
@@ -139,6 +143,21 @@ test('a bare wake plays PCM and the next voice command can interrupt playback',a
   socket.incoming({type:'cancelled',follow_up_seconds:180});
   active();
   assert.equal(played.length,2);
+  socket.incoming({type:'turn',text:'Следующий'});
+  socket.incoming({type:'audio',rate:44100,ms:100});
+  socket.onmessage({data:new Int16Array([3,4]).buffer});
+  socket.incoming({type:'done',playback_id:'ended'});
+  assert.equal(socket.sent.length,2);
+  played[2].onended();
+  assert.deepEqual(socket.sent.at(-1),{type:'played',playback_id:'ended'});
+  socket.incoming({type:'turn',text:'Снова'});
+  socket.incoming({type:'audio',rate:44100,ms:100});
+  socket.onmessage({data:new Int16Array([3,4]).buffer});
+  socket.incoming({type:'done',playback_id:'cancelled'});
+  socket.incoming({type:'interrupt'});
+  assert.ok(played[3].stopped);
+  assert.equal(played[3].onended,null);
+  assert.equal(socket.sent.length,3);
 });
 test('follow-up without name interrupts without sending anything, server done renews',async()=>{
   await boot();await listen();result({text:'Джарвис, привет'});active();
@@ -160,7 +179,9 @@ test('cancel/reset/mute/disconnect clear session, late done ignored',async()=>{
   await listen();waiting();result();active();socket.close();assert.equal($('mic-status').hidden,true);
   await listen();waiting();
 });
-test('legacy finite mic limit and ASR defaults survive disabled storage',async()=>{
+test('legacy finite mic limit and ASR defaults survive disabled storage',async t=>{
+  const storage={...localStorage};
+  t.after(()=>Object.assign(localStorage,storage));
   localStorage.getItem=localStorage.setItem=()=>{throw Error('disabled')};
   await boot();assert.equal(socket.sent[0].asr,'jarvis');await listen(120);
   assert.equal($('mic-timer').textContent,'02:00');time(61);assert.equal($('mic-timer').textContent,'00:59');
@@ -178,4 +199,101 @@ test('confirmed capabilities and tool activity follow the connected harness',asy
   assert.equal($('timing').textContent,'Читаю доску…');
   socket.close();
   assert.doesNotMatch($('privacy').textContent,/Веб-поиск включён/);
+});
+const dual={microphone:true,speaker_verification:false,profile:null,
+  wake_detectors:{'jarvis-v2':'Jarvis v2','micro-wake-word':'microWakeWord'},default_wake:'micro-wake-word'};
+
+test('a detector selection survives reload and stale microphone events cannot reset the next session',async()=>{
+  await boot(dual);
+  assert.equal(socket.sent[0].playback_ack,true);
+  assert.equal($('listen').disabled,false);
+  assert.equal($('wake').value,'micro-wake-word');
+  $('wake').value='jarvis-v2';$('wake').onchange();
+  await boot(dual);
+  await $('listen').click();
+  assert.deepEqual(socket.sent.at(-1),{type:'mic',source:'windows',wake:'jarvis-v2',mic_id:1});
+  socket.incoming({type:'listening',mic_id:1,seconds:null});
+  assert.equal($('wake').disabled,true);
+  await $('listen').click();
+  await $('listen').click();
+  socket.incoming({type:'listening',mic_id:2,seconds:null});
+  socket.incoming({type:'muted',mic_id:1});
+  assert.equal($('name').textContent,'Слушаю');
+  result({matched:false,follow_up_seconds:0});
+  socket.incoming({type:'turn',text:'Джарвис'});
+  assert.match($('mic-mode').textContent,/Стоп/);
+  socket.incoming({type:'done',playback_id:'text'});
+  assert.deepEqual(socket.sent.at(-1),{type:'played',playback_id:'text'});
+  waiting();
+  socket.incoming({type:'follow_up',seconds:15,mic_id:2});
+  active('00:15');
+  preferences.clear();
+});
+
+test('same utterance comparison counts hits and false triggers separately and never resumes dialogue',async()=>{
+  await boot(dual);
+  const dialogue=socket;
+  await $('listen').click();
+  dialogue.incoming({type:'listening',seconds:null,mic_id:1});
+  $('compare').click();
+  assert.equal($('trial-start').hidden,true);
+  $('trial-mute').click();
+  assert.deepEqual(dialogue.sent.at(-1),{type:'mute',mic_id:1});
+  const [a,b]=$('trial-results').children;
+  const count=(card,idx)=>card.children[idx].firstChild.textContent;
+  async function trial(kind){
+    $('trial-kind').value=kind;
+    await $('trial-start').click();
+    assert.equal(socket.url,'ws://test.invalid/compare-wake');
+    assert.deepEqual(socket.sent,[{token:'dummy',source:'windows'}]);
+    socket.incoming({type:'listening',seconds:10});
+  }
+  await trial('positive');
+  socket.incoming({type:'comparison',seconds:1,hits:{'jarvis-v2':true,'micro-wake-word':false}});
+  assert.equal(count(a,2),'1 / 1');assert.equal(count(b,2),'0 / 1');
+  await trial('negative');
+  socket.incoming({type:'comparison',seconds:.8,hits:{'jarvis-v2':false,'micro-wake-word':true}});
+  assert.equal(count(a,3),'0 / 1');assert.equal(count(b,3),'1 / 1');
+  a.children[4].click();
+  assert.equal($('wake').value,'jarvis-v2');
+  assert.equal(a.children[4]['aria-pressed'],'true');
+  assert.equal(b.children[4]['aria-pressed'],'false');
+  await trial('positive');
+  socket.incoming({type:'error',message:'timeout'});
+  await trial('positive');
+  socket.incoming({type:'comparison',seconds:1,hits:{'jarvis-v2':true}});
+  assert.equal(count(a,2),'1 / 1');
+  await trial('positive');
+  $('trial-cancel').click();
+  socket.incoming({type:'comparison',seconds:1,hits:{'jarvis-v2':true,'micro-wake-word':true}});
+  assert.equal(count(b,2),'0 / 1');
+  $('trial-reset').click();
+  assert.equal(count(a,2),'—');assert.equal(count(b,3),'—');
+  await trial('negative');
+  $('trial-close').click();
+  assert.equal(socket.readyState,3);
+  assert.equal(dialogue.sent.length,3);
+  preferences.clear();
+});
+
+test('closing a comparison while waiting for permission releases the late browser stream',async t=>{
+  await boot({...dual,devices:null});
+  const dialogue=socket, previous=Object.getOwnPropertyDescriptor(navigator,'mediaDevices');
+  let release,stopped=0;
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+    getUserMedia:()=>new Promise(resolve=>{release=resolve})
+  }});
+  t.after(()=>{
+    if(previous)Object.defineProperty(navigator,'mediaDevices',previous);
+    else delete navigator.mediaDevices;
+  });
+  $('compare').click();
+  const attempt=$('trial-start').click();
+  $('trial-close').click();
+  const track={stop(){stopped++}};
+  release({getTracks:()=>[track],getAudioTracks:()=>[track]});
+  await attempt;
+  assert.equal(stopped,1);
+  assert.equal(socket,dialogue);
+  assert.equal(dialogue.sent.length,1);
 });
