@@ -90,3 +90,8 @@ body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-d
 @media (max-width:370px) {
   #screenBar button {font-size:12px;padding:6px 4px}
 }
+
+#pythonChart {background:var(--surface);border:1px solid var(--rule);border-radius:var(--panel-radius);padding:16px;overflow:hidden}
+#pythonPlot {height:clamp(300px,47vh,560px);min-width:0}
+#pythonSource,#pythonError {margin:8px 0 0;font-size:13px;color:var(--soft)}
+#pythonError {color:var(--danger)}

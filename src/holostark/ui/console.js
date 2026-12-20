@@ -149,7 +149,8 @@ function update() {
   $("privacy").textContent=$("text").value==="codex"?
     "Codex получает текст и контекст."+
     (capabilities.web_search==="live"?" Веб-поиск включён.":capabilities.web_search==="cached"?" Поиск по индексу.":"")+
-    (capabilities.read_board?" Статусы проектов доступны для чтения.":"")+" Команды Mac и ПК отключены.":
+    (capabilities.read_board?" Статусы проектов доступны для чтения.":"")+
+    (capabilities.python?" Python в изолированной среде.":"")+" Команды Mac и ПК отключены.":
     $("text").value==="hermes"?
     "Hermes получает текст и контекст. Профиль шлюза может хранить историю и запускать инструменты.":
     $("text").value==="direct"?
@@ -228,7 +229,7 @@ function handle(e){
     }
   } else if(!rejecting && replying){
     if(e.type==="activity"){
-      const tool=e.tool==="web"?"Ищу в интернете…":e.tool==="board"?"Читаю доску…":"Запущен инструмент…";
+      const tool=e.tool==="web"?"Ищу в интернете…":e.tool==="board"?"Читаю доску…":e.tool==="python"?"Считаю в Python…":"Запущен инструмент…";
       $("timing").textContent=({
         tool_started:tool,tool_completed:"Инструмент завершил работу",
         subagent_started:"Запущен субагент…",approval_required:"Запрошено разрешение"
@@ -401,7 +402,7 @@ try {
   info=await r.json();
   if(display){
     display.shortcuts=new Map(Object.entries(info.shortcuts));
-    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace)
+    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls)
       .catch(()=>notice("Проекты не загрузились. Обновите страницу."));
   }
   // Wake detection and other server-only providers have no browser selector.

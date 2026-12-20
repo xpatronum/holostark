@@ -123,6 +123,18 @@ APP_HEADER
           <h3>Запуски в диалоге <span id="agentCount"></span></h3>
           <ol id="screenAgents"></ol>
         </section>
+        <div id="reportSwitch" class="chartControls" hidden>
+          <div role="group" aria-label="Отчёт">
+            <button id="showPython">График</button>
+            <button id="showSummary">Сводка доски</button>
+          </div>
+        </div>
+        <article id="pythonChart" hidden>
+          <h3 id="pythonTitle"></h3>
+          <div id="pythonPlot" class="plot"></div>
+          <p id="pythonError" role="alert" hidden>Не удалось показать график. Проверьте подключение к консоли.</p>
+          <p id="pythonSource"></p>
+        </article>
         <section id="analytics" hidden>
           <div class="insightHeading">
             <h2 id="reportTitle">Сводка</h2>

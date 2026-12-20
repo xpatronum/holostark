@@ -17,6 +17,8 @@ speech:
 harness:
   type: codex
   web_search: disabled  # disabled, cached, live
+  # Build holostark-python:1 first. See docs/workspace.md.
+  # python: {timeout: 15}
   # model: your-codex-model
   # effort: low
 

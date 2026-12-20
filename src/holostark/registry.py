@@ -79,8 +79,11 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
 
     harness = config.harness
     if isinstance(harness, Codex):
+        from .python_canvas import DockerPython
+
+        runner = DockerPython(harness.python.timeout) if harness.python else None
         factory = partial(CodexHarness, model=harness.model, effort=harness.effort,
-                          web_search=harness.web_search, board=board)
+                          web_search=harness.web_search, board=board, python=runner)
         registry.add("harness", "codex", "Codex CLI", factory)
         return
     endpoint = harness if isinstance(harness, Hermes) else config.llm

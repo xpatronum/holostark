@@ -190,3 +190,77 @@ export class Analytics {
     }
   }
 }
+
+// The worker supplies only validated chart data. Layout and interaction stay local.
+function plain(value) {
+  return typeof value === "string" ? value.replaceAll("&","&amp;").replaceAll("<","&lt;")
+    .replaceAll(">","&gt;").replaceAll("$","&#36;") : value;
+}
+
+export class PythonChart {
+  constructor(get) {
+    this.get = get;
+    const plot = get("pythonPlot");
+    this.resize = new ResizeObserver(() => {
+      if (plot.data && plot.clientWidth) window.Plotly.Plots.resize(plot);
+    });
+    this.resize.observe(get("pythonChart"));
+  }
+
+  clear() {
+    this.current = null;
+    const plot = this.get("pythonPlot");
+    if (plot.data) window.Plotly.purge(plot);
+    this.get("pythonChart").hidden = true;
+    this.get("pythonTitle").textContent = this.get("pythonSource").textContent = "";
+  }
+
+  async draw(report) {
+    const $ = this.get, plot = $("pythonPlot");
+    this.current = report;
+    const {data,layout} = report.figure;
+    $("pythonChart").hidden = false;
+    $("pythonTitle").textContent = layout.title.text || "Результат расчёта";
+    $("pythonSource").textContent = report.source;
+    $("pythonSource").hidden = !report.source;
+    $("pythonError").hidden = true;
+    plot.hidden = false;
+    try {
+      const Plotly = await plotly();
+      if (report !== this.current) return;
+      const css = getComputedStyle(plot);
+      const color = key => css.getPropertyValue("--" + key).trim();
+      const axis = a => ({title:{text:plain(a.title.text)},automargin:true,
+        gridcolor:color("rule"),zerolinecolor:color("outline")});
+      const traces = data.map(series => {
+        const row = {type:series.type,name:plain(series.name)};
+        if (series.type === "pie") return {...row, labels:series.labels.map(plain),values:series.values};
+        if (series.type === "scatter") {
+          row.mode = series.mode;
+          row.line = {width:2.5, ...series.line};
+        }
+        // Plotly treats a present but undefined marker as an invalid nested object.
+        if (series.marker) row.marker = {...series.marker};
+        return {...row,x:series.x.map(plain),y:series.y};
+      });
+      const xaxis = axis(layout.xaxis);
+      const x = traces.flatMap(t=>t.x || []);
+      if (x.length && x.length<=100 && x.every(Number.isSafeInteger) && Math.max(...x)-Math.min(...x)<=8)
+        xaxis.dtick=1;
+      await Plotly.react(plot,traces,{
+        paper_bgcolor:"transparent",plot_bgcolor:"transparent",
+        colorway:["ice","amber","blocked","green"].map(color).concat(["#aea4fc","#88b5ec"]),
+        font:{family:color("sans"),color:color("text")},margin:{t:46,r:24,b:45,l:48},
+        xaxis,yaxis:axis(layout.yaxis),
+        shapes:(layout.shapes || []).map(s=>({...s,layer:"below",line:s.type==="rect"?{width:0}:{...s.line}})),
+        legend:{orientation:"h",y:-.18},hoverlabel:{bgcolor:color("selected")},
+        annotations:layout.annotations.map(a=>({x:plain(a.x),y:plain(a.y),xref:a.xref,yref:a.yref,text:plain(a.text),
+          bgcolor:color("selected"),font:{...a.font},arrowcolor:a.arrowcolor||color("soft"),borderpad:5,ay:-32,ax:0}))
+      },{...config,doubleClick:"reset",responsive:true});
+    } catch {
+      if (report !== this.current) return;
+      plot.hidden = true;
+      $("pythonError").hidden = false;
+    }
+  }
+}

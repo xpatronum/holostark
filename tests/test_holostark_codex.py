@@ -59,7 +59,10 @@ assert "Кратко." in cfg["developerInstructions"] and "Вопрос?" not i
 mode = os.getenv("FAKE_MODE")
 web = "live" if mode == "tools" else "disabled"
 assert cfg["config"]["web_search"] == web and 'web_search="'+web+'"' in sys.argv
-if mode in ("tools", "foreign", "write", "outage", "malformed"):
+if mode == "python":
+    assert initialize["capabilities"]["experimentalApi"]
+    assert [tool["name"] for tool in cfg["dynamicTools"]] == ["read_board", "run_python"]
+elif mode in ("tools", "foreign", "write", "outage", "malformed"):
     assert initialize["capabilities"]["experimentalApi"]
     assert [tool["name"] for tool in cfg["dynamicTools"]] == ["read_board"]
 else:
@@ -79,6 +82,16 @@ elif mode == "invalid":
     print("secret xyz", flush=True)
 else:
     send(id=4, result={"turn": {"id": "u1"}})
+    if mode == "python":
+        for index, args in enumerate([{"code":"print(25)","url":"https://other.invalid"},
+                                      {"code":"print(25)","source":"test"}]):
+            send(id=10+index, method="item/tool/call", params={"threadId":"t1",
+                 "tool":"run_python", "arguments":args})
+            response = json.loads(input())
+            assert response["id"] == 10+index and response["result"]["success"] == bool(index)
+            if index:
+                assert "25" in response["result"]["contentItems"][0]["text"]
+                assert "private chart" not in str(response)
     if mode == "tools":
         for phase in ("started", "completed"):
             notify("item/"+phase, item={"type":"webSearch", "query":"private-query"})
@@ -224,4 +237,32 @@ async def test_reject_cross_thread_and_unregistered_tools(cli, monkeypatch, mode
         async for _ in harness.stream(AgentRequest(MESSAGES)):
             pass
     assert not board.reads
+    assert_reaped(cli)
+
+
+@pytest.mark.anyio
+async def test_python_dispatch_is_separate_from_board_and_does_not_echo_figure(cli, monkeypatch):
+    from src.holostark.python_canvas import AnalysisResult
+
+    class Runner:
+        calls = 0
+
+        async def execute(self, code, previous):
+            self.calls += 1
+            assert previous is None and code == "print(25)"
+            axis = {"title": {"text": ""}}
+            return AnalysisResult(output="25", figure={
+                "data": [{"type": "bar", "name": "private chart", "x": [1], "y": [25]}],
+                "layout": {"title": {"text": "Plot"}, "xaxis": axis, "yaxis": axis, "annotations": []},
+            })
+
+    monkeypatch.setenv("FAKE_MODE", "python")
+    runner, board = Runner(), Board()
+    harness = CodexHarness(board=board, python=runner)
+    events = [event async for event in harness.stream(AgentRequest(MESSAGES))]
+    assert [event.tool for event in events if isinstance(event, ToolStarted)] == ["python", "python"]
+    report, = [event.report for event in events if isinstance(event, ScreenReport)]
+    assert report["kind"] == "python" and report["source"] == "test"
+    assert report["figure"]["data"][0]["name"] == "private chart"
+    assert board.reads == 0 and runner.calls == 1
     assert_reaped(cli)
