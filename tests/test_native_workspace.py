@@ -76,6 +76,8 @@ def test_native_endpoints_protect_reads_writes_and_errors(configured, monkeypatc
     with TestClient(server, base_url=BASE) as client:
         index = client.get("/").text
         assert "Карта агентов" in index and "<iframe" not in index
+        assert 'aria-label="HoloStar"' not in index and "Рабочая область" in index
+        assert index.count('class="brand"') == 1
         for file in ("holostar.css", "holostar.js", "orbit.js"):
             assert client.get("/assets/" + file).status_code == 200
         token = re.search('name="voice-token" content="([^"]+)', index)[1]

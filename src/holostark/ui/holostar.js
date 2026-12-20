@@ -71,7 +71,7 @@ class BoardFeed {
         data = await this.request(revision ? "?after=" + encodeURIComponent(revision) : "",null,signal);
       } else {
         const res = await fetch("/api/board?timeline=true",{headers:this.headers,signal});
-        if (!res.ok) throw Error("Нет связи с HoloStar.");
+        if (!res.ok) throw Error("Нет связи с HoloStark.");
         data = await res.json();
         const signature = JSON.stringify(data);
         if (signature === revision) data = null;
@@ -217,10 +217,10 @@ export class ProjectBoard {
 
   status(ok, reason) {
     const $ = this.$;
-    $("connection").textContent = ok ? "На связи" : "Нет связи";
+    $("connection").textContent = ok ? "Синхронизировано" : "Нет синхронизации";
     $("connection").classList.toggle("online",ok);
     $("warning").hidden = ok;
-    $("warning").textContent = ok ? "" : (reason || "Доска недоступна.") + " Повторное подключение…";
+    $("warning").textContent = ok ? "" : (reason || "Проекты недоступны.") + " Повторное подключение…";
   }
 
   receive(data) {
@@ -250,7 +250,7 @@ export class ProjectBoard {
     const active = this.tasks.filter(item => !["done","stopped"].includes(item.state));
     $("total").textContent = active.length;
     $("title").textContent = channel?.title || tabs[this.tab];
-    $("crumbs").replaceChildren(link("HoloStar","board"));
+    $("crumbs").replaceChildren(link("HoloStark","board"));
     if (channel) $("crumbs").append(el("span",channel.project.title),el("span",channel.title));
     else $("crumbs").append(el("span",tabs[this.tab]));
     $("star").hidden = !channel;

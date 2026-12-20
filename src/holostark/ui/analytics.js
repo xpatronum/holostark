@@ -12,18 +12,12 @@ function plotly() {
 }
 
 const states = new Map([
-  ["working",["В работе","#82e4db"]], ["queued",["В очереди","#aaa4f3"]],
-  ["blocked",["Перепроверка","#ffa372"]], ["done",["Готово","#75d6a6"]],
-  ["stopped",["Остановлено","#818997"]],
+  ["working",["В работе","ice"]], ["queued",["В очереди","amber"]],
+  ["blocked",["Перепроверка","blocked"]], ["done",["Готово","green"]],
+  ["stopped",["Остановлено","stopped"]],
 ]);
 const total = counts => Object.values(counts).reduce((sum,n) => sum+n,0);
 const config = {displayModeBar:false, displaylogo:false, scrollZoom:false, showTips:false};
-const layout = {
-  paper_bgcolor:"transparent", plot_bgcolor:"transparent", showlegend:false,
-  font:{family:"-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",size:12,color:"#bec4cd"},
-  hoverlabel:{bgcolor:"#282a30",font:{color:"#f6f7f9"}}
-};
-
 // Titles come from projects. Plotly accepts markup, so use only escaped tick text.
 function tick(title) {
   const label = title.length > 19 ? title.slice(0,18)+"…" : title;
@@ -139,10 +133,17 @@ export class Analytics {
       $("reportState").textContent += metric==="tasks"?" · Пока нет задач":" · Пока нет агентов";
       return;
     }
+    const style = getComputedStyle($("plots"));
+    const theme = name => style.getPropertyValue("--"+name).trim();
+    const layout = {
+      paper_bgcolor:"transparent", plot_bgcolor:"transparent", showlegend:false,
+      font:{family:theme("sans"),size:12,color:theme("text")},
+      hoverlabel:{bgcolor:theme("selected"),font:{color:theme("bright")}}
+    };
     const keys = [...new Set([...states.keys(),...Object.keys(counts)])].filter(k => counts[k]);
     const segments = keys.map(k => {
-      const [label,color] = states.get(k) || ["Другие","#b9c1cc"];
-      return {key:k,label,color,value:counts[k]};
+      const [label,color] = states.get(k) || ["Другие","soft"];
+      return {key:k,label,color:theme(color),value:counts[k]};
     });
     const name = metric==="tasks"?"Задачи":"Агенты";
     $("statusHeading").textContent = name+" по статусам";
@@ -157,7 +158,7 @@ export class Analytics {
     const pie = {
       type:"pie",hole:.74,sort:false,direction:"clockwise",textinfo:"none",showlegend:true,
       labels:segments.map(s => s.label+" · "+s.value), values:segments.map(s => s.value),
-      marker:{colors:segments.map(s => s.color),line:{width:2,color:"#1b1c1f"}},
+      marker:{colors:segments.map(s => s.color),line:{width:2,color:theme("surface")}},
       hovertemplate:"%{label} (%{percent})<extra></extra>"
     };
     try {
@@ -167,12 +168,12 @@ export class Analytics {
         Plotly.react($("statusPlot"),[pie],{
           ...layout,showlegend:true,height:240,margin:{t:5,r:10,b:5,l:10},
           legend:{orientation:"h",x:.5,xanchor:"center",y:-.05,itemclick:false,itemdoubleclick:false},
-          annotations:[{text:String(n),showarrow:false,x:.5,y:.5,xref:"paper",yref:"paper",font:{size:29,color:"#f0f1f3"}}]
+          annotations:[{text:String(n),showarrow:false,x:.5,y:.5,xref:"paper",yref:"paper",font:{size:29,color:theme("bright")}}]
         },config),
         Plotly.react($("projectPlot"),bars,{
           ...layout,barmode:"stack",bargap:.42,height:Math.max(150,rows.length*32+46),
           margin:{t:5,r:18,b:28,l:18},
-          xaxis:{rangemode:"tozero",gridcolor:"#33353b",zeroline:false,dtick:Math.max(1,Math.ceil(total(rows[0][metric])/6)),fixedrange:true},
+          xaxis:{rangemode:"tozero",gridcolor:theme("rule"),zeroline:false,dtick:Math.max(1,Math.ceil(total(rows[0][metric])/6)),fixedrange:true},
           yaxis:{type:"category",autorange:"reversed",tickvals:ids,ticktext:rows.map(p => tick(p.title)+"  "),automargin:true,fixedrange:true}
         },config)
       ]);

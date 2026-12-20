@@ -86,6 +86,27 @@ def answer(ws, query):
     pytest.fail("Turn did not finish")
 
 
+@pytest.mark.parametrize("start, active", [(False, "voice"), (True, "board")])
+def test_console_and_voice_profile_share_navigation_and_theme(runtime, start, active):
+    with connected(runtime, start_on_display=start) as (client, _, _):
+        headers = []
+        for path, current in [("/", active), ("/profile", "profile")]:
+            page = client.get(path).text
+            assert 'href="/assets/theme.css"' in page
+            assert "APP_HEADER" not in page and "INITIAL_VIEW" not in page
+            header = re.search(r'<header class="app-header">.*?</header>', page, re.S)[0]
+            assert 'aria-label="HoloStark"' in header
+            assert header.count('aria-current="page"') == 1
+            assert f'id="{current}Nav" aria-current="page"' in header
+            assert all(f'href="{url}"' in header for url in ("/#voice", "/#board", "/profile"))
+            headers.append(header.replace(' aria-current="page"', ''))
+            for name in ("clock", "linkState", "linkDot"):
+                assert page.count(f'id="{name}"') == 1
+        assert headers[0] == headers[1]
+        assert 'id="timer"' in page and 'id="wave"' in page
+        assert client.get("/assets/theme.css").status_code == 200
+
+
 def test_screen_belongs_to_the_console(runtime):
     with connected(runtime, start_on_display=True) as (client, _, _):
         page = client.get("/")

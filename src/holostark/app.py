@@ -177,23 +177,30 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     def display_link():
         return RedirectResponse("/#board" if display_factory is not None else "/")
 
+    def render_page(directory: Path, active: str):
+        page = (directory / "index.html").read_text(encoding="utf-8")
+        header = (CONSOLE / "header.html").read_text(encoding="utf-8")
+        header = header.replace(f'id="{active}Nav"', f'id="{active}Nav" aria-current="page"')
+        if directory == CONSOLE:
+            workspace = (CONSOLE / "holostar.html").read_text(encoding="utf-8") if app.state.board else ""
+            page = page.replace("WORKSPACE_TEMPLATE", workspace)
+        page = page.replace("APP_HEADER", header).replace("INITIAL_VIEW", view)
+        return HTMLResponse(page.replace("VOICE_TOKEN", token))
+
     @app.get("/")
     def console():
-        page = (CONSOLE / "index.html").read_text(encoding="utf-8")
-        workspace = (CONSOLE / "holostar.html").read_text(encoding="utf-8") if app.state.board else ""
-        page = page.replace("WORKSPACE_TEMPLATE", workspace)
-        return HTMLResponse(page.replace("VOICE_TOKEN", token).replace("INITIAL_VIEW", view))
+        return render_page(CONSOLE, "board" if view == "board" else "voice")
 
     @app.get("/profile")
     def page():
-        return HTMLResponse((UI / "index.html").read_text(encoding="utf-8").replace("VOICE_TOKEN", token))
+        return render_page(UI, "profile")
 
     @app.get("/assets/{name}")
     def asset(name: str):
         if name == "plotly.min.js" and app.state.board:
             from importlib.resources import files
             return FileResponse(files("plotly").joinpath("package_data", name), media_type="text/javascript")
-        if name in {"console.js", "console.css", "reactor.js", "mark.svg", "capture.js",
+        if name in {"console.js", "console.css", "theme.css", "reactor.js", "mark.svg", "capture.js",
                     "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css", "analytics.js",
                     "orbit.js"}:
             return FileResponse(CONSOLE / name)

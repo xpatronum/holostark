@@ -44,7 +44,7 @@ export class Backlog {
       $("draftStatus").textContent=options.length?"Задачу сможет взять свободный агент канала.":"Нет доступных каналов.";
       $("draftSubmit").disabled=!options.length;
     }catch{
-      if(!request.signal.aborted)$("draftStatus").textContent="Не удалось загрузить проекты HoloStar.";
+      if(!request.signal.aborted)$("draftStatus").textContent="Не удалось загрузить проекты HoloStark.";
     }
   }
 
@@ -60,7 +60,7 @@ export class Backlog {
       const response=await fetch("/api/board/backlog",{method:"POST",signal:AbortSignal.timeout(18000),
         headers:{"x-voice-token":this.token,"Content-Type":"application/json"},body:JSON.stringify({run,text})});
       if(response.status!==204)throw Error();
-      $("draftStatus").textContent="Задача в очереди HoloStar.";
+      $("draftStatus").textContent="Задача в очереди HoloStark.";
       if(this.question===this.original)this.remember("");
       this.workspace?.sync();
     }catch{

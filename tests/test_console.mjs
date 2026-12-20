@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 const ui=fileURLToPath(new URL("../src/holostark/ui/", import.meta.url));
-const html=readFileSync(ui+"index.html","utf8");
+const html=readFileSync(ui+"index.html","utf8").replace("APP_HEADER",readFileSync(ui+"header.html","utf8"));
 let current=0, tick, socket, now=1_000_000;
 Date.now=()=>now;
 class Element {
