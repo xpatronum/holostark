@@ -1,12 +1,41 @@
 """Contracts for microphone recognition and speaker verification."""
 
 import abc
-from typing import TypedDict
+from dataclasses import dataclass
+from typing import NotRequired, TypedDict
 
 import numpy as np
 from numpy.typing import NDArray
 
 Samples = NDArray[np.float32]
+
+
+@dataclass(frozen=True)
+class Detection:
+    """One acoustic match, with an end sample relative to the start of the stream."""
+
+    sample: int
+    probability: float
+
+
+class IWakeDetector(abc.ABC):
+    """Local keyword spotting on mono float32 at 16 kHz. A hit never authenticates a speaker."""
+
+    @abc.abstractmethod
+    def reset(self) -> None:
+        """Start a new utterance, discarding any unfinished one."""
+
+    @abc.abstractmethod
+    def push(self, samples: Samples) -> list[Detection]:
+        """Return new hits in chronological order."""
+
+    @abc.abstractmethod
+    def finish(self) -> list[Detection]:
+        """Flush the tail without repeating hits already emitted by push."""
+
+    @abc.abstractmethod
+    def close(self) -> None:
+        """Release the stream."""
 
 
 class IRecognitionProvider(abc.ABC):
@@ -45,6 +74,7 @@ class Verification(TypedDict):
     threshold: float
     matched: bool
     reason: str
+    name_only: NotRequired[bool]
 
 
 class ISpeakerProfile(abc.ABC):
@@ -65,6 +95,10 @@ class ISpeakerProfile(abc.ABC):
     @abc.abstractmethod
     def verify(self, audio: Samples) -> Verification:
         """Decide whether the whole utterance matches the enrolled voice."""
+
+    def verify_wake(self, audio: Samples) -> Verification:
+        """Verify a possibly short keyword utterance without skipping identity checks."""
+        return self.verify(audio)
 
     @abc.abstractmethod
     def set_threshold(self, value: float | None) -> ProfileStatus:

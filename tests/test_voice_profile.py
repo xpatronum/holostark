@@ -145,3 +145,26 @@ def test_reject_conflicting_vectors_when_reloading(ready):
     ready.path.write_text(json.dumps(state))
     with pytest.raises(ValueError, match="Повреждён"):
         vp.VoiceProfile(ready.path)
+
+
+def test_brief_acoustic_wake_still_requires_identity_and_respects_manual_threshold(ready):
+    brief = phrase(200, 0.55)
+    assert not ready.verify(brief)["matched"]
+    assert ready.verify_wake(brief)["matched"]
+    assert not ready.verify_wake(phrase(400, 0.55))["matched"]
+    assert not ready.verify_wake(np.zeros(16000, np.float32))["matched"]
+    ready.set_threshold(0.72)
+    assert ready.verify_wake(brief)["threshold"] == 0.72
+
+
+def test_marginal_match_is_limited_to_the_name(ready):
+    # Simulate a speaker score between the brief and regular thresholds.
+    vector = 0.45 * ready._center()
+    vector[2] = np.sqrt(1 - 0.45 ** 2)
+    ready._encoder = lambda samples: vector
+    brief = phrase(200, 0.55)
+    match = ready.verify_wake(brief)
+    assert match["matched"] and match["name_only"]
+    assert not ready.verify_wake(phrase(200, 2))["matched"]
+    ready.set_threshold(0.50)
+    assert not ready.verify_wake(brief)["matched"]

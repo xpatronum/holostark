@@ -5,19 +5,21 @@ from importlib import import_module
 import os
 import re
 
-from src.asr.mask import IRecognitionProvider
+from src.asr.mask import IRecognitionProvider, IWakeDetector
 from src.harness.direct import DirectHarness
 from src.harness.mask import IAgentHarness
 from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
 from .config import Codex, ConsoleConfig, Hermes, OpenAICompatible, load_config
 from .errors import ProviderError
+from .launcher.models import JarvisModel
 from .mask import IRegistry, Provider
 
 
 class Registry(IRegistry):
     # Keep one assistant selector for existing clients and text plugins.
-    interfaces = {"text": (ILLMProvider, IAgentHarness), "speech": ISpeechProvider, "asr": IRecognitionProvider}
+    interfaces = {"text": (ILLMProvider, IAgentHarness), "speech": ISpeechProvider,
+                  "asr": IRecognitionProvider, "wake": IWakeDetector}
 
     def __init__(self):
         self._catalog: dict[str, dict[str, tuple[str, Callable[[], Provider]]]] = {
@@ -83,13 +85,21 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig) -> None:
 def build_registry(config: ConsoleConfig | None = None) -> Registry:
     """Composition root. Factories run only when the user selects a provider."""
     from src.asr.live_gigaam import GigaAM
+    from src.asr.wakeword import AudioCppWakeDetector
     from src.tts.streaming import Drama3Provider
 
     registry = Registry()
-    _register_harness(registry, config or load_config())
+    config = config or load_config()
+    _register_harness(registry, config)
     registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", Drama3Provider)
     registry.add("asr", "gigaam", "GigaAM v4", GigaAM)
     for name in os.getenv("HOLOSTARK_PLUGINS", "").split(","):
         if name.strip():
             import_module(name.strip()).register(registry)
+    # An explicitly configured plugin takes precedence over the installed model.
+    model = JarvisModel()
+    wake = config.microphone.wake_word
+    if config.microphone.active and wake and model.path.is_file() and not registry.describe()["wake"]:
+        registry.add("wake", "jarvis-v2", "Jarvis v2",
+                     lambda: AudioCppWakeDetector(model.verified(), threshold=wake.threshold))
     return registry

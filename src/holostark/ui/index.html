@@ -5,11 +5,13 @@
   <meta name="voice-token" content="VOICE_TOKEN"><title>HoloStark · AI Voice</title>
   <link rel="icon" href="/assets/mark.svg">
   <link rel="stylesheet" href="/assets/console.css">
+  <link rel="stylesheet" href="/assets/display.css">
   <script type="module" src="/assets/console.js"></script>
 </head>
-<body>
+<body data-view="INITIAL_VIEW">
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/></symbol>
   <symbol id="network" viewBox="0 0 24 24"><path d="M10 6 5 15m9-9 5 9M7 18h10"/><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/></symbol>
   <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c0-9 15-9 15 0"/></symbol>
   <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></symbol>
@@ -25,7 +27,7 @@
   <a class="brand" href="#voice"><img src="/assets/mark.svg" alt="" width="44" height="44"><b>Holo<span>Stark</span></b><small>AI VOICE</small></a>
   <nav aria-label="Разделы">
     <a id="voiceNav" href="#voice" aria-current="page"><svg><use href="#wave"/></svg>Ассистент</a>
-    <a id="boardNav" href="#board"><svg><use href="#network"/></svg>HoloStar<span id="badge" hidden></span></a>
+    <a id="boardNav" href="#board"><svg><use href="#monitor"/></svg>Экран<span id="badge" hidden></span></a>
     <a href="/profile"><svg><use href="#user"/></svg>Профиль</a>
   </nav>
   <div class="system"><i id="linkDot"></i><span id="linkState">Подключение</span><time id="clock"></time></div>
@@ -35,6 +37,31 @@
     <section class="hud" data-state="idle" id="hud" aria-labelledby="name">
       <div class="hudlabels mono"><span>J.A.R.V.I.S.</span><span id="signature">WESPEAKER</span></div>
       <div class="reactor"><canvas id="reactor" aria-hidden="true"></canvas></div>
+      <section id="display" aria-label="Экран HoloStar" hidden>
+        <div class="screen-toolbar">
+          <h2>HoloStar</h2>
+          <div role="group" aria-label="Вид экрана">
+            <button id="answerView" aria-pressed="true"><svg><use href="#monitor"/></svg>Результат</button>
+            <button id="agentsView" aria-pressed="false"><svg><use href="#network"/></svg>Агенты <span id="agentCount">0</span></button>
+          </div>
+        </div>
+        <div class="screen-center">
+          <div class="signature" aria-hidden="true">
+            <div class="orbit"><img src="/assets/mark.svg" width="54" height="54" alt=""></div>
+            <strong>J.A.R.V.I.S.</strong>
+          </div>
+          <div id="screenEmpty">
+            <h3>Что вывести на экран?</h3>
+            <p>Скажите «Джарвис, выведи на экран план» или выберите ответ из диалога.</p>
+          </div>
+          <article id="screenResult" tabindex="0" hidden>
+            <h3 id="screenTitle"></h3>
+            <div id="screenText" dir="auto"></div>
+          </article>
+          <ol id="screenAgents" aria-label="Запуски агентов" tabindex="0" hidden></ol>
+          <p id="screenStatus" role="status"></p>
+        </div>
+      </section>
       <div class="controls">
         <h1 id="name">Готов к работе</h1>
         <p id="guide">Начните фразу со слова «Джарвис»</p>
@@ -57,6 +84,7 @@
         <div id="messages" role="log" aria-live="polite"></div>
       </div>
       <div id="activity"><span id="timing"></span><button type="button" id="warm" title="Синтезировать тестовую фразу без воспроизведения"><svg><use href="#wave"/></svg>Прогреть голос</button><button id="interrupt" hidden><svg><use href="#stop"/></svg>Прервать</button></div>
+      <p id="remote-stop" role="status" hidden></p>
       <p id="notice" role="status" hidden></p>
       <form id="compose">
         <textarea id="question" rows="1" maxlength="1600" placeholder="Напишите Джарвису…" aria-label="Сообщение Джарвису"></textarea>
@@ -72,8 +100,7 @@
     <label><svg><use href="#chip"/></svg><span>Ассистент</span><select id="text"></select><svg><use href="#chevron"/></svg></label>
     <label><svg><use href="#voice"/></svg><span>Озвучка</span><select id="speech"></select><svg><use href="#chevron"/></svg></label>
   </section>
-  <footer><a href="#board"><i id="dbDot"></i><span id="boardState">HoloStar · подключение</span><svg><use href="#arrow"/></svg></a>
+  <footer><a id="screenLink" href="#board"><svg><use href="#monitor"/></svg>Вывести на экран</a>
     <a href="/profile" id="profile">Голосовой профиль ↗</a></footer>
 </main>
-<iframe id="board" title="HoloStar · агенты и события" hidden></iframe>
 </body></html>

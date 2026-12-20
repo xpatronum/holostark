@@ -89,7 +89,7 @@ class Profile:
 
 
 class Input:
-    def __init__(self, profile, mode, native, recognizer):
+    def __init__(self, profile, mode, native, recognizer, *, wake_factory=None):
         assert mode == "dialogue" and not native
         self.closed = False
 
@@ -186,9 +186,11 @@ def test_cancel_before_next_turn_and_continue_listening(lab):
         ws.send_json(dict(type="mic", source="browser"))
         assert ws.receive_json()["type"] == "listening"
         assert client.get("/api/status").json()["busy"]
-        for n in (1, 2, 3):
+        ws.send_bytes(bytes([1,0]))
+        for n in (2, 3):
             ws.send_bytes(bytes([n,0]))
-            assert ws.receive_json()["type"] == "result"
+            event = ws.receive_json()
+            assert event["type"] == "result" and event["matched"]
         assert messages(ws) == ["turn", "delta", "delta", "text_done", "done"]
         assert len(model.inputs) == 1 and model.inputs[0][-1]["content"] == "Джарвис, ответь"
         model.closed = False
@@ -263,3 +265,36 @@ def test_reject_provider_type_mismatch_and_invalid_pcm_rate():
     for key in ("bad", "invalid"):
         with pytest.raises(ProviderError):
             registry.create("speech", key)
+
+
+def test_audio_provider_switch_keeps_context_and_rejects_invalid_changes(lab):
+    client, token, model, voice = lab
+    registry = client.app.state.providers
+    registry.add("asr", "other", "Another", lambda: pytest.fail("Unexpected ASR startup"))
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token, speech="off"))
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(dict(type="ask", text="first"))
+        assert "audio" not in messages(ws)
+        for kind, key in [("speech", "drama3"), ("asr", "other")]:
+            switch = dict(type="provider", kind=kind, key=key)
+            ws.send_json(switch)
+            assert ws.receive_json() == switch
+        for kind, key in [("harness", "codex"), ("speech", "unknown"), ("asr", [])]:
+            ws.send_json(dict(type="provider", kind=kind, key=key))
+            assert ws.receive_json()["message"]
+        ws.send_json(dict(type="ask", text="second"))
+        assert "audio" in messages(ws)
+        assert model.inputs[-1][1]["content"] == "first"
+        ws.send_json(dict(type="ask", text="wait"))
+        assert ws.receive_json()["type"] == "turn"
+        assert ws.receive_json()["type"] == "delta"
+        ws.send_json(dict(type="provider", kind="speech", key="off"))
+        assert ws.receive_json()["message"]
+        ws.send_json(dict(type="cancel"))
+        assert ws.receive_json()["type"] == "cancelled"
+        ws.send_json(dict(type="provider", kind="speech", key="off"))
+        assert ws.receive_json()["key"] == "off"
+        ws.send_json(dict(type="ask", text="third"))
+        assert "audio" not in messages(ws)
+        assert [m["content"] for m in model.inputs[-1][1::2]] == ["first", "second", "third"]

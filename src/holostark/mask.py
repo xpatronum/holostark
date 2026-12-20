@@ -1,14 +1,15 @@
 """Interfaces between the dialogue, plugins and application adapters."""
 import abc
 from collections.abc import Callable
-from typing import Protocol
+from typing import ClassVar, Protocol
 
+from src.asr.mask import IWakeDetector
 from src.asr.mask import IRecognitionProvider
-from src.harness.mask import IAgentHarness
+from src.harness.mask import IAgentHarness, ScreenCard
 from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
 
-Provider = IRecognitionProvider | ILLMProvider | IAgentHarness | ISpeechProvider
+Provider = IRecognitionProvider | IWakeDetector | ILLMProvider | IAgentHarness | ISpeechProvider
 
 
 class IRegistry(abc.ABC):
@@ -35,4 +36,24 @@ class IOutput(Protocol):
 class IEventSink(Protocol):
     def __call__(self, stage: str) -> None:
         """Publish a bounded lifecycle event without recording conversation data."""
+        ...
+
+
+class IDisplay(Protocol):
+    """Per-connection companion to the spoken dialogue."""
+
+    shortcuts: ClassVar[dict[str, str]]
+
+    def __init__(self, output: IOutput): ...
+
+    async def navigate(self, text: str) -> bool:
+        """Handle a local navigation command without starting a turn."""
+        ...
+
+    async def begin(self, text: str) -> bool:
+        """Return whether the user asked to present this turn on screen."""
+        ...
+
+    async def show(self, card: ScreenCard) -> None:
+        """Present a dedicated visual result from the harness."""
         ...

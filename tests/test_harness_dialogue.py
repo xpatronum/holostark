@@ -158,3 +158,79 @@ def test_activity_and_approval_never_reach_voice_or_history(monkeypatch):
         assert histories[-1] == ["start", "Visible."]
         assert spoken == ["Visible.", "Visible."]
     assert closed == ["cancel", "cancel", "close"]
+
+
+@pytest.mark.parametrize("action", ["cancel", "reset", "replace", "approval"])
+def test_hermes_stop_outcome_survives_transition(monkeypatch, action):
+    import asyncio
+    from src.harness.hermes import HermesHarness
+
+    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+    monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)
+    stops, requests = [], []
+
+    class Pending(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"event":"tool.started"}\n\n'
+            await asyncio.Event().wait()
+
+    async def gateway(request):
+        path = request.url.path
+        if path == "/v1/runs":
+            requests.append(json.loads(request.content))
+            return httpx.Response(202, json={"run_id": str(len(requests))})
+        if path == "/v1/runs/1/stop":
+            stops.append(path)
+            return httpx.Response(503, text="private")
+        if path == "/v1/runs/1/events":
+            if action == "approval":
+                return httpx.Response(200, text='data: {"event":"approval.request"}\n\n')
+            return httpx.Response(200, stream=Pending())
+        assert path == "/v1/runs/2/events"
+        return httpx.Response(200, text='data: {"event":"run.completed","output":"OK"}\n\n')
+
+    registry = Registry()
+    registry.add("harness", "hermes", "Hermes", lambda: HermesHarness(
+        base_url="http://gateway.invalid/v1", transport=httpx.MockTransport(gateway)))
+    app = create_app(native=False, providers=registry, events=lambda: lambda stage: None)
+    with TestClient(app, base_url=BASE) as client, connection(client, "hermes") as ws:
+        ws.send_json(dict(type="ask", text="first"))
+        assert ws.receive_json()["type"] == "turn"
+        assert ws.receive_json()["type"] == "activity"
+        if action == "replace":
+            events = turn(ws, "second")
+            result = events[0]
+            assert result["type"] == "turn"
+        else:
+            if action != "approval":
+                ws.send_json(dict(type=action))
+            result = ws.receive_json()
+            assert result["type"] == ("error" if action == "approval" else "cancelled")
+            events = turn(ws, "second")
+            assert "remote_status" not in events[0]
+        assert result["remote_status"] == "unconfirmed"
+        assert "private" not in str(result)
+        assert events[-1] == {"type": "done"}
+        assert stops == ["/v1/runs/1/stop"]
+        assert requests[-1]["conversation_history"] == []
+
+
+def test_failing_activity_sink_keeps_reply_private_and_complete(monkeypatch, caplog):
+    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+
+    def offline(stage):
+        raise RuntimeError("private information")
+
+    class Agent(IAgentHarness):
+        async def stream(self, request):
+            yield ToolStarted()
+            yield TextDelta("Ready.")
+            yield TurnCompleted()
+
+    registry = Registry()
+    registry.add("harness", "mine", "Agent", Agent)
+    app = create_app(native=False, providers=registry, events=lambda: offline)
+    with TestClient(app, base_url=BASE) as client, connection(client, "mine") as ws:
+        events = turn(ws, "start")
+        assert events[-1] == {"type": "done"}
+        assert "private information" not in str(events) + caplog.text

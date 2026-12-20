@@ -1,6 +1,20 @@
 # The default when no config is supplied. Uses the local Codex CLI login.
 history_turns: 6
+speech:
+  queue_size: 24
+  first_timeout: 30
+  chunk_timeout: 10
+  drain_timeout: 120
 harness:
   type: codex
   # model: your-codex-model
   # effort: low
+
+# Defaults for "uv run holostark run". Save as configs/console.local.yaml to override.
+microphone:
+  enabled: true
+  auto_setup: true
+  # Set wake_word to null to skip the noncommercial Jarvis v2 model.
+  wake_word:
+    source: hf://justatom/holostark-jarvis-v2-gguf
+    threshold: 0.94

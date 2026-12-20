@@ -1,6 +1,6 @@
 # HoloStark streaming conversations
 
-[Voice console](http://127.0.0.1:8097/) · [Voice profile](http://127.0.0.1:8097/profile) · [Voice Lab](http://127.0.0.1:8095/) · [HoloStar dashboard](http://127.0.0.1:8097/#board)
+[Voice console](http://127.0.0.1:8097/) · [Voice profile](http://127.0.0.1:8097/profile) · [Voice Lab](http://127.0.0.1:8095/) · [HoloStar screen](http://127.0.0.1:8097/#board)
 
 ## How a turn works
 
@@ -8,7 +8,8 @@ The FastAPI application in [app.py](../src/holostark/app.py) calls [`build_regis
 
 ```text
 Keyboard ─────────────────────────────────────────────────────────────┐
-Microphone → Echo cancellation → VAD → WeSpeaker → GigaAM → Wake word ┤
+Microphone → Echo cancellation → VAD ┬→ WeSpeaker → GigaAM → Address ─┤
+                                     └→ Jarvis v2 (optional) ──┘      │
                                                                       ↓
                                                                 Conversation
                                                                       ↓
@@ -18,6 +19,8 @@ Browser ←───────────────────────
    ↑                                                                  ↓
    └── PCM16 audio ← ISpeechProvider ← Bounded queue ← Complete phrases
 ```
+
+Jarvis v2 scores the start of the utterance while audio arrives. After speech ends, WeSpeaker checks the speaker before GigaAM transcribes the command. A detector hit can help correct a misheard name in the [address check](live-voice.md#microphone-settings). The listener also accepts an exact leading name without a hit.
 
 Each WebSocket connection owns one [`Conversation`](../src/holostark/conversation.py). As text arrives, the server sends it to the browser and queues complete phrases for synthesis. The browser keeps receiving text if synthesis fails.
 
@@ -50,7 +53,7 @@ Copy an example to `configs/local.yaml`, which Git ignores. Adjust the settings,
 uv run --locked holostark run --no-mic --config configs/local.yaml
 ```
 
-The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the console uses Codex. Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
+The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the launcher reads `configs/console.local.yaml` in the workspace if present. The defaults use Codex and [automatic microphone setup](live-voice.md#microphone-settings). Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
 
 Use `api_key: ${NAME}` to read a key from the server environment or `api_key: null` for an unauthenticated local server. Only `api_key` supports expansion. Keep secrets out of YAML and use HTTPS for remote endpoints. The browser receives registered IDs and labels. It cannot change endpoints, keys or model options.
 
@@ -73,7 +76,7 @@ For each turn, `Conversation` builds a fresh snapshot of the system instruction,
 
 ### Agent runtimes
 
-The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness rejects requests for actions. Other Codex sessions can still use their own HoloStar hooks.
+The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness rejects requests for actions.
 
 The [Hermes harness](../src/harness/hermes.py) starts a fresh `POST /v1/runs` with the current input and local history, then reads `GET /v1/runs/{id}/events`. The gateway profile controls tool access and may retain data independently of the console. Review that profile before enabling the microphone. HoloStark never grants approval. On an approval request it reports the event, requests `POST /v1/runs/{id}/stop` and ends the turn. Stopping remote work depends on gateway availability and receipt of the run ID. It cannot undo completed actions.
 
@@ -81,14 +84,14 @@ Hermes receives at most one stop request per run. For a pending stop, HoloStark 
 
 ## Configuration
 
-Run `uv run holostark doctor` to inspect the host. The launcher uses its own Python environment for every server. Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md), [microphone input](live-voice.md) and [HoloStar](../tools/holostar/README.md).
+Run `uv run holostark doctor` to inspect the host. The launcher uses its own Python environment for every server. Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md) and [microphone input](live-voice.md).
 
 | Variable | Purpose and default |
 |---|---|
 | `HOLOSTARK_HOME` | Workspace for models, data and output. Defaults to the checkout for editable installs and a per-user data directory for wheels. |
 | `HOLOSTARK_CONFIG` | Optional console YAML path. The default harness is Codex. |
 | `LIVE_VOICE_PORT` | Console port. Defaults to `8097`. |
-| `HOLOSTARK_MIC` | Set to `off` to skip microphone models. The default is `auto`. |
+| `HOLOSTARK_MIC` | Set to `off` to skip microphone preparation and input. Otherwise the YAML settings apply. |
 | `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Codex executable, model and reasoning effort. Defaults to `codex`, the CLI's configured model and `low`. |
 | `HOLOSTARK_DRAMA3_BASE_URL` | audio.cpp URL including `/v1`. Defaults to `http://127.0.0.1:18095/v1`. Set `DRAMA3_NATIVE_PORT` to change the default local port. |
 | `HOLOSTARK_DRAMA3_MODEL` | Model ID sent to audio.cpp. Defaults to `drama-3`. |
@@ -131,10 +134,38 @@ A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The r
 - **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
 - **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for speech and ends a successful turn with one `TurnCompleted`. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
 - **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../src/asr/mask.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. The server still checks the speaker and wake word.
+- **Wake word** (`"wake"`) implements [`IWakeDetector`](../src/asr/mask.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server uses the first registered detector and owns one instance per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser cannot select a detector or assert a match.
 
 To replace speaker verification, set the `profile_factory` argument of `create_app` to a function that accepts a path and returns an [`ISpeakerProfile`](../src/asr/mask.py). To change how the server reports activity, set `events` to a zero-argument factory that returns an [`IEventSink`](../src/holostark/mask.py).
 
 Release resources in a `finally` block inside each generator. Use `src.holostark.errors.ProviderError` for messages that are safe to show in the browser. Keep credentials and request bodies out of error messages.
+
+## Native screen
+
+HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **Экран** tab. The microphone and reply keep running when you switch views. The launcher accepts `run --board` to select this view on opening `/` and `run --no-board` to disable it. An explicit `#voice` or `#board` link selects the initial view when enabled. Old `/board/` bookmarks redirect to the console.
+
+| Request | Behavior |
+|---|---|
+| “Джарвис, выведи на экран план выпуска” or “Show the plan on screen” | The server sends `{"type":"display","view":"answer"}` after `turn`. The client renders the same text stream as the chat. |
+| “Покажи последний ответ” or **На экран** under a reply | Presents a completed answer locally. |
+| “Покажи агентов” | Shows the latest turn's launch count and up to 50 most recent launches. The first `subagent_started` in a turn opens the list automatically. |
+| “Открой экран” or “Закрой экран” | Switches between display and assistant. |
+
+The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The built-in Codex configuration disables delegation. Launches carry no tool arguments, remote IDs or inferred completion state.
+
+A harness can present separate plain text while giving a short spoken reply. In its `stream` method, yield the following events.
+
+```python
+from src.harness.mask import ScreenCard, TextDelta, TurnCompleted
+
+yield ScreenCard("Release plan", "1. Run checks\n2. Review results")
+yield TextDelta("The plan is ready.")
+yield TurnCompleted()
+```
+
+A `ScreenCard` produces `display` with view `card`, title (1–120 characters) and text (1–8000). The card replaces the previous result and stays out of speech and model history. Always include a visible text reply. The screen renders plain text and never executes markup or instructions in model output. **Новый диалог** clears the screen. Each tab has its own session.
+
+The application constructor accepts `create_app(display_factory=HoloStar, start_on_display=True)`. Supply an [IDisplay](../src/holostark/mask.py) implementation that takes the socket output, or pass `display_factory=None` to disable the screen. The default [implementation](../src/holostark/display.py) interprets explicit requests and sends presentation events. The [browser view](../src/holostark/ui/display.js) owns rendering and navigation.
 
 ## WebSocket protocol
 
@@ -163,4 +194,4 @@ The first `audio` event gives the sample rate in `rate`. Binary audio frames can
 
 ## Data flow
 
-The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. HoloStar receives only activity and turn status metadata. Resetting local context has no effect on a provider's own storage. Keep the server ports private.
+The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.

@@ -58,11 +58,16 @@ def test_default_and_env(monkeypatch, tmp_path):
 @pytest.mark.parametrize("yaml", [
     "harness: {type: direct}",
     "harness: {type: private-value}",
+    "harness: {type: codex}\nspeech: {queue_size: 0}",
+    "harness: {type: codex}\nspeech: {chunk_timeout: .inf}",
+    "harness: {type: codex}\nspeech: {first_timeout: -1}",
+    "harness: {type: codex}\nspeech: {drain_timeout: 0}",
     "harness: {type: codex}\nhistory_turns: -1",
     "harness: {type: codex}\nhistory_turns: true",
     "harness: {type: codex}\nllm: {type: anthropic, model: x, base_url: https://llm/v1}",
     "harness: {type: codex}\nharness: {type: direct}",
     "harness: {type: codex}\ntypo: private-value",
+    "harness: {type: hermes, base_url: http://host/v1, stop_timeout: 0}",
     "harness: {type: hermes, base_url: http://user:private-value@host/}",
     "harness: {type: hermes, base_url: http://host/v1?secret=private-value}",
     "harness: {type: hermes, base_url: http://host/v1, api_key: private-value}",
@@ -87,7 +92,7 @@ def test_cli_resolves_config_before_chdir(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.os, "environ", os.environ.copy())
     monkeypatch.setattr(cli.os, "execv", Mock())
     path = tmp_path / "my server.yaml"
-    path.write_text("harness: {type: direct}")
+    path.write_text("harness: {type: codex}\nmicrophone: {enabled: false}")
     host = platform.Host("linux", "x86_64")
     cli._run(cli._parser().parse_args(["run", "--config", path.name]), host)
     assert Path.cwd() == cli.ROOT

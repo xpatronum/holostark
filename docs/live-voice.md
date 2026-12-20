@@ -11,27 +11,51 @@ The interface and enrollment prompts are currently in Russian. During enrollment
 
 ## Install the microphone dependencies
 
-Start with the [console setup](../README.md#start-with-the-keyboard). Install Git, CMake and a C++ toolchain. From the repository root, run
+Install uv, Git, CMake and a C++ toolchain. From the checkout, run
 
 ```sh
-uv run holostark setup mic
+uv run holostark run
 ```
 
-This installs the `mic` extra, builds the CPU recognizer and downloads the three models below. The installer verifies each model's SHA-256 checksum and preserves existing files on a mismatch. This setup works independently of Drama 3. The first build fetches a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout if necessary. Set `AUDIOCPP_SRC` to use your own checkout with GigaAM v4 support. Subsequent builds reuse the CMake source directory.
+The launcher installs missing Python dependencies in the managed uv environment, builds the CPU library from a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout and downloads the weights below. The default setup includes the [noncommercial Jarvis model](#microphone-settings). Use `--no-mic` to skip microphone preparation. The console starts with capture off.
 
-For manual model management, add `--no-download` and place the files at the following paths under the [workspace](../README.md#python-environments).
+The installer verifies SHA-256 before using model files. It leaves mismatched files in place and reports the problem. With the dependencies and weights installed, a normal launch reuses them without downloading models or running CMake. Set `AUDIOCPP_SRC` to use your own audio.cpp source tree with GigaAM v4 and open_wake_word support.
+
+For advance or offline provisioning, `uv run holostark setup mic` still prepares the same weights. Add `--no-download` to skip remote weights and provide files under the [workspace](../README.md#python-environments). This flag still allows dependency installation, native source downloads and local GGUF imports.
 
 | Source | Destination |
 |---|---|
 | [GigaAM v4 GGUF](https://huggingface.co/amx-community/GigaAM-v4-GGUF) | `.models/speaker-probe/gigaam-v4-rnnt-q8_0.gguf` |
 | `voxceleb_resnet34_LM.onnx` from [WeSpeaker ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/tree/f0c48c298fd835726c27956a5d617bad7115627e) | `.models/Wespeaker--resnet34/model.onnx` |
 | `silero_vad_v6.onnx` from faster-whisper 1.2.1 | `.models/speaker-probe/silero_vad_v6.onnx` |
+| [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf) | `.models/wakeword/jarvis-v2.gguf` |
 
 ### Optional WASAPI capture
 
 For Windows playback audio, run `uv run holostark setup capture`. In WSL this uses `py.exe` and `wslpath` to install PyAudioWPatch, NumPy and soxr into an isolated folder under Windows local application data. On native Windows the same packages come from the `capture` extra in the active environment. The command lists the available devices without recording audio.
 
 For echo cancellation, put SpeexDSP under `.models/speaker-probe/`. Use `libspeexdsp.so.1` from `libspeexdsp1` in WSL or `libspeexdsp.dll` on native Windows. Browser capture remains available without this library.
+
+## Microphone settings
+
+These defaults work without a config file. Put overrides in `configs/console.local.yaml` under the workspace. A microphone-only file uses the default Codex harness.
+
+```yaml
+microphone:
+  enabled: true
+  auto_setup: true
+  wake_word:
+    source: hf://justatom/holostark-jarvis-v2-gguf
+    threshold: 0.94
+```
+
+- Set `enabled: false` to disable microphone preparation and input. The `--no-mic` flag and `HOLOSTARK_MIC=off` override YAML for the console.
+- Set `auto_setup: false` to use a manually prepared microphone without installing anything during launch. The explicit `setup mic` and `setup voice` commands remain available.
+- Set `wake_word: null` to skip the bundled detector even if already cached. The standard listener still recognizes an exact leading name in the transcript. A separately registered wake plugin takes precedence over the built-in detector.
+- `threshold` controls acoustic detection and must be between 0 and 1, exclusive. Lower values can increase false activations. The speaker verification threshold is independent.
+- `source` can be a public `hf://OWNER/REPOSITORY` mirror or a local file relative to the YAML file. For explicit setup, `--wake-model` overrides the source. The cached Jarvis v2 file must match SHA-256 `40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395`.
+
+Jarvis v2 contains converted [openWakeWord](https://github.com/dscripka/openWakeWord#license) components. The weights are licensed for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To avoid downloading them, disable the bundled model before the first launch.
 
 ## Start the console
 
@@ -78,7 +102,11 @@ Listening lasts up to two minutes or until the wake word and speaker checks pass
 
 In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. The listener buffers at most 405 frames of 32 ms per utterance in memory. WeSpeaker verifies each completed utterance before GigaAM v4 RNN-T Q8_0 transcribes it on the CPU through audio.cpp. This order adds recognition time after the end of speech.
 
-The console silently drops rejected phrases, including follow-ups and stop commands. The profile page can show diagnostic similarity scores. Noise tests never invoke recognition. Only explicit enrollment can transcribe a prompt before a profile exists. The current wake word check reads the start of a verified transcript. A [dedicated detector](../TODO.md#voice-activation) is planned.
+The console silently drops rejected phrases, including follow-ups and stop commands. The profile page can show diagnostic similarity scores. Noise tests never invoke recognition. Only explicit enrollment can transcribe a prompt before a profile exists.
+
+When enabled, Jarvis v2 processes up to the first 1.75 seconds of each utterance, including audio buffered before VAD fired. It uses the same audio.cpp CPU library as GigaAM. The default detection threshold is 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. Outside enrollment, the server verifies the speaker before transcription. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. An unrelated phrase cannot trigger a command on the strength of a detector hit alone.
+
+A detected name can be as short as 0.32 seconds. For speech shorter than one second, the automatic speaker threshold for acknowledging the name is capped at 0.40. If the score falls below the normal threshold, only the name may reach the assistant. A manual speaker threshold always takes precedence. These settings trade some false activations for higher recall.
 
 WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. The automatic threshold is an initial estimate based on how similar your enrollment samples are. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
 

@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from . import capture, models, native, services
+from ..config import MicrophoneSettings, load_config
 from .platform import Host, PROJECT, ROOT, detect_host
 
 
@@ -18,7 +19,6 @@ FEATURES = {
     "mic": ("torch", "torchaudio", "onnxruntime"),
     "capture": ("pyaudiowpatch", "soxr"),
     "evaluation": ("faster_whisper", "scipy"),
-    "board": ("rethinkdb",),
 }
 BACKENDS = ("cpu", "cuda", "metal")
 
@@ -31,10 +31,16 @@ def _parser() -> argparse.ArgumentParser:
     setup = actions.add_parser("setup", help="prepare one or more optional features")
     setup.add_argument("features", nargs="+", choices=("voice", *FEATURES),
                        help="voice selects lab, mic and Windows capture when available")
+    setup.add_argument("--config", type=Path, help="console YAML settings for mic or voice")
+    setup.add_argument("--wake-model", metavar="SOURCE",
+                       help="install Jarvis v2 (CC BY-NC-SA 4.0) with mic or voice from a file or hf://owner/repo")
     setup.add_argument("--no-download", action="store_true", help="skip model weights, still install packages and build")
     setup.add_argument("--dry-run", action="store_true", help="show the plan without changing the environment")
     run = actions.add_parser("run", help="start a local server (default: console)")
-    run.add_argument("target", nargs="?", choices=("console", "lab", "board"), default="console")
+    run.add_argument("target", nargs="?", choices=("console", "lab"), default="console")
+    display = run.add_mutually_exclusive_group()
+    display.add_argument("--board", action="store_true", help="show the built-in screen on opening the console")
+    display.add_argument("--no-board", action="store_true", help="disable the built-in screen")
     run.add_argument("--no-mic", action="store_true", help="disable microphone models in the console")
     run.add_argument("--config", type=Path, help="console YAML settings (overrides HOLOSTARK_CONFIG)")
     run.add_argument("--port", type=int)
@@ -96,9 +102,9 @@ def _doctor(host: Host, as_json: bool) -> None:
         "codex": shutil.which(os.getenv("HOLOSTARK_CODEX_BIN") or "codex"),
         "cmake": shutil.which("cmake"),
         "git": shutil.which("git"),
-        "docker": shutil.which("docker"),
         "lab_server": Path(os.getenv("AUDIOCPP_SERVER", native.lab_server(host.system))).is_file(),
         "lab_weights": Path(os.getenv("DRAMA3_MODEL", native.MODEL_PATH)).is_file(),
+        "wake_model": models.JarvisModel().path.is_file(),
         "mic_library": native.mic_library(host.system).is_file(),
         "mic_weights": all((ROOT / ".models" / name).is_file() for name in models.MIC_FILES),
         "capture": "WASAPI + browser" if capture.windows_command() and capture.speex_library().is_file() else "browser",
@@ -140,8 +146,50 @@ def _features(requested: list[str], host: Host) -> list[str]:
     return list(dict.fromkeys(selected))
 
 
+class MicrophoneSetup:
+    """Prepare a console microphone without selecting Voice Lab or starting a server."""
+
+    def __init__(self, settings: MicrophoneSettings, *, source: str | None = None, download: bool = True):
+        self.download = download
+        self.source = source or (settings.wake_word.source if settings.wake_word else None)
+        if not download and self.source and self.source.startswith("hf://"):
+            self.source = None
+
+    def ensure(self, host: Host) -> None:
+        build = not native.mic_ready(host.system, wake=bool(self.source))
+        if build:
+            for tool in (["cmake"] if os.getenv("AUDIOCPP_SRC") else ["cmake", "git"]):
+                if not shutil.which(tool):
+                    raise RuntimeError(f"Install {tool} to build microphone support or run with --no-mic.")
+        if _missing("mic", host):
+            print("Installing microphone dependencies", flush=True)
+            _sync(["mic"], host)
+        if build:
+            print("Building audio.cpp for the microphone", flush=True)
+            native.setup_mic()
+        self.install_weights()
+
+    def install_weights(self) -> None:
+        if self.download:
+            models.mic_weights()
+        if self.source:
+            model = models.JarvisModel()
+            if model.path.is_file():
+                model.verified()
+            else:
+                print("Installing Jarvis v2 (CC BY-NC-SA 4.0, noncommercial)", flush=True)
+                model.install(self.source)
+
+
 def _setup(args, host: Host) -> None:
     features = _features(args.features, host)
+    if args.config is not None and "mic" not in features:
+        raise ValueError("--config only applies to mic or voice setup")
+    if args.wake_model is not None:
+        if "mic" not in features or not args.wake_model:
+            raise ValueError("--wake-model requires mic or voice and a model source")
+        if args.no_download and args.wake_model.startswith("hf://"):
+            raise ValueError("--no-download requires a local file for --wake-model")
     if args.backend and "lab" not in features:
         raise ValueError("--backend only applies to lab")
     backend = _backend(host, args.backend) if "lab" in features else None
@@ -149,9 +197,15 @@ def _setup(args, host: Host) -> None:
         raise ValueError("WASAPI requires Windows or WSL. Use 'holostark setup mic' and browser input here.")
     if "capture" in features and host.system == "wsl" and not capture.windows_command():
         raise ValueError("WSL capture needs py.exe, wslpath and Windows interop. Use browser input instead.")
+    mic = None
+    if "mic" in features:
+        mic = MicrophoneSetup(load_config(args.config).microphone, source=args.wake_model,
+                              download=not args.no_download)
     print(f"{host.system} / {host.machine} | {ROOT}", flush=True)
     for feature in features:
         print(f"setup {feature}" + (f" ({backend})" if feature == "lab" else ""), flush=True)
+    if mic and mic.source:
+        print("Jarvis v2 wake word (CC BY-NC-SA 4.0, noncommercial)", flush=True)
     if not args.no_download:
         if backend:
             print("Drama 3 weights: 22.9 GiB", flush=True)
@@ -170,8 +224,6 @@ def _setup(args, host: Host) -> None:
         tools.append("cmake")
         if backend or not os.getenv("AUDIOCPP_SRC"):
             tools.append("git")
-    if "board" in features:
-        tools.append("docker")
     for tool in tools:
         if not shutil.which(tool):
             raise RuntimeError(f"Install {tool} and make it available on PATH.")
@@ -181,18 +233,17 @@ def _setup(args, host: Host) -> None:
             native.setup_lab(backend, download=not args.no_download)
         elif feature == "mic":
             native.setup_mic()
-            if not args.no_download:
-                models.mic_weights()
+            mic.install_weights()
         elif feature == "capture":
             capture.setup_capture()
-        elif feature == "board":
-            services.setup_board()
         elif feature == "evaluation" and not args.no_download:
             models.whisper_weights()
 
 
 def _run(args, host: Host) -> None:
     target = args.target
+    if (args.board or args.no_board) and target != "console":
+        raise ValueError("--board and --no-board only apply to the console")
     if args.no_mic and target != "console":
         raise ValueError("--no-mic only applies to the console")
     if args.config is not None and target != "console":
@@ -201,34 +252,36 @@ def _run(args, host: Host) -> None:
         raise ValueError("--backend only applies to lab")
     if args.port is not None and not 1 <= args.port <= 65535:
         raise ValueError("Port must be between 1 and 65535")
+    if target == "console" and not args.no_mic:
+        mic = load_config(args.config).microphone
+        if mic.active and mic.auto_setup:
+            MicrophoneSetup(mic).ensure(host)
     python = sys.executable
-    if target == "board":
-        _require(["board"], host)
-        cmd = [python, "-B", "-m", "tools.holostar.server", "--port", str(args.port or 8094)]
+    if target == "lab":
+        _require(["lab"], host)
+        os.environ["DRAMA3_BACKEND"] = _backend(host, args.backend, runtime=True)
+        if os.environ["DRAMA3_BACKEND"] == "cuda":
+            _cuda_paths(host)
+        os.environ.setdefault("OMP_NUM_THREADS", "8")
+        app = "src.tts.drama3:app"
+        port = args.port or os.getenv("DRAMA3_PORT", "8095")
+        flags = []
     else:
-        if target == "lab":
-            _require(["lab"], host)
-            os.environ["DRAMA3_BACKEND"] = _backend(host, args.backend, runtime=True)
-            if os.environ["DRAMA3_BACKEND"] == "cuda":
-                _cuda_paths(host)
-            os.environ.setdefault("OMP_NUM_THREADS", "8")
-            app = "src.tts.drama3:app"
-            port = args.port or os.getenv("DRAMA3_PORT", "8095")
-            flags = []
-        else:
-            if config := args.config or os.getenv("HOLOSTARK_CONFIG"):
-                # Resolve against the caller's directory before switching to HOLOSTARK_HOME.
-                os.environ["HOLOSTARK_CONFIG"] = str(Path(config).expanduser().resolve(strict=True))
-            if args.no_mic:
-                os.environ["HOLOSTARK_MIC"] = "off"
-            os.environ.update(CUDA_VISIBLE_DEVICES="", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
-            os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), os.environ.get("PATH", "")])
-            app = "src.holostark.app:app"
-            port = args.port or os.getenv("LIVE_VOICE_PORT", "8097")
-            os.environ["LIVE_VOICE_PORT"] = str(port)
-            flags = ["--no-proxy-headers", "--ws", "auto", "--ws-max-size", "16384", "--ws-max-queue", "18"]
-        cmd = [python, "-B", "-m", "uvicorn", app, "--host", "127.0.0.1", "--port", str(port),
-               "--workers", "1", "--no-access-log", *flags]
+        if config := args.config or os.getenv("HOLOSTARK_CONFIG"):
+            # Resolve against the caller's directory before switching to HOLOSTARK_HOME.
+            os.environ["HOLOSTARK_CONFIG"] = str(Path(config).expanduser().resolve(strict=True))
+        if args.board or args.no_board:
+            os.environ["HOLOSTARK_DISPLAY"] = "board" if args.board else "off"
+        if args.no_mic:
+            os.environ["HOLOSTARK_MIC"] = "off"
+        os.environ.update(CUDA_VISIBLE_DEVICES="", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
+        os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), os.environ.get("PATH", "")])
+        app = "src.holostark.app:app"
+        port = args.port or os.getenv("LIVE_VOICE_PORT", "8097")
+        os.environ["LIVE_VOICE_PORT"] = str(port)
+        flags = ["--no-proxy-headers", "--ws", "auto", "--ws-max-size", "16384", "--ws-max-queue", "18"]
+    cmd = [python, "-B", "-m", "uvicorn", app, "--host", "127.0.0.1", "--port", str(port),
+           "--workers", "1", "--no-access-log", *flags]
     os.environ["HOLOSTARK_HOME"] = str(ROOT)
     ROOT.mkdir(parents=True, exist_ok=True)
     os.chdir(ROOT)

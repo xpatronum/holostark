@@ -10,6 +10,7 @@ from pydantic import (BaseModel, ConfigDict, Field, JsonValue, SecretStr, Valida
 import yaml
 
 from src.llm.openai_compatible import OpenAICompatibleProvider
+from .launcher.platform import ROOT
 
 
 class Settings(BaseModel):
@@ -45,6 +46,30 @@ class Endpoint(Settings):
         return SecretStr(key)
 
 
+class WakeWord(Settings):
+    """Source of the checksum-pinned Jarvis v2 model, or a local copy of that file."""
+
+    source: str = "hf://justatom/holostark-jarvis-v2-gguf"
+    threshold: float = Field(default=0.94, gt=0, lt=1)
+
+    @field_validator("source")
+    @classmethod
+    def validate_source(cls, value: str) -> str:
+        if "://" in value and not re.fullmatch(r"hf://[\w-]+/[\w-][\w.-]*", value):
+            raise ValueError("expected a local file or hf://owner/repository")
+        return value
+
+
+class MicrophoneSettings(Settings):
+    enabled: bool = True
+    auto_setup: bool = True
+    wake_word: WakeWord | None = Field(default_factory=WakeWord)
+
+    @property
+    def active(self) -> bool:
+        return self.enabled and os.getenv("HOLOSTARK_MIC") != "off"
+
+
 class Codex(Settings):
     type: Literal["codex"]
     model: str | None = None
@@ -54,6 +79,7 @@ class Codex(Settings):
 class Hermes(Endpoint):
     type: Literal["hermes"]
     model: str | None = None
+    stop_timeout: float = Field(default=3, gt=0, le=30)
 
 
 class Direct(Settings):
@@ -81,9 +107,20 @@ class Anthropic(Model):
     type: Literal["anthropic"]
 
 
+class SpeechSettings(Settings):
+    queue_size: int = Field(default=24, ge=1, le=128)
+    first_timeout: float = Field(default=30, gt=0, le=150)
+    chunk_timeout: float = Field(default=10, gt=0, le=90)
+    drain_timeout: float = Field(default=120, gt=0, le=600)
+
+
 class ConsoleConfig(Settings):
+    speech: SpeechSettings = Field(default_factory=SpeechSettings)
     history_turns: int = Field(default=6, ge=0, le=50)
-    harness: Annotated[Codex | Hermes | Direct, Field(discriminator="type")]
+    harness: Annotated[Codex | Hermes | Direct, Field(discriminator="type")] = Field(
+        default_factory=lambda: Codex(type="codex")
+    )
+    microphone: MicrophoneSettings = Field(default_factory=MicrophoneSettings)
     llm: Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")] | None = None
 
     @model_validator(mode="after")
@@ -104,13 +141,20 @@ class _Loader(yaml.SafeLoader):
 def load_config(path: str | Path | None = None) -> ConsoleConfig:
     path = path or os.getenv("HOLOSTARK_CONFIG")
     if not path:
-        return ConsoleConfig(harness=Codex(type="codex"))
+        path = ROOT / "configs/console.local.yaml"
+        if not path.is_file():
+            return ConsoleConfig()
+    path = Path(path).expanduser()
     try:
-        with Path(path).expanduser().open("rb") as file:
+        with path.open("rb") as file:
             data = file.read(65537)
         if len(data) > 65536:
             raise ValueError("Console config exceeds 64 KiB.")
-        return ConsoleConfig.model_validate(yaml.load(data, Loader=_Loader))
+        config = ConsoleConfig.model_validate(yaml.load(data, Loader=_Loader))
+        wake = config.microphone.wake_word
+        if wake and not wake.source.startswith("hf://"):
+            wake.source = str((path.parent / Path(wake.source).expanduser()).resolve())
+        return config
     except ValidationError as exc:
         # Never echo the source YAML, credentials or arbitrary endpoint parameters.
         error = exc.errors(include_input=False, include_context=False)[0]

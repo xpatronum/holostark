@@ -1,10 +1,12 @@
 import {reactor} from "./reactor.js";
 import {capture} from "./capture.js";
+import {HoloStar} from "./display.js";
 
 const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=voice-token]").content;
 const pulse=reactor($("reactor"));
-let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first, partial;
+let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first;
+let switching, stopping=false;
 const settings=["source","asr","text","speech"];
 const send=data=>ws.send(JSON.stringify(data));
 const seconds=ms=>(ms/1000).toFixed(2).replace(".",",")+" с";
@@ -43,10 +45,23 @@ class Player {
   }
 }
 const player=new Player();
+const display=document.body.dataset.view==="off" ? null : new HoloStar($);
 
 function notice(message="") {
   $("notice").textContent=message;
   $("notice").hidden=!message;
+}
+function remoteStop(status){
+  const line=$("remote-stop");
+  stopping=status==="checking";
+  line.textContent=({
+    checking:"Запрошена остановка агента…",
+    unconfirmed:"Остановка агента не подтверждена. Проверьте запуск у провайдера.",
+    cancelled:"Агент остановлен.",interrupted:"Работа агента прервана.",
+    completed:"Агент уже завершил работу.",failed:"Агент завершил работу с ошибкой."
+  })[status]||"";
+  line.classList.toggle("confirmed",status!=="unconfirmed");
+  line.hidden=!line.textContent;
 }
 function update() {
   const playing=player.sources.size>0, busy=replying||playing||pending;
@@ -62,13 +77,13 @@ function update() {
   $("listen").querySelector("span").textContent=mic?"Выключить микрофон":
     info?.profile?.ready?"Включить микрофон":"Настроить профиль";
   $("listen").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
-  $("listen").disabled=!info?.profile||pending;
+  $("listen").disabled=!info?.profile||pending||!!switching;
   $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
   $("warm").disabled=warming;
   $("warm").lastChild.textContent=warming?"Идёт прогрев…":"Прогреть голос";
   $("interrupt").hidden=!busy;
-  $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending;
-  for(const key of settings)$(key).disabled=!!mic||busy||
+  $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending||!!switching;
+  for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
     (!info?.profile&&["source","asr"].includes(key));
   $("clear").disabled=!info;
   $("privacy").textContent=$("text").value==="codex"?
@@ -95,13 +110,17 @@ function stopReply(){
   if(response&&!response.textContent)response.remove();
   response=null;update();
 }
-function cancel(){
+function interrupt(){
+  if(replying&&$("text").value==="hermes"&&response?.classList.contains("streaming"))remoteStop("checking");
   rejecting=true; stopReply();
+}
+function cancel(){
+  interrupt();
   if(ws?.readyState===WebSocket.OPEN)send({type:"cancel"});
 }
 function micOff(){
   clearInterval(mic?.timer);
-  mic?.close?.();mic=null;partial?.remove();partial=null;
+  mic?.close?.();mic=null;
   $("level").textContent="ВХОД  — дБ";update();
 }
 function mute(){
@@ -109,6 +128,8 @@ function mute(){
   micOff();
 }
 function handle(e){
+  if(e.remote_status)remoteStop(e.remote_status);
+  else if(stopping&&["turn","cancelled","error"].includes(e.type))remoteStop();
   if(e.type==="turn"){
     rejecting=false;stopReply();notice();replying=true;first=null;
     $("timing").textContent="Жду ответ…";update();
@@ -116,6 +137,11 @@ function handle(e){
   } else if(e.type==="cancelled"){rejecting=false;stopReply();$("timing").textContent=""}
   else if(e.type==="error"){stopReply();notice(e.message);$("timing").textContent=""}
   else if(e.type==="notice")notice(e.message);
+  else if(e.type==="provider"){
+    if(e.message&&switching)$(switching.key).value=switching.previous;
+    if(e.kind)$(e.kind).dataset.selected=e.key;
+    switching=null;notice(e.message);
+  }
   else if(e.type==="muted")micOff();
   else if(e.type==="listening" && mic){
     const session=mic;
@@ -124,13 +150,12 @@ function handle(e){
   } else if(e.type==="meter" && mic){
     pulse((e.db+65)/50);
     $("level").textContent="ВХОД  "+Math.round(e.db)+" дБ";
-    if(e.text){partial??=bubble("partial",""); partial.textContent=e.text;scroll()}
-    if(!e.speech && partial){partial.remove();partial=null}
     return;
   } else if(e.type==="result"){
-    partial?.remove();partial=null;
+    if(!e.matched)return;
     $("similarity").textContent="СХОДСТВО  "+(e.score==null?"—":e.score.toFixed(3));
-    notice(e.wake?"":e.matched?"Голос совпал. Начните со слова «Джарвис».":"Голос не совпал. Фраза пропущена.");
+    if(e.wake)interrupt();
+    notice(e.wake?"":"Голос совпал. Начните со слова «Джарвис».");
   } else if(!rejecting && replying){
     if(e.type==="activity"){
       $("timing").textContent=({
@@ -144,12 +169,17 @@ function handle(e){
       if(bottom)scroll();
     } else if(e.type==="text_done"){
       response.classList.remove("streaming");
+      if(display){
+        const bottom=$("thread").scrollHeight-$("thread").clientHeight-$("thread").scrollTop<70;
+        display.attach(response);
+        if(bottom)scroll();
+      }
       if(!player.rate&&$("notice").hidden&&$("speech").value!=="off")$("timing").textContent+="   /   Синтез речи…";
     } else if(e.type==="audio"){
       player.rate=e.rate;
       $("timing").textContent="Текст · "+seconds(first)+"   /   Звук · "+seconds(e.ms);
     } else if(e.type==="speech_error"){
-      notice(e.message);$("timing").textContent="Текст · "+seconds(first);
+      player.stop();notice(e.message);$("timing").textContent="Текст · "+seconds(first);
     } else if(e.type==="done"){
       replying=false;response=null;
     }
@@ -163,19 +193,29 @@ function connect() {
   socket.binaryType="arraybuffer";
   update();
   ready=new Promise((resolve,reject)=>{
-    socket.onopen=()=>socket.send(JSON.stringify({token,harness:$("text").value,
-      speech:$("speech").value,asr:$("asr").value}));
+    socket.onopen=()=>{
+      for(const key of ["speech","asr"])$(key).dataset.selected=$(key).value;
+      socket.send(JSON.stringify({token,harness:$("text").value,
+        speech:$("speech").value,asr:$("asr").value}));
+    };
     socket.onmessage=({data})=>{
       if(socket!==ws)return;
       if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
       const event=JSON.parse(data);
       if(event.type==="ready"){resolve();update();return}
+      // The server handles verified voice shortcuts and sends a separate navigation event.
+      if(event.type==="result" && event.matched && event.wake && display?.shortcut(event.text))return;
+      if(event.type==="navigate")pending=false;
+      if(!rejecting||["turn","navigate","cancelled","error"].includes(event.type))display?.handle(event);
       handle(event);
     };
     socket.onclose=()=>{
       reject(Error("Нет соединения с HoloStark."));
       if(socket!==ws)return;
+      if(stopping)remoteStop("unconfirmed");
+      switching=null;
       ws=null;micOff();stopReply();notice("Соединение прервано. Повторите запрос или обновите страницу.");
+      display?.reset();
     };
   });
   return ready;
@@ -185,7 +225,8 @@ function disconnect() {
   socket?.close();micOff();stopReply();
 }
 async function ask(text) {
-  if(!text.trim()||pending||!info)return;
+  if(!text.trim()||pending||!info||switching)return;
+  if(replying||player.sources.size)interrupt();
   pending=true;update();notice();
   try {
     await Promise.all([player.unlock(),connect()]);
@@ -194,7 +235,13 @@ async function ask(text) {
     $("question").value="";$("question").style.height="";
   } catch(e){pending=false;notice(e.message);update()}
 }
-$("compose").onsubmit=e=>{e.preventDefault();ask($("question").value)};
+$("compose").onsubmit=e=>{
+  e.preventDefault();
+  const input=$("question"), view=display?.shortcut(input.value);
+  if(!view)return ask(input.value);
+  display.handle({type:"navigate",view});
+  input.value="";input.style.height="";update();
+};
 $("question").onkeydown=e=>{
   if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("compose").requestSubmit()}
 };
@@ -220,10 +267,11 @@ $("warm").onclick=async()=>{
   finally{warming=false;update()}
 };
 $("clear").onclick=()=>{
-  stopReply();rejecting=true;
+  interrupt();
   if(ws?.readyState===1)send({type:"reset"});
-  $("messages").replaceChildren();partial=null;$("intro").hidden=false;
+  $("messages").replaceChildren();$("intro").hidden=false;
   $("timing").textContent="";notice();update();
+  display?.reset();
 };
 $("listen").onclick=async()=>{
   if(!info.profile?.ready){location.assign("/profile");return}
@@ -247,48 +295,28 @@ $("listen").onclick=async()=>{
   }
 };
 for (const key of settings) $(key).onchange=()=>{
-  if(key!=="source"){
+  if(key==="text"){
     $("clear").click();disconnect();
     notice("Провайдер изменён. Начат новый диалог.");
     connect().catch(()=>{});
+  }else if(key==="speech"||key==="asr"){
+    if(ws?.readyState===WebSocket.OPEN){
+      switching={key,previous:$(key).dataset.selected};
+      send({type:"provider",kind:key,key:$(key).value});
+    }
+    $("timing").textContent="";update();
   }
 };
-function route(){
-  const show=location.hash==="#board";
-  $("desk").hidden=show;$("board").hidden=!show;
-  if(show){
-    if(mic)mute();
-    if(replying||pending||player.sources.size)cancel();
-    $("board").src="/board/";
-  }else $("board").removeAttribute("src");
-  $(show?"voiceNav":"boardNav").removeAttribute("aria-current");
-  $(show?"boardNav":"voiceNav").setAttribute("aria-current","page");
-}
-async function boardStatus(){
-  if(document.hidden||!$("board").hidden)return;
-  try {
-    const r=await fetch("/board/api/board");
-    if(!r.ok)throw Error();
-    const data=await r.json();
-    if(data.stale)throw Error();
-    const active=new Set(data.runs.filter(row=>["running","starting"].includes(row.state)).map(row=>row.id)).size;
-    $("dbDot").classList.add("on");
-    $("badge").hidden=!active;$("badge").textContent=active;
-    $("boardState").textContent="HoloStar · RethinkDB · В работе "+active;
-  }catch{
-    $("dbDot").classList.remove("on");$("badge").hidden=true;
-    $("boardState").textContent="HoloStar · Нет данных";
-  }
-}
 function clock(){ $("clock").textContent=new Date().toLocaleTimeString("ru-RU") }
 window.addEventListener("pagehide",disconnect);
-window.addEventListener("hashchange",route);
-clock();setInterval(clock,1000);route();boardStatus();setInterval(boardStatus,5000);
+clock();setInterval(clock,1000);
 try {
   const r=await fetch("/api/status"); if(!r.ok)throw Error();
   info=await r.json();
-  for(const [kind,entries] of Object.entries(info.providers))
-    for(const [id,label] of Object.entries(entries))$(kind).add(new Option(label,id));
+  if(display)display.shortcuts=new Map(Object.entries(info.shortcuts));
+  // Wake detection and other server-only providers have no browser selector.
+  for(const kind of ["text","speech","asr"])
+    for(const [id,label] of Object.entries(info.providers[kind]||{}))$(kind).add(new Option(label,id));
   $("speech").add(new Option("Без озвучки","off"));
   if(!info.devices){$("source").value="browser";$("source").options[0].disabled=true}
   else $("source").title=info.devices.mic.name;

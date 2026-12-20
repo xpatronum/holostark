@@ -96,7 +96,7 @@ def test_mic_bootstraps_independently(commands, monkeypatch):
     native.setup_mic()
     assert any(native.AUDIOCPP_COMMIT in call.args[0] for call in commands.call_args_list)
     configure = commands.call_args_list[-2].args[0]
-    assert "-DAUDIOCPP_MODELS=gigaam_asr" in configure
+    assert "-DAUDIOCPP_MODELS=gigaam_asr,open_wake_word" in configure
     assert "-DENGINE_ENABLE_CUDA=OFF" in configure
     assert commands.call_args.args[0][-1] == "audiocpp"
 

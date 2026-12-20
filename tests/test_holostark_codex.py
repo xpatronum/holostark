@@ -49,7 +49,7 @@ read("initialized")
 read("config/read")
 send(id=2, result={"config": {"mcp_servers": {"foreign": {"command": "stop"}}}})
 cfg = read("thread/start")
-assert cfg["cwd"] == os.getcwd() and not os.listdir()
+assert os.path.samefile(cfg["cwd"], os.getcwd()) and not os.listdir()
 assert cfg["ephemeral"] and cfg["sandbox"] == "read-only" and cfg["approvalPolicy"] == "never"
 assert cfg["model"] == "test-model"
 assert cfg["config"]["mcp_servers"]["foreign"]["enabled"] is False
