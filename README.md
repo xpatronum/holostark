@@ -42,13 +42,15 @@ The web interface and voice enrollment prompts are currently in Russian. The gui
 
 ## Show something on screen
 
-[HoloStar](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. When a harness reports a subagent launch, the screen switches to the launches list. A launch is a record of an event. It does not establish whether that agent is still running.
+[HoloStar](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. A reported agent launch also appears on this screen. A launch is a record of an event. It does not establish whether that agent is still running.
 
 `uv run holostark run` includes the [screen](docs/holostark.md#native-screen). Use `--no-board` to disable it. The assistant and its display work without a database.
 
 ### HoloStar workspace
 
-For projects, agent status, a task board and channel discussions, start the optional [RethinkDB container](docker-compose.rethinkdb.yaml) and open the [workspace](http://127.0.0.1:8097/#workspace) in the same voice console.
+With a board configured, try “Джарвис, покажи сводку по статусам на доске”. A Codex board read opens **Экран → Рядом** with Python-computed Plotly charts next to live projects. Switch to **Аналитика** or **Проекты** for a full-width view. Ask a follow-up with the same microphone or the input below either view.
+
+For projects, agent status, a task board and channel discussions, start the optional [RethinkDB container](docker-compose.rethinkdb.yaml) and open the [workspace](http://127.0.0.1:8097/#board) in the same voice console.
 
 ```sh
 docker compose -f docker-compose.rethinkdb.yaml up -d --wait

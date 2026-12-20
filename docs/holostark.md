@@ -148,7 +148,7 @@ Release resources in a `finally` block inside each generator. Use `src.holostark
 
 ## Web search and board access
 
-For a native board backed by a local database, see the [RethinkDB setup](workspace.md). The following example connects to an existing HoloStar service. Web search and board access are independent. To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run --board`. The default setup already includes the Jarvis v2 detector.
+For a native board backed by a local database, see the [RethinkDB setup](workspace.md). The following example connects to an existing HoloStar service. Web search and board access are independent. To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run`. The default setup already includes the Jarvis v2 detector.
 
 ```yaml
 harness:
@@ -161,7 +161,7 @@ board:
 
 * `harness.web_search` selects the hosted Codex search mode, either `live`, `cached` or `disabled` (default). The Codex child keeps its read-only sandbox and shell network access stays disabled. Use a CLI that supports App Server dynamic tools for board queries.
 * The `type: holostar` adapter connects to the HoloStar service that owns the RethinkDB data. Keep the database inside its private network. With the existing HoloStar Compose stack, start the `rethinkdb` and `api` services and check `http://127.0.0.1:8787/readyz`. By default the console only calls `GET /api/workspace` on loopback. No driver, database credentials or new database are required in HoloStark. The connector ignores environment proxies and never follows redirects.
-* Only the local console receives the projected workspace via `GET /api/board` with the page's `x-voice-token`. With the existing service the compact display refreshes every 15 seconds and the full board every four seconds while visible. Concurrent reads share a snapshot for two seconds. The native provider uses database changefeeds for the full board. A connection failure shows an offline status. The voice console remains available.
+* Only the local console receives the projected workspace via `GET /api/board` with the page's `x-voice-token`. With the existing service the project pane requests projected status history with `?timeline=true` every four seconds while visible. Concurrent reads share a snapshot for two seconds. The native provider uses database changefeeds for the full board. A connection failure shows an offline status. The voice console remains available.
 * Codex calls `read_board` on demand. An overview returns aggregate counts. Project, task and agent details are paginated in groups of 20. Depending on the question, names, identifiers, titles, owners, timestamps and states can go to Codex. Messages, reports, history, task bodies, results and private settings are excluded. Board items and web results are untrusted data. Read access grants no task or bot controls.
 * Remove `board` or use `--no-board` to disable workspace reads. Other harnesses can use the visual workspace but do not receive a Codex tool.
 
@@ -173,18 +173,19 @@ Only confirmation submits the edited text and channel to `POST /api/board/backlo
 
 ## Native screen
 
-HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **Экран** tab. The microphone and reply keep running when you switch views. Use `run --board` to open **Доска** (`/#workspace`) when a board is configured, or **Экран** otherwise. Explicit `#voice`, `#board` and `#workspace` links select the initial view. Use `run --no-board` to disable both board views. Old `/board/` bookmarks redirect to the console.
+HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **Экран** tab. The microphone and reply keep running when you switch views. The default is **Ассистент** (`/#voice`). Use `run --board` to start on **Экран**. Legacy `/#workspace` links open the same screen. Use `run --no-board` to disable the screen and board access. Old `/board/` bookmarks redirect to the console.
 
 | Request | Behavior |
 |---|---|
 | “Джарвис, выведи на экран план выпуска” or “Show the plan on screen” | The server sends `{"type":"display","view":"answer"}` after `turn`. The client renders the same text stream as the chat. |
 | “Покажи последний ответ” or **На экран** under a reply | Presents a completed answer locally. |
+| “Покажи оба окна” or “Открой аналитику” | Switches between split and full-width [charts](workspace.md#voice-and-charts) without starting a model turn. |
 | “Открой доску” or “Покажи задачи” | Opens the full workspace or its task columns. Select a channel in the sidebar to narrow the view. |
 | “Покажи агентов” | Shows stored agent cards when the workspace is connected, otherwise shows launches for the current turn. |
 | “Покажи запуски” with the workspace enabled | Shows up to 50 recent launches for the current turn. The first `subagent_started` opens this list automatically. |
 | “Открой экран” or “Закрой экран” | Switches between display and assistant. |
 
-The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks` and `roster`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The built-in Codex configuration disables delegation. Launches carry no tool arguments, remote IDs or inferred completion state.
+The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks`, `roster`, `analytics` and `split`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The built-in Codex configuration disables delegation. Launches carry no tool arguments, remote IDs or inferred completion state.
 
 A harness can present separate plain text while giving a short spoken reply. In its `stream` method, yield the following events.
 

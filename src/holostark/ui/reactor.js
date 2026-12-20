@@ -32,7 +32,7 @@ export function reactor(canvas) {
     const t=reduced.matches?0:now/1000, s=Math.min(w/440,h/402);
     if(!s)return;
     c.setTransform(s,0,0,s,w/2,h/2); c.clearRect(-w/s,-h/s,2*w/s,2*h/s);
-    radial(245,[[0,"#1faaca66"],[.53,"#0c94a92b"],[1,"#09698200"]]);
+    radial(245,[[0,"#1fcaaa55"],[.53,"#0c94a92b"],[1,"#09698200"]]);
     c.save();
     for(let j=0;j<2;j++) {
       c.lineWidth=.85; c.strokeStyle="#245364";
@@ -51,16 +51,16 @@ export function reactor(canvas) {
     ring(161,1,"#2b7286");
     c.save(); c.rotate(t*.08);
     for(let i=0;i<4;i++){
-      ring(160,2.4,"#71d8ee",.06,.40);
-      ring(159,5,"#105d78",.47,1.28);
+      ring(160,2.4,"#82e4db",.06,.40);
+      ring(159,5,"#215158",.47,1.28);
       ring(157,.9,"#42b7ce",.47,1.28);
-      ring(158,4,"#fdba70",1.33,1.39);
+      ring(158,4,"#a2fff6",1.33,1.39);
       c.rotate(tau/4);
     }
     c.restore();
     c.save();c.rotate(-t*.14);
     for(let i=0;i<3;i++) {
-      ring(149,1,"#5bdaf3",.08,1.74);
+      ring(149,1,"#76ddd5",.08,1.74);
       ring(145,3,"#26758a",.08,1.25);
       ring(145,2,"#72d5ed",1.43,1.73);
       c.rotate(tau/3);
@@ -90,27 +90,21 @@ export function reactor(canvas) {
     }
     c.restore();
     ring(82,5,"#071929");ring(80,1,"#5cd7ea");ticks(73,72,5,1.4,"#328898");
-    radial(76,[[0,"#076c89"],[.7,"#0a384f"],[1,"#041726"]]);
+    radial(76,[[0,"#13272e"],[.7,"#13272e"],[1,"#0c1d22"]]);
     ring(69,.8,"#52b2c2");
     c.save();
-    c.shadowColor="#36eefc"; c.shadowBlur=s*(9+level*15);
+    c.shadowColor="#82e4db"; c.shadowBlur=s*(9+level*15);
     for(let i=0;i<3;i++){
-      ring(64,2.7,"#65e4ec",.23,1.33);
+      ring(64,2.7,"#82e4db",.23,1.33);
       c.rotate(tau/3);
     }
-    c.lineJoin="round";
-    function triangle(r, color, width, fill) {
-      c.beginPath();
-      for(let i=0;i<3;i++) c.lineTo(r*Math.sin(tau*i/3),r*Math.cos(tau*i/3));
-      c.closePath(); c.lineWidth=width; c.strokeStyle=color;
-      if(fill){c.fillStyle=fill;c.fill()}
-      c.stroke();
-    }
-    triangle(56,"#8bf7ff",3,"#0f4e62");triangle(43,"#1eddea",5,"#a4ffff");
-    triangle(36,"#bdffff",4,"#f1ffff");
+    c.font="bold 18px -apple-system, system-ui, sans-serif";
+    c.textAlign="center"; c.textBaseline="middle";
+    c.fillStyle="#e0fff9";
+    c.fillText("J.A.R.V.I.S.",0,1,110);
     c.restore();
     c.globalAlpha=.35+Math.sin(t*2)*.08+level*.48;
-    radial(146,[[0,"#b9ffffb8"],[.39,"#48f1ff8a"],[.74,"#23f4ff77"],[1,"#1dcbe000"]]);
+    radial(146,[[0,"#b9ffff18"],[.39,"#48ffe63a"],[.74,"#23ffe447"],[1,"#1dcbe000"]]);
     c.globalAlpha=1;
   }
   requestAnimationFrame(frame);

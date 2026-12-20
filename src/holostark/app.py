@@ -19,6 +19,7 @@ from src.asr.capture import endpoints, packets, windows_command
 from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
+from src.holostark.analytics import BoardAnalytics
 from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
@@ -154,10 +155,14 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         if request.method == "POST" and request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
         reply = await call_next(request)
+        # Plotly creates style sheets and checks a data-URI image on startup.
+        # Keep scripts, network connections and frames under the existing policy.
+        chart_policy = ("style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; "
+                        if app.state.board and request.url.path == "/" else "")
         reply.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                               "Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://127.0.0.1:"
                               f"{port} ws://localhost:{port}; frame-ancestors 'none'; frame-src 'none'; "
-                              "base-uri 'none'; object-src 'none'",
+                              f"{chart_policy}base-uri 'none'; object-src 'none'",
                               "Referrer-Policy": "no-referrer"})
         return reply
 
@@ -185,8 +190,11 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @app.get("/assets/{name}")
     def asset(name: str):
+        if name == "plotly.min.js" and app.state.board:
+            from importlib.resources import files
+            return FileResponse(files("plotly").joinpath("package_data", name), media_type="text/javascript")
         if name in {"console.js", "console.css", "reactor.js", "mark.svg", "capture.js",
-                    "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css",
+                    "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css", "analytics.js",
                     "orbit.js"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
@@ -212,15 +220,22 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     reply=(OUTPUT / "response.wav").is_file())
 
     @app.get("/api/board")
-    async def workspace(request: Request):
+    async def workspace(request: Request, timeline: bool = False):
         if not app.state.board:
             return Response(status_code=404)
         if request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
-        try:
-            return await app.state.board.snapshot()
-        except ProviderError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=503)
+        if timeline and isinstance(app.state.board, HoloStarReader):
+            return await app.state.board.screen()
+        return await app.state.board.snapshot()
+
+    @app.get("/api/board/report")
+    async def report(request: Request, project: str = ""):
+        if not app.state.board:
+            return Response(status_code=404)
+        if request.headers.get("x-voice-token") != token:
+            return Response(status_code=403)
+        return BoardAnalytics.capture(await app.state.board.snapshot()).report(project)
 
     @app.post("/api/board/backlog")
     async def enqueue(draft: TaskDraft):

@@ -1,11 +1,13 @@
-import {Backlog,Workspace} from "./workspace.js";
+import {Backlog} from "./workspace.js";
+import {Analytics} from "./analytics.js";
 
-// HoloStar shares the console's socket, input and audio controls. Navigation is local.
+// One dialogue connection, two independently resizable views.
 export class HoloStar {
+  mode = "analytics";
+
   constructor(get) {
     this.get=get;
-    get("answerView").onclick=()=>this.select("answer");
-    get("agentsView").onclick=()=>this.select("agents");
+    for(const mode of ["projects","split","analytics"]) get(mode+"View").onclick=()=>this.select(mode);
     window.addEventListener("hashchange",()=>this.route());
     this.reset();
     this.route();
@@ -13,19 +15,18 @@ export class HoloStar {
 
   async enableWorkspace(token,backlog,native) {
     const $=this.get;
-    this.workspace=new Workspace($,token);
-    if(backlog)this.backlog=new Backlog($,token,this.workspace);
-    $("boardView").hidden=false;
-    $("boardView").onclick=()=>this.select("workspace");
-    $("agentsLabel").textContent="Запуски";
-    this.select("workspace");
-    // An existing console process can still serve the compact view during an upgrade.
-    if(native!==undefined){
-      const {ProjectBoard}=await import("./holostar.js");
-      this.projects=new ProjectBoard($,token,native);
-      $("projectsNav").hidden=false;
-      if(!location.hash&&document.body.dataset.view==="board")history.replaceState(null,"","#workspace");
+    const {ProjectBoard}=await import("./holostar.js");
+    this.projects=new ProjectBoard($,token,native);
+    this.analytics=new Analytics($,token);
+    this.projects.onProjects=projects=>this.analytics.options(projects);
+    this.analytics.onProject=id=>this.projects.focusProject(id);
+    if(backlog){
+      this.backlog=new Backlog($,token,this.projects);
+      this.projects.addTask=run=>this.backlog.open("",run);
     }
+    $("boardIdea").hidden=false;
+    $("modes").hidden=false;
+    this.mode="projects";
     this.route();
   }
 
@@ -37,7 +38,8 @@ export class HoloStar {
     this.result=null;
     this.count=0;
     this.get("screenAgents").replaceChildren();
-    this.select(this.workspace?"workspace":"answer");
+    this.analytics?.clear();
+    this.render();
   }
 
   shortcut(text) {
@@ -50,33 +52,37 @@ export class HoloStar {
 
   route() {
     const $=this.get;
-    this.projects?.route();
-    const show=location.hash ? location.hash==="#board" : document.body.dataset.view==="board";
+    const show=location.hash ? /^#(?:board|workspace)(?:\?|$)/.test(location.hash) : document.body.dataset.view==="board";
     $("display").hidden=!show;
-    this.workspace?.show(show&&this.view==="workspace");
     $("desk").classList.toggle("presenting",show);
     $(show?"voiceNav":"boardNav").removeAttribute("aria-current");
     $(show?"boardNav":"voiceNav").setAttribute("aria-current","page");
-    $("screenLink").href=show?"#voice":"#board";
-    $("screenLink").lastChild.textContent=show?"Вернуться к ассистенту":"Вывести на экран";
+    this.select(this.mode);
+  }
+
+  select(mode) {
+    const $=this.get;
+    this.mode=this.projects?mode:"analytics";
+    const visible=!$("display").hidden;
+    $("canvases").dataset.mode=this.mode;
+    $("insights").hidden=this.mode==="projects";
+    this.projects?.route(visible && this.mode!=="analytics");
+    this.analytics?.show(visible && this.mode!=="projects");
+    for(const key of ["projects","split","analytics"])
+      $(key+"View").setAttribute("aria-pressed",String(this.mode===key));
+    this.render();
   }
 
   open(view) {
     if(view==="last")this.result=this.last||this.answer;
-    if(this.workspace&&["workspace","tasks","roster"].includes(view)){
-      const tab=view==="tasks"?"tasks":view==="roster"?"agents":"board";
-      if(this.projects){
-        this.projects.navigate(tab,view==="workspace"?this.projects.run:"");
-        return;
-      }
-      if(view!=="workspace")this.workspace.select(view==="tasks"?"tasks":"cards");
-      this.select("workspace");
-    }else if(view!=="screen")this.select(view==="agents"?"agents":"answer");
-    if(this.get("display").hidden){
-      history.replaceState(null,"","#board");
-      this.route();
-      this.get("display").scrollIntoView({block:"nearest"});
-    }
+    const projects=this.projects;
+    const directory=["workspace","tasks","roster","screen"].includes(view);
+    this.mode=projects&&directory?"projects":projects&&view==="split"?"split":"analytics";
+    const target=projects&&directory&&view!=="screen" ?
+      "#board?tab="+({workspace:"board",tasks:"tasks",roster:"agents"})[view] : "#board";
+    if(this.get("display").hidden || directory)history.replaceState(null,"",target);
+    this.route();
+    if(view==="answer"||view==="last"||view==="agents")this.get("insights").scrollTop=0;
   }
 
   attach(message) {
@@ -98,20 +104,26 @@ export class HoloStar {
         if(event.view==="voice"){
           history.replaceState(null,"","#voice");
           this.route();
-        } else this.open(event.view);
+        }else this.open(event.view);
         break;
       case "turn":
         if(!event.acknowledge)this.backlog?.remember(event.text);
         this.live=true;
         this.count=0;
         this.get("screenAgents").replaceChildren();
-        this.answer={title:"Ответ",text:""};
+        this.answer={title:"Ответ Джарвиса",text:""};
         this.result=this.answer;
-        if(this.view==="workspace")this.render();
-        else this.select("answer");
+        this.render();
         break;
       case "display":
         if(!this.live)return;
+        if(event.view==="report" && this.analytics){
+          this.analytics.receive(event.report);
+          this.open("split");
+          this.projects.focusProject(event.report.project);
+          this.get("insights").scrollTop=0;
+          break;
+        }
         this.result=event.view==="card"?{title:event.title,text:event.text}:this.answer;
         this.open("answer");
         break;
@@ -152,58 +164,29 @@ export class HoloStar {
     row.append(name,"Запуск подтверждён",stamp);
     list.prepend(row);
     if(list.childElementCount>50)list.lastElementChild.remove();
-    if(this.count===1)this.open("agents");
+    if(this.count===1)this.open("split");
     else this.render();
   }
 
-  renderResult() {
-    const output=this.get("screenText"), text=this.result?.text||"";
-    this.get("screenTitle").textContent=this.result?.title||"";
-    // Only promote complete, unambiguous numbered lists. Keep other text literal.
-    const lines=text.trim().split(/\n+/);
-    if((this.live && this.result===this.answer) || lines.length<2 || lines.length>50 || !lines.every((line,i)=>line.startsWith((i+1)+". "))){
-      output.textContent=text;
-      return;
-    }
-    const list=document.createElement("ol");
-    for(const line of lines){
-      const item=document.createElement("li");
-      item.textContent=line.slice(line.indexOf(" ")+1);
-      list.append(item);
-    }
-    output.replaceChildren(list);
-  }
-
-  select(view) {
-    this.view=view;
-    this.workspace?.show(view==="workspace"&&!this.get("display").hidden);
-    this.render();
-    this.get("screenResult").scrollTop=0;
-  }
-
   render() {
-    const $=this.get, agents=this.view==="agents";
-    const board=this.view==="workspace";
-    $("screenCenter").hidden=board;
-    $("workBoard").hidden=!board;
-    $("boardView").setAttribute("aria-pressed",String(board));
-    const empty=!board&&(agents?!this.count:!this.result);
-    $("display").classList.toggle("empty",empty);
-    $("answerView").setAttribute("aria-pressed",String(!agents&&!board));
-    $("agentsView").setAttribute("aria-pressed",String(agents));
+    const $=this.get;
+    $("screenEmpty").hidden=!!this.result||!!this.analytics||!!this.count;
+    $("launches").hidden=!this.count;
     $("agentCount").textContent=this.count;
     $("badge").hidden=!this.count;
     $("badge").textContent=this.count;
-    $("screenEmpty").hidden=!empty;
-    $("screenEmpty").querySelector("h3").textContent=agents?"Агенты пока не запускались":"Что вывести на экран?";
-    $("screenEmpty").querySelector("p").textContent=agents?
-      "Здесь появятся запуски, о которых сообщит ассистент.":
-      "Скажите «Джарвис, выведи на экран план» или выберите ответ из диалога.";
-    $("screenAgents").hidden=!agents||empty;
-    $("screenResult").hidden=agents||empty;
-    this.renderResult();
-    $("screenStatus").textContent=empty?"":agents?
-      (this.count>50?"Последние 50 запусков":"Запуски в этом запросе") :
-      this.live&&this.result===this.answer?"Готовлю ответ…":"";
+    $("screenResult").hidden=!this.result;
+    $("screenTitle").textContent=this.result?.title||"";
+    const text=this.result?.text||"";
+    const lines=text.trim().split(/\n+/);
+    if(!this.live && lines.length>1 && lines.length<=50 && lines.every((line,i)=>line.startsWith((i+1)+". "))){
+      const list=document.createElement("ol");
+      for(const line of lines){
+        const item=document.createElement("li");
+        item.textContent=line.slice(line.indexOf(" ")+1);
+        list.append(item);
+      }
+      $("screenText").replaceChildren(list);
+    }else $("screenText").textContent=text;
   }
 }

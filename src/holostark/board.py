@@ -6,7 +6,7 @@ import time
 from typing import Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, OnErrorOmit, ValidationError
 
 from .errors import ProviderError
 
@@ -44,13 +44,14 @@ class BoardQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     view: Literal["overview", "projects", "agents", "tasks"]
+    metric: Literal["tasks", "agents"] | None = Field(default=None, description="Which status chart to show")
     project: str = Field(default="", max_length=128, description="Project ID, empty for all projects")
     state: str = Field(default="", max_length=32, description="Exact state, empty for all states")
     offset: int = Field(default=0, ge=0, le=1000000)
 
 
 class Workspace(BaseModel):
-    # Only these fields reach the client. Never proxy events, bodies, notes or settings.
+    # The tool and backlog only see this projection. Do not include event history.
     projects: list[Project]
     cards: list[Agent]
     tasks: list[Task]
@@ -89,6 +90,16 @@ class Workspace(BaseModel):
                 item["owner"] = (row.owner or row.agent or "")[:80]
             items.append(item)
         return {"total": len(rows), "items": items}
+
+
+class StatusChange(Entry):
+    callsign: str = ""
+
+
+class BoardFrame(Workspace):
+    """Local screen projection. Ignore malformed history without losing current status."""
+
+    events: list[OnErrorOmit[StatusChange]] = Field(default_factory=list)
 
 
 class IBoardReader(Protocol):
@@ -142,10 +153,15 @@ class HoloStarReader:
         self._transport = transport
         self._lock = asyncio.Lock()
         self._snapshot: Workspace | None = None
+        self._events: list[StatusChange] = []
         self._expires = 0.0
 
     def invalidate(self):
         self._expires = 0.0
+
+    async def screen(self) -> BoardFrame:
+        snapshot = await self.snapshot()
+        return BoardFrame(projects=snapshot.projects, cards=snapshot.cards, tasks=snapshot.tasks, events=self._events)
 
     async def snapshot(self) -> Workspace:
         async with self._lock:
@@ -161,9 +177,10 @@ class HoloStarReader:
                         if len(data) + len(block) > 4 * 1024 * 1024:
                             raise ProviderError("Слишком большой ответ HoloStar.")
                         data.extend(block)
-                    current = Workspace.model_validate_json(data)
+                    current = BoardFrame.model_validate_json(data)
             except (httpx.HTTPError, TimeoutError, ValidationError) as exc:
                 raise ProviderError("Нет связи с доской HoloStar. Проверьте API и RethinkDB.") from exc
-            self._snapshot = current
+            self._snapshot = Workspace(projects=current.projects, cards=current.cards, tasks=current.tasks)
+            self._events = sorted(current.events, key=lambda e: e.ts, reverse=True)[:250]
             self._expires = time.monotonic() + 2
-            return current
+            return self._snapshot

@@ -9,7 +9,7 @@ import logging
 from src.harness.mask import (
     AgentRequest, ApprovalRequired, IAgentHarness, StopStatus, SubagentStarted, TextDelta,
     ToolCompleted, ToolStarted, TurnCompleted,
-    ScreenCard,
+    ScreenCard, ScreenReport,
 )
 from src.tts.mask import ISpeechProvider
 from .config import SpeechSettings
@@ -193,7 +193,7 @@ class Conversation:
                     elif isinstance(event, TextDelta):
                         if event.text:
                             yield event.text
-                    elif isinstance(event, ScreenCard):
+                    elif isinstance(event, (ScreenCard, ScreenReport)):
                         if self.display:
                             await self.display.show(event)
                     elif type(event) in (ToolStarted, ToolCompleted, SubagentStarted, ApprovalRequired):

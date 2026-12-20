@@ -18,7 +18,7 @@ function link(label, tab, run = "") {
   const node = el("a",label);
   const params = new URLSearchParams({tab});
   if (run) params.set("run",run);
-  node.href = "#workspace?" + params;
+  node.href = "#board?" + params;
   return node;
 }
 
@@ -70,10 +70,9 @@ class BoardFeed {
       if (this.native) {
         data = await this.request(revision ? "?after=" + encodeURIComponent(revision) : "",null,signal);
       } else {
-        const res = await fetch("/api/board",{headers:this.headers,signal});
+        const res = await fetch("/api/board?timeline=true",{headers:this.headers,signal});
         if (!res.ok) throw Error("Нет связи с HoloStar.");
         data = await res.json();
-        data.events = [...data.cards, ...data.tasks].sort((a,b) => b.ts - a.ts).slice(0,150);
         const signature = JSON.stringify(data);
         if (signature === revision) data = null;
         else revision = signature;
@@ -111,26 +110,20 @@ export class ProjectBoard {
     const $ = this.$ = id => this.root.getElementById(id);
     this.feed = new BoardFeed(token,native,data => this.receive(data),(ok,why) => this.status(ok,why));
     this.map = new Orbit($,agent => this.details(agent));
-    const reflectAudio = () => {
-      $("stopMic").hidden = !get("listen").classList.contains("recording");
-      $("stopReply").hidden = get("interrupt").hidden;
-    };
-    const controls = new MutationObserver(reflectAudio);
-    controls.observe(get("listen"),{attributeFilter:["class"]});
-    controls.observe(get("interrupt"),{attributeFilter:["hidden"]});
-    $("stopMic").onclick = () => get("listen").click();
-    $("stopReply").onclick = () => get("interrupt").click();
-    reflectAudio();
     this.key = native ? "holostar.native.favorites" : "holostar.favorites";
     try { this.favorites = new Set(JSON.parse(localStorage.getItem(this.key) || "[]")); } catch {}
     $("hideRail").onclick = $("shade").onclick = () => this.menu(false);
     $("showRail").onclick = () => this.menu(true);
-    this.menu(!matchMedia("(max-width: 880px)").matches);
-    matchMedia("(max-width: 880px)").addEventListener("change",e => this.menu(!e.matches));
+    new ResizeObserver(([entry]) => {
+      if (!entry.contentRect.width) return;
+      const narrow = entry.contentRect.width <= 880;
+      if (this.narrow !== narrow) this.menu(!narrow);
+      this.narrow = narrow;
+    }).observe(this.host);
     $("search").onclick = $("quickSearch").onclick = () => this.search();
     $("addProject").onclick = $("newProject").onclick = () => this.create("projects");
     $("newChannel").onclick = () => this.create("channels");
-    $("newTask").onclick = () => this.create("tasks");
+    $("newTask").onclick = () => this.native ? this.create("tasks") : this.addTask?.(this.run);
     $("star").onclick = () => {
       const id = this.project.id;
       if (!this.favorites.delete(id)) this.favorites.add(id);
@@ -153,7 +146,7 @@ export class ProjectBoard {
     $("compose").onsubmit = e => { e.preventDefault(); this.send(); };
     for (const tab of this.root.querySelectorAll(".tabs button")) tab.onclick = () => this.navigate(tab.dataset.tab);
     this.root.addEventListener("click", e => {
-      if (e.target.closest("a") && matchMedia("(max-width: 880px)").matches) this.menu(false);
+      if (e.target.closest("a") && this.narrow) this.menu(false);
     });
     document.addEventListener("keydown", e => {
       if (this.host.hidden || $("sheet").open) return;
@@ -163,7 +156,7 @@ export class ProjectBoard {
       }
       if (e.key === "Escape") {
         this.map.expand(false);
-        if (matchMedia("(max-width: 880px)").matches) this.menu(false);
+        if (this.narrow) this.menu(false);
       }
     });
     document.addEventListener("visibilitychange", () => this.sync());
@@ -180,13 +173,20 @@ export class ProjectBoard {
     location.hash = link("",tab,run).hash;
   }
 
-  route() {
-    const [base, query] = location.hash.split("?");
-    const visible = base === "#workspace";
+  focusProject(id) {
+    if (!this.channels.length) {
+      this.pendingProject = id;
+      return;
+    }
+    const channel = this.channels.find(c => c.project.id === id);
+    if (!id || channel) this.navigate("board",channel?.run || "");
+  }
+
+  route(visible) {
+    const query = location.hash.split("?")[1];
     if (!visible && this.host.hidden) return;
     const changed = visible === this.host.hidden;
     this.host.hidden = !visible;
-    document.body.classList.toggle("projects-open",visible);
     this.$("sheet").close();
     this.map.expand(false);
     this.thread?.abort();
@@ -207,15 +207,11 @@ export class ProjectBoard {
   }
 
   sync() {
-    clearInterval(this.clock);
     if (this.host.hidden || document.hidden) {
       this.feed.stop();
       this.thread?.abort();
       return;
     }
-    const tick = () => this.$("time").textContent = new Date().toLocaleTimeString("ru-RU");
-    tick();
-    this.clock = setInterval(tick,1000);
     this.feed.start();
   }
 
@@ -231,6 +227,11 @@ export class ProjectBoard {
     this.data = data;
     this.channels = data.projects.flatMap(p => p.chats.map(c => ({...c,project:p})));
     this.channels.sort((a,b) => a.project.title.localeCompare(b.project.title,"ru"));
+    this.onProjects?.(data.projects);
+    if (this.pendingProject !== undefined) {
+      this.focusProject(this.pendingProject);
+      this.pendingProject = undefined;
+    }
     if (this.run && !this.channels.some(c => c.run === this.run)) {
       this.navigate("board","");
       return;
@@ -258,9 +259,9 @@ export class ProjectBoard {
     $("addProject").hidden = !this.native;
     $("newProject").hidden = !this.native || !!channel;
     $("newChannel").hidden = !this.native || !channel;
-    $("newTask").hidden = !this.native || !projects.length;
+    $("newTask").hidden = (!this.native && !this.addTask) || !projects.length;
     $("copy").hidden = !channel;
-    $("readonly").hidden = this.native;
+    $("readonly").hidden = this.native || !!this.addTask;
     for (const button of this.root.querySelectorAll("[data-tab]")) {
       const section = button.dataset.tab;
       if (section === "messages") button.hidden = !this.native || !projects.length;
@@ -402,7 +403,7 @@ export class ProjectBoard {
         if ($("editor").onsubmit !== submit || !$("sheet").open) return;
         $("sheet").close();
         if (target) this.navigate("board",target);
-        if (!this.host.hidden) this.feed.start();
+        if (!this.host.hidden && !document.hidden) this.feed.start();
       } catch (err) {
         if ($("editor").onsubmit === submit) $("error").textContent = err.message;
       } finally {

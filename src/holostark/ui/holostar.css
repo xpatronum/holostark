@@ -147,7 +147,7 @@ textarea {resize:vertical;min-height:72px}
 #posts time {float:right}
 #compose {display:flex;align-items:center;gap:12px;padding:14px}
 #compose select {max-width:165px}
-@media(max-width:1160px) {
+@container (max-width:1160px) {
   #time,#openHistory {display:none}
   #summary {gap:9px}
   #summary .status {font-size:12px}
@@ -155,22 +155,22 @@ textarea {resize:vertical;min-height:72px}
   #shell.menu {grid-template-columns:206px minmax(0,1fr)}
   .pair {grid-template-columns:minmax(0,1.5fr) minmax(275px,1fr)}
 }
-@media(max-width:980px) {
+@container (max-width:980px) {
   #summary,#openTasks {display:none}
   #quickSearch {display:flex}
 }
-@media(max-width:880px) {
+@container (max-width:880px) {
   #shell.menu {grid-template-columns:minmax(0,1fr)}
   #rail {position:absolute;inset:0 auto 0 0;width:min(280px,89%);z-index:6}
   .menu #shade {display:block;position:absolute;inset:0;background:#0008;z-index:5}
-  .pair {grid-template-columns:1fr}
+  .pair {grid-template-columns:minmax(0,1fr)}
   #timeline {height:auto;max-height:310px}
   #map {height:clamp(355px,53vh,460px)}
   header {gap:10px}
   #crumbs a {display:none}
   #crumbs span:nth-child(2):before {display:none}
 }
-@media(max-width:590px) {
+@container (max-width:590px) {
   header {font-size:13px;height:50px}
   #connection {font-size:0;gap:0}
   .exit svg,#crumbs span:not(:last-child),#crumbs span:last-child:before {display:none}
@@ -190,11 +190,4 @@ textarea {resize:vertical;min-height:72px}
   #compose textarea {order:-1}
   #compose button {margin-left:auto}
   #recipient {max-width:45%}
-}
-#stopMic,#stopReply {color:#ffb294;background:#3c2a25;font-size:12px;padding:4px 8px}
-header:has(#stopMic:not([hidden]),#stopReply:not([hidden])) :is(#time,#openHistory) {display:none}
-@media(max-width:720px) {
-  header:has(#stopMic:not([hidden]),#stopReply:not([hidden])) :is(#connection,#quickSearch) {display:none}
-  header:has(#stopMic:not([hidden]),#stopReply:not([hidden])) .exit {font-size:0;gap:0}
-  header:has(#stopMic:not([hidden]),#stopReply:not([hidden])) .exit svg {display:block}
 }

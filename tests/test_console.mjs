@@ -170,7 +170,7 @@ test('confirmed capabilities and tool activity follow the connected harness',asy
   await boot();
   assert.doesNotMatch($('privacy').textContent,/Веб-поиск включён/);
   socket.incoming({type:'ready',capabilities:{web_search:'live',read_board:true}});
-  assert.match($('privacy').textContent,/Веб-поиск включён.*Доска доступна для чтения/);
+  assert.match($('privacy').textContent,/Веб-поиск включён.*Статусы проектов доступны для чтения/);
   socket.incoming({type:'turn',text:'Найди информацию'});
   socket.incoming({type:'activity',stage:'tool_started',tool:'web'});
   assert.equal($('timing').textContent,'Ищу в интернете…');

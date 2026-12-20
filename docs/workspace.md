@@ -1,6 +1,14 @@
 # HoloStar workspace
 
-HoloStar runs inside HoloStark's FastAPI process. **Ассистент** (`/#voice`), **Экран** (`/#board`) and **Доска** (`/#workspace`) share one browser tab and dialogue connection. Open the board manually or say “Джарвис, открой доску”. A running microphone stays active when you change views. Use its stop button on the board to turn it off.
+The console opens on **Ассистент**. Select **Экран** (`/#board`) or say “Джарвис, открой доску”. The same microphone, stop button and conversation work in both views. Older `/#workspace` bookmarks still open the screen.
+
+## Voice and charts
+
+With a board connected, **Проекты** shows channels, agent status, tasks and history. **Аналитика** shows answers and interactive Plotly charts. **Рядом** displays both panes in the same tab. Say “Покажи оба окна” or “Открой аналитику” to change the layout without invoking a model.
+
+Ask Codex “Джарвис, что у нас на доске по статусам?” to open both panes automatically. On a successful status read, [Python](../src/holostark/analytics.py) counts tasks and agents by status and project from the same snapshot as the tool. Completion is the share of all tasks marked done. Projects without tasks show a dash. The time above the charts identifies the snapshot. Project cards continue to update independently. Refresh the snapshot with the circular arrow. Choose **Задачи** or **Агенты** and click a bar to focus on a project. The project pane opens its first channel. The chart covers all its channels.
+
+The console serves Plotly locally from the installed Python package. The browser fetches manual summaries from `GET /api/board/report` with the page token. The model can request predefined filters. It cannot submit executable Python or database commands. Other harnesses can use the same manual controls or emit a `ScreenReport` event.
 
 ## Local RethinkDB
 
@@ -11,7 +19,7 @@ docker compose -f docker-compose.rethinkdb.yaml up -d --wait
 uv run --extra board holostark run --board --no-mic --config configs/rethinkdb.example.yaml
 ```
 
-Open [the workspace](http://127.0.0.1:8097/#workspace). This command starts in keyboard mode. Remove `--no-mic` for microphone setup. To keep your harness and voice configuration, put the following section in your existing `configs/console.local.yaml` and run `uv run --extra board holostark run --board`.
+Open [the screen](http://127.0.0.1:8097/#board). This command starts in keyboard mode. Remove `--no-mic` for microphone setup. To keep your harness and voice configuration, put the following section in your existing `configs/console.local.yaml` and run `uv run --extra board holostark run --board`.
 
 ```yaml
 board:
@@ -31,7 +39,7 @@ Create a project with **+ Проект**. Every project starts with **Общий
 
 Use **+ Задача** to add a task and click a card under **Задачи** to change its state. Stale edits are rejected when another writer has modified that task. Use **Обсуждение** to post a message to the channel or address an agent. This stores a message without invoking a model. The discussion shows the latest 100 messages. The event view shows up to 150 recent changes across the workspace, with up to 24 entries per task or agent.
 
-The map shows status reports from connected agents. A launch reported by a harness during a conversation is shown separately under **Экран → Запуски**. A launch alone gives no channel ID or durable agent state.
+The map shows status reports from connected agents. A launch reported by a harness during a conversation is shown separately under **Экран → Аналитика**. A launch alone gives no channel ID or durable agent state.
 
 ## Agent access
 
@@ -60,7 +68,7 @@ The native [workspace API](../src/holostark/workspace.py) uses fixed operations.
 
 ## Existing HoloStar service
 
-To view an existing workspace, keep `board: {type: holostar, port: 8787}`. This uses the existing API and requires no local database driver. The full board shows projected projects, agents and tasks. Its timeline uses their latest updates. Editing, channel discussions and service-specific controls remain in the original service. Set `backlog: true` for reviewed task submission from the assistant.
+To view an existing workspace, keep `board: {type: holostar, port: 8787}`. This uses the existing API and requires no local database driver. The full board shows projected projects, agents and tasks. The timeline displays up to 250 status changes with timestamps, titles and callsigns. Notes and task bodies are excluded. Editing, channel discussions and service-specific controls remain in the original service. Set `backlog: true` for reviewed task submission from the assistant or **+ Задача** on the screen.
 
 Remove the board section for the basic display, or run with `--no-board` to disable both views.
 

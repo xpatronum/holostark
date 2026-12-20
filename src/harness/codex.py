@@ -10,9 +10,10 @@ import tempfile
 
 from pydantic import ValidationError
 
+from src.holostark.analytics import BoardAnalytics
 from src.holostark.board import BoardQuery, IBoardReader
 from src.holostark.errors import ProviderError
-from .mask import (AgentEvent, AgentRequest, ApprovalRequired, IAgentHarness, TextDelta,
+from .mask import (AgentEvent, AgentRequest, ApprovalRequired, IAgentHarness, ScreenReport, TextDelta,
                    ToolCompleted, ToolStarted, TurnCompleted)
 
 
@@ -42,21 +43,29 @@ class _BoardTool:
 
     def __init__(self, board: IBoardReader):
         self.board = board
+        self.analytics: BoardAnalytics | None = None
 
     async def run(self, params):
         if params.get("tool") != self.spec["name"] or params.get("namespace") is not None:
             raise ProviderError("Неизвестный инструмент Codex.")
         success = False
+        report = None
         try:
             query = BoardQuery.model_validate(params.get("arguments"))
-            data = (await self.board.snapshot()).inspect(query)
+            # This tool belongs to one turn. Paging, spoken results and plots share a snapshot.
+            if self.analytics is None:
+                self.analytics = BoardAnalytics.capture(await self.board.snapshot())
+            data = self.analytics.workspace.inspect(query)
             text = json.dumps(data, ensure_ascii=False)
             success = "error" not in data
+            if success and query.view != "projects":
+                metric = query.metric or ("agents" if query.view == "agents" else "tasks")
+                report = ScreenReport({**self.analytics.report(query.project), "metric": metric})
         except ValidationError:
             text = "Неверный фильтр доски."
         except ProviderError:
             text = "Доска HoloStar недоступна. Сообщи об этом пользователю."
-        return {"success": success, "contentItems": [{"type": "inputText", "text": text}]}
+        return {"success": success, "contentItems": [{"type": "inputText", "text": text}]}, report
 
 
 class _Rpc:
@@ -123,7 +132,10 @@ class _Rpc:
             instructions.append(
                 "Вопросы о нашей доске HoloStar, проектах, агентах и задачах проверяй через read_board. "
                 "Доска доступна только для чтения. Не ищи сведения о ней в интернете. "
-                "Для количества используй overview. Учитывай разницу между работающими и остановленными агентами."
+                "Для статуса, статистики и графиков сначала используй overview по нужному проекту "
+                "или по всем проектам. Для агентов укажи metric=agents. Для имени проекта найди ID через projects. "
+                "Консоль сама покажет "
+                "графики рядом с проектами. Назови главные цифры вслух, различай статусы задач и агентов."
             )
         tools = {"dynamicTools": [self.tool.spec]} if self.tool else {}
         result = await self.request(
@@ -152,8 +164,10 @@ class _Rpc:
                 continue
             if method == "item/tool/call" and "id" in event:
                 yield ToolStarted("board")
-                result = await self.tool.run(params)
+                result, report = await self.tool.run(params)
                 await self._write({"id": event["id"], "result": result})
+                if report:
+                    yield report
                 yield ToolCompleted()
                 continue
             if method == "turn/completed":

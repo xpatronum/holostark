@@ -97,6 +97,7 @@ const display=document.body.dataset.view==="off" ? null : new HoloStar($);
 function notice(message="") {
   $("notice").textContent=message;
   $("notice").hidden=!message;
+  $("screenInfo").textContent=message||$("name").textContent;
 }
 function remoteStop(status){
   const line=$("remote-stop");
@@ -132,6 +133,15 @@ function update() {
   $("warm").disabled=warming;
   $("warm").lastChild.textContent=warming?"Идёт прогрев…":"Прогреть голос";
   $("interrupt").hidden=!busy;
+  $("screenStop").hidden=!busy;
+  $("screenInfo").textContent=$("notice").textContent||(connected?$("name").textContent:$("linkState").textContent);
+  $("screenMic").disabled=$("listen").disabled;
+  $("screenMic").classList.toggle("recording",!!mic);
+  $("screenMic").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
+  const micLabel=$("listen").querySelector("span").textContent;
+  $("screenMic").setAttribute("aria-label",micLabel);
+  $("screenMic").querySelector("span").textContent=micLabel;
+  $("screenCompose").querySelector("button").disabled=!info||!$("screenQuestion").value.trim()||pending||!!switching;
   $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending||!!switching;
   for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
     (!info?.profile&&["source","asr"].includes(key));
@@ -139,7 +149,7 @@ function update() {
   $("privacy").textContent=$("text").value==="codex"?
     "Codex получает текст и контекст."+
     (capabilities.web_search==="live"?" Веб-поиск включён.":capabilities.web_search==="cached"?" Поиск по индексу.":"")+
-    (capabilities.read_board?" Доска доступна для чтения.":"")+" Команды Mac и ПК отключены.":
+    (capabilities.read_board?" Статусы проектов доступны для чтения.":"")+" Команды Mac и ПК отключены.":
     $("text").value==="hermes"?
     "Hermes получает текст и контекст. Профиль шлюза может хранить историю и запускать инструменты.":
     $("text").value==="direct"?
@@ -288,7 +298,7 @@ function disconnect() {
   const socket=ws;ws=null;capabilities={};
   socket?.close();micOff();stopReply();
 }
-async function ask(text) {
+async function ask(text,input=$("question")) {
   if(!text.trim()||pending||!info||switching)return;
   if(replying||player.sources.size)interrupt();
   pending=true;update();notice();
@@ -296,16 +306,19 @@ async function ask(text) {
     await Promise.all([player.unlock(),connect()]);
     if(!pending)return;
     send({type:"ask",text});
-    $("question").value="";$("question").style.height="";
+    if(input.value===text){input.value="";input.style.height=""}
   } catch(e){pending=false;notice(e.message);update()}
 }
-$("compose").onsubmit=e=>{
+function submitQuestion(e,input){
   e.preventDefault();
-  const input=$("question"), view=display?.shortcut(input.value);
-  if(!view||view==="backlog")return ask(input.value);
+  const view=display?.shortcut(input.value);
+  if(!view||view==="backlog")return ask(input.value,input);
   display.handle({type:"navigate",view});
   input.value="";input.style.height="";update();
-};
+}
+$("compose").onsubmit=e=>submitQuestion(e,$("question"));
+$("screenCompose").onsubmit=e=>submitQuestion(e,$("screenQuestion"));
+$("screenQuestion").oninput=update;
 $("question").onkeydown=e=>{
   if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("compose").requestSubmit()}
 };
@@ -314,6 +327,8 @@ $("question").oninput=e=>{
 };
 for(const b of document.querySelectorAll(".ideas button")) b.onclick=()=>ask(b.textContent);
 $("interrupt").onclick=cancel;
+$("screenStop").onclick=cancel;
+$("screenMic").onclick=()=>$("listen").click();
 $("defer").onclick=()=>{
   if(ws?.readyState===WebSocket.OPEN&&display?.backlog)send({type:"ask",text:"В бэклог"});
 };
@@ -387,7 +402,7 @@ try {
   if(display){
     display.shortcuts=new Map(Object.entries(info.shortcuts));
     if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace)
-      .catch(()=>notice("Доска не загрузилась. Обновите страницу."));
+      .catch(()=>notice("Проекты не загрузились. Обновите страницу."));
   }
   // Wake detection and other server-only providers have no browser selector.
   for(const kind of ["text","speech","asr"])
