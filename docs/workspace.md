@@ -8,7 +8,56 @@ With a board connected, **Проекты** shows channels, agent status, tasks a
 
 Ask Codex “Джарвис, что у нас на доске по статусам?” to open both panes automatically. On a successful status read, [Python](../src/holostark/analytics.py) counts tasks and agents by status and project from the same snapshot as the tool. Completion is the share of all tasks marked done. Projects without tasks show a dash. The time above the charts identifies the snapshot. Project cards continue to update independently. Refresh the snapshot with the circular arrow. Choose **Задачи** or **Агенты** and click a bar to focus on a project. The project pane opens its first channel. The chart covers all its channels.
 
-The console serves Plotly locally from the installed Python package. The browser fetches manual summaries from `GET /api/board/report` with the page token. The model can request predefined filters. It cannot submit executable Python or database commands. Other harnesses can use the same manual controls or emit a `ScreenReport` event.
+The console serves Plotly locally from the installed Python package. The browser fetches manual summaries from `GET /api/board/report` with the page token. The board tool accepts predefined filters. It never accepts SQL, ReQL or scripts. Other harnesses can use the same manual controls or emit a `ScreenReport` event.
+
+## Python charts on request
+
+In a source checkout, build the local image with Docker.
+
+```sh
+docker build -t holostark-python:1 sandbox
+```
+
+Add `python` under the existing Codex harness in `configs/console.local.yaml`, then restart HoloStark. Leave this key out to disable execution. No database is required. The `--no-board` flag disables the display and this tool.
+
+```yaml
+harness:
+  type: codex
+  python: {timeout: 15}
+```
+
+Try “Джарвис, выведи график продаж по дням 135, 128, 108, 127, 145. Отметь минимум и посчитай падение.” Then ask “Добавь на тот же график линию плана 120”. **Экран → Аналитика** shows the interactive chart and the answer. If a workspace is connected, switch between **График** and **Сводка доски**.
+
+Both spoken and typed requests can invoke the [Python runner](../src/holostark/python_canvas.py). Each calculation starts a disposable, non-root container with a read-only root filesystem, a 32 MiB temporary directory, no host mounts or external network, one CPU and 512 MiB of memory. Use a trusted local Docker engine and image. The timeout is 2–60 seconds. The console admits one calculation at a time. There is no fallback to Python on the host. The separate Codex web search setting controls lookup of external data.
+
+The worker provides NumPy, pandas, SciPy and Plotly. The model receives printed results and short error messages. Only the validated series, titles, highlights and annotations reach Plotly. A script can assign a line, scatter, bar or pie chart to `fig` and reuse the last chart as `previous`. Limits are 12 series, 5,000 points per series and 256 KiB per result. **Новый диалог** and disconnection clear chart context. The assistant has no tool for controlling agents.
+
+## Manual agent controls
+
+The project screen shows reports from all agents. Add an entry to `agent_controls` for each worker you want to control from **Экран → Проекты → Все агенты**. The same controls appear in the selected channel and in the matching agent details. Match `run` to the channel and `agent` to the worker's technical ID. The `name` field is the button label. Cards without an ID remain read-only.
+
+```yaml
+board: {type: holostar, port: 8787}
+agent_controls:
+  qa:
+    type: process
+    run: demo
+    agent: qa
+    name: ECHO
+    command: ["/absolute/path/to/python", "/absolute/path/to/worker.py"]
+  watch:
+    type: monitor
+    run: operations
+    agent: watcher
+    name: WATCH
+    endpoint: job-monitor
+    state_field: job_status
+```
+
+* **Запустить / Стоп** runs the fixed argument list from the trusted local configuration as your OS user. This is separate from the Python container. Use a trusted foreground worker that stays attached until completion. HoloStark passes `RUN` and `AGENT_ID`, rejects duplicate starts and stops its own workers on shutdown. The browser can only choose a configured control and action. No command or argument comes from board text, voice or the model.
+* **Пауза / Возобновить** requires a compatible HoloStar scheduler. Replace the example identifiers with your service values. The adapter reads `GET /api/board?run=...` and the configured state field, checks the connected agent ID and sends only `run`, `agent` and `action` to the configured local `POST /api/<endpoint>`. A scheduler may finish a running pass before reporting `paused`. Resuming allows the next scheduled run. Closing HoloStark leaves the external scheduler alone.
+
+Only configured workers have buttons. A status report or a database row grants no control. Manual actions require the page token and the local browser origin. A worker's last reported task status can differ from its current process or scheduler state.
 
 ## Local RethinkDB
 
@@ -68,7 +117,7 @@ The native [workspace API](../src/holostark/workspace.py) uses fixed operations.
 
 ## Existing HoloStar service
 
-To view an existing workspace, keep `board: {type: holostar, port: 8787}`. This uses the existing API and requires no local database driver. The full board shows projected projects, agents and tasks. The timeline displays up to 250 status changes with timestamps, titles and callsigns. Notes and task bodies are excluded. Editing, channel discussions and service-specific controls remain in the original service. Set `backlog: true` for reviewed task submission from the assistant or **+ Задача** on the screen.
+To view an existing workspace, keep `board: {type: holostar, port: 8787}`. This uses the existing API and requires no local database driver. The full board shows projected projects, agents and tasks. The timeline displays up to 250 status changes with timestamps, titles and callsigns. Notes and task bodies are excluded. Editing, channel discussions and detailed scheduler settings remain in the original service. Configured monitoring switches are also available in HoloStark. Set `backlog: true` for reviewed task submission from the assistant or **+ Задача** on the screen.
 
 Remove the board section for the basic display, or run with `--no-board` to disable both views.
 
@@ -78,4 +127,11 @@ Start the Compose service and run the following in a POSIX shell. The database t
 
 ```sh
 HOLOSTARK_TEST_RETHINKDB_PORT=28015 uv run --locked --extra board --group dev python -m pytest -q tests/test_native_workspace.py
+```
+
+
+Build the image first to enable the optional Docker isolation and cancellation test.
+
+```sh
+HOLOSTARK_TEST_PYTHON=1 uv run --group dev python -m pytest -q tests/test_python_canvas.py tests/test_agent_controls.py
 ```

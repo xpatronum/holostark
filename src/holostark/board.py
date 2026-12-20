@@ -96,9 +96,14 @@ class StatusChange(Entry):
     callsign: str = ""
 
 
+class ScreenAgent(Agent):
+    agent: str | None = None
+
+
 class BoardFrame(Workspace):
     """Local screen projection. Ignore malformed history without losing current status."""
 
+    cards: list[ScreenAgent]
     events: list[OnErrorOmit[StatusChange]] = Field(default_factory=list)
 
 
@@ -153,15 +158,16 @@ class HoloStarReader:
         self._transport = transport
         self._lock = asyncio.Lock()
         self._snapshot: Workspace | None = None
-        self._events: list[StatusChange] = []
+        self._frame: BoardFrame | None = None
         self._expires = 0.0
 
     def invalidate(self):
         self._expires = 0.0
 
     async def screen(self) -> BoardFrame:
-        snapshot = await self.snapshot()
-        return BoardFrame(projects=snapshot.projects, cards=snapshot.cards, tasks=snapshot.tasks, events=self._events)
+        await self.snapshot()
+        assert self._frame is not None
+        return self._frame
 
     async def snapshot(self) -> Workspace:
         async with self._lock:
@@ -180,7 +186,10 @@ class HoloStarReader:
                     current = BoardFrame.model_validate_json(data)
             except (httpx.HTTPError, TimeoutError, ValidationError) as exc:
                 raise ProviderError("Нет связи с доской HoloStar. Проверьте API и RethinkDB.") from exc
-            self._snapshot = Workspace(projects=current.projects, cards=current.cards, tasks=current.tasks)
-            self._events = sorted(current.events, key=lambda e: e.ts, reverse=True)[:250]
+            current.events = sorted(current.events, key=lambda e: e.ts, reverse=True)[:250]
+            self._frame = current
+            # Keep technical agent IDs and timeline events out of the assistant's view.
+            cards = [Agent.model_validate(card.model_dump()) for card in current.cards]
+            self._snapshot = Workspace(projects=current.projects, cards=cards, tasks=current.tasks)
             self._expires = time.monotonic() + 2
             return self._snapshot

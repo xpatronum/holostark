@@ -20,6 +20,7 @@ h2 {font-size:17px;gap:10px}
 p {color:var(--text);font-size:15px;overflow-wrap:anywhere}
 .hint,footer,footer p {font-size:14px;color:var(--soft)}
 #device {margin:7px 0 16px;font-size:13px}
+#source[hidden]+#device {margin-top:0;font-size:14px;color:var(--text)}
 button,select {padding:11px 14px;border:1px solid var(--outline);border-radius:var(--button-radius);background:var(--control);font-size:15px;font-weight:500;max-width:100%}
 button:hover:enabled,select:hover:enabled {border-color:var(--accent-line)}
 select,#noise {width:100%}

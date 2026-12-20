@@ -188,3 +188,18 @@ textarea {resize:vertical;min-height:72px}
   #compose button {margin-left:auto}
   #recipient {max-width:45%}
 }
+
+#agentControls {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:10px;margin-bottom:16px}
+.agent-control {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px 16px;background:var(--surface);border:1px solid var(--rule);border-radius:var(--panel-radius)}
+.agent-control strong {display:flex;align-items:center;gap:8px;color:var(--soft);font-size:14px;overflow-wrap:anywhere}
+.agent-control strong:before {content:"";width:7px;height:7px;background:currentColor;border-radius:50%;flex:none}
+.agent-control:is([data-state=enabled],[data-state=running]) strong {color:var(--green)}
+.agent-control:is([data-state=paused],[data-state=stopping]) strong {color:var(--amber)}
+.agent-control:is([data-state=failed],[data-state=unavailable]) strong {color:var(--danger)}
+.agent-control small {display:block;margin-top:3px}
+.agent-control button {border:1px solid var(--outline);background:var(--selected);font-size:14px;padding:7px 13px;flex:none}
+.agent-control button:hover:not(:disabled) {border-color:var(--soft)}
+.agent-control button[data-action=start] {color:var(--ice);background:var(--accent-panel);border-color:var(--accent-line)}
+.agent-control button:before {content:"";width:9px;height:10px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
+.agent-control button[data-action=stop]:before {clip-path:none}
+.agent-control[data-state=enabled] button:before {background:linear-gradient(to right,currentColor 35%,transparent 35% 65%,currentColor 65%)}

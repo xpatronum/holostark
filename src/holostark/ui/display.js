@@ -1,5 +1,5 @@
 import {Backlog} from "./workspace.js";
-import {Analytics} from "./analytics.js";
+import {Analytics,PythonChart} from "./analytics.js";
 
 // One dialogue connection, two independently resizable views.
 export class HoloStar {
@@ -9,14 +9,16 @@ export class HoloStar {
     this.get=get;
     for(const mode of ["projects","split","analytics"]) get(mode+"View").onclick=()=>this.select(mode);
     window.addEventListener("hashchange",()=>this.route());
+    get("showPython").onclick=()=>this.showChart(true);
+    get("showSummary").onclick=()=>this.showChart(false);
     this.reset();
     this.route();
   }
 
-  async enableWorkspace(token,backlog,native) {
+  async enableWorkspace(token,backlog,native,controls) {
     const $=this.get;
     const {ProjectBoard}=await import("./holostar.js");
-    this.projects=new ProjectBoard($,token,native);
+    this.projects=new ProjectBoard($,token,native,controls);
     this.analytics=new Analytics($,token);
     this.projects.onProjects=projects=>this.analytics.options(projects);
     this.analytics.onProject=id=>this.projects.focusProject(id);
@@ -30,7 +32,18 @@ export class HoloStar {
     this.route();
   }
 
+  showChart(active) {
+    this.chartVisible=active;
+    this.get("pythonChart").hidden=!active;
+    this.get("showPython").setAttribute("aria-pressed",String(active));
+    this.get("showSummary").setAttribute("aria-pressed",String(!active));
+    this.analytics?.show(!active && !this.get("display").hidden && this.mode!=="projects");
+  }
+
   reset() {
+    this.chart?.clear();
+    this.chartVisible=false;
+    this.get("reportSwitch").hidden=true;
     this.backlog?.remember("");
     this.live=false;
     this.last=null;
@@ -67,7 +80,7 @@ export class HoloStar {
     $("canvases").dataset.mode=this.mode;
     $("insights").hidden=this.mode==="projects";
     this.projects?.route(visible && this.mode!=="analytics");
-    this.analytics?.show(visible && this.mode!=="projects");
+    this.analytics?.show(visible && this.mode!=="projects" && !this.chartVisible);
     for(const key of ["projects","split","analytics"])
       $(key+"View").setAttribute("aria-pressed",String(this.mode===key));
     this.render();
@@ -117,7 +130,17 @@ export class HoloStar {
         break;
       case "display":
         if(!this.live)return;
+        if(event.view==="report" && event.report?.kind==="python"){
+          this.chart??=new PythonChart(this.get);
+          this.get("reportSwitch").hidden=!this.analytics;
+          this.showChart(true);
+          this.open("analytics");
+          this.chart.draw(event.report);
+          this.get("insights").scrollTop=0;
+          break;
+        }
         if(event.view==="report" && this.analytics){
+          this.showChart(false);
           this.analytics.receive(event.report);
           this.open("split");
           this.projects.focusProject(event.report.project);
@@ -170,7 +193,7 @@ export class HoloStar {
 
   render() {
     const $=this.get;
-    $("screenEmpty").hidden=!!this.result||!!this.analytics||!!this.count;
+    $("screenEmpty").hidden=!!this.result||!!this.analytics||!!this.count||!!this.chartVisible;
     $("launches").hidden=!this.count;
     $("agentCount").textContent=this.count;
     $("badge").hidden=!this.count;

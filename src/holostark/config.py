@@ -84,7 +84,12 @@ class MicrophoneSettings(Settings):
         return self.enabled and os.getenv("HOLOSTARK_MIC") != "off"
 
 
+class PythonSettings(Settings):
+    timeout: int = Field(default=15, ge=2, le=60)
+
+
 class Codex(Settings):
+    python: PythonSettings | None = None
     type: Literal["codex"]
     web_search: Literal["disabled", "cached", "live"] = "disabled"
     model: str | None = None
@@ -137,7 +142,33 @@ class SpeechSettings(Settings):
     drain_timeout: float = Field(default=120, gt=0, le=600)
 
 
+ControlId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}$")]
+
+
+class AgentSettings(Settings):
+    run: ControlId
+    agent: ControlId
+    name: str = Field(max_length=80)
+
+
+class MonitorSettings(AgentSettings):
+    type: Literal["monitor"]
+    endpoint: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}-monitor$")
+    state_field: ControlId
+    options_field: ControlId | None = None
+    labels: dict[ControlId, str] = Field(default_factory=dict, max_length=12)
+
+
+class ProcessSettings(AgentSettings):
+    type: Literal["process"]
+    command: list[str] = Field(min_length=1, max_length=32)
+
+
+AgentControl = Annotated[MonitorSettings | ProcessSettings, Field(discriminator="type")]
+
+
 class ConsoleConfig(Settings):
+    agent_controls: dict[ControlId, AgentControl] = Field(default_factory=dict, max_length=24)
     board: Annotated[BoardSettings | RethinkSettings, Field(discriminator="type")] | None = None
     voice: VoicePolicy = Field(default_factory=VoicePolicy)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
@@ -150,6 +181,15 @@ class ConsoleConfig(Settings):
 
     @model_validator(mode="after")
     def check_pair(self):
+        targets = set()
+        labels = set()
+        for agent in self.agent_controls.values():
+            if not self.board or (isinstance(agent, MonitorSettings) and not isinstance(self.board, BoardSettings)):
+                raise ValueError("agent controls require a board and monitors require HoloStar")
+            if (agent.run, agent.agent) in targets or (agent.run, agent.name) in labels:
+                raise ValueError("duplicate agent control for this channel")
+            targets.add((agent.run, agent.agent))
+            labels.add((agent.run, agent.name))
         if isinstance(self.harness, Direct) != (self.llm is not None):
             raise ValueError("supply llm only and always for the direct harness")
         return self

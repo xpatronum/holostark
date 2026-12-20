@@ -1,2 +1,3 @@
 include docker-compose.rethinkdb.yaml
 include docs/workspace.md docs/holostark.md docs/drama3.md docs/live-voice.md
+include sandbox/Dockerfile sandbox/worker.py

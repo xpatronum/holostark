@@ -46,6 +46,8 @@ The web interface and voice enrollment prompts are currently in Russian. The gui
 
 `uv run holostark run` includes the [screen](docs/holostark.md#native-screen). Use `--no-board` to disable it. The assistant and its display work without a database.
 
+To plot a series from a spoken or typed request, enable the optional [Python container](docs/workspace.md#python-charts-on-request). Ask for a chart and refine it in the next turn. Use [manual agent controls](docs/workspace.md#manual-agent-controls) to start, stop or pause configured workers from the project screen.
+
 ### HoloStar workspace
 
 With a board configured, try “Джарвис, покажи сводку по статусам на доске”. A Codex board read opens **Экран → Рядом** with Python-computed Plotly charts next to live projects. Switch to **Аналитика** or **Проекты** for a full-width view. Ask a follow-up with the same microphone or the input below either view.

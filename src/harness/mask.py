@@ -89,6 +89,9 @@ class IAgentHarness(abc.ABC):
         """Public capabilities of this connection. No provider settings or credentials."""
         return {}
 
+    def reset(self) -> None:
+        """Forget any connection-local tool context when starting a new dialogue."""
+
     async def cancel(self) -> StopStatus | None:
         """Stop remote work once per turn. Local harnesses have no remote result."""
 

@@ -82,7 +82,7 @@ Set `speech.web_reply`, `speech.board_reply` or `speech.waiting_reply` to `null`
 
 ### Agent runtimes
 
-The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness never grants approvals. Only explicitly configured web search and the read-only HoloStar tool are available.
+The [Codex harness](../src/harness/codex.py) starts [Codex App Server](https://developers.openai.com/codex/app-server/) over standard input and output in a temporary directory. It streams visible reply text from `item/agentMessage/delta` events. Each turn uses a read-only thread with shell access, MCP servers, plugins, hooks and delegation disabled. The harness never grants approvals. Optional capabilities include web search, read-only HoloStar queries and [Python analysis in a separate container](workspace.md#python-charts-on-request).
 
 The [Hermes harness](../src/harness/hermes.py) starts a fresh `POST /v1/runs` with the current input and local history, then reads `GET /v1/runs/{id}/events`. The gateway profile controls tool access and may retain data independently of the console. Review that profile before enabling the microphone. HoloStark never grants approval. On an approval request it reports the event, requests `POST /v1/runs/{id}/stop` and ends the turn. Stopping remote work depends on gateway availability and receipt of the run ID. It cannot undo completed actions.
 

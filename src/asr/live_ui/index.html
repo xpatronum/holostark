@@ -6,7 +6,7 @@
   <link rel="icon" href="/assets/mark.svg">
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/live.css">
-  <script defer src="/assets/live.js"></script>
+  <script type="module" src="/assets/live.js"></script>
 </head>
 <body data-view="INITIAL_VIEW">
 APP_HEADER
@@ -22,7 +22,7 @@ APP_HEADER
         <span class="mono" id="timer">16 кГц</span>
       </div>
       <div class="panel-body">
-        <select id="source" aria-label="Источник микрофона"><option value="windows">Windows · микрофон и звук ПК</option><option value="browser">Браузер · микрофон</option></select>
+        <select id="source" aria-label="Источник микрофона" hidden></select>
         <p id="device" class="hint"></p>
         <div id="monitor">
           <canvas id="wave" aria-label="Уровень звука после обработки"></canvas>

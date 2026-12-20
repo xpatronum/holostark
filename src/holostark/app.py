@@ -20,10 +20,11 @@ from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import ProviderError
 from src.holostark.analytics import BoardAnalytics
+from src.holostark.controls import AgentControls, install_controls
 from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
-from src.holostark.config import RethinkSettings, SpeechSettings, load_config
+from src.holostark.config import Codex, RethinkSettings, SpeechSettings, load_config
 from src.holostark.workspace import Conflict, WorkspaceBacklog, WorkspaceReader, install_workspace
 from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
@@ -71,6 +72,9 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         config = load_config()
         if display_factory is None:
             config = config.model_copy(update={"board": None})
+            if isinstance(config.harness, Codex):
+                config.harness = config.harness.model_copy(update={"python": None})
+        app.state.plotly = bool(config.board or (isinstance(config.harness, Codex) and config.harness.python))
         store = None
         board = backlog = None
         if isinstance(config.board, RethinkSettings):
@@ -88,6 +92,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             board = HoloStarReader(config.board.port)
             if config.board.backlog:
                 backlog = HoloStarBacklog(config.board.port, board)
+        app.state.controls = AgentControls(config)
         app.state.workspace = store
         app.state.board = board
         app.state.backlog = backlog
@@ -135,6 +140,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                 try:
                     yield
                 finally:
+                    await app.state.controls.close()
                     if preload:
                         preload.cancel()
                         await asyncio.gather(preload, return_exceptions=True)
@@ -158,7 +164,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         # Plotly creates style sheets and checks a data-URI image on startup.
         # Keep scripts, network connections and frames under the existing policy.
         chart_policy = ("style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; "
-                        if app.state.board and request.url.path == "/" else "")
+                        if app.state.plotly and request.url.path == "/" else "")
         reply.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                               "Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://127.0.0.1:"
                               f"{port} ws://localhost:{port}; frame-ancestors 'none'; frame-src 'none'; "
@@ -168,6 +174,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     install_dialogue(app, token, valid, busy, packets, Listener, LIMITS["listen"], events)
     install_workspace(app, token)
+    install_controls(app, token)
 
     @app.exception_handler(ProviderError)
     async def unavailable(request: Request, error: ProviderError):
@@ -197,12 +204,12 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @app.get("/assets/{name}")
     def asset(name: str):
-        if name == "plotly.min.js" and app.state.board:
+        if name == "plotly.min.js" and app.state.plotly:
             from importlib.resources import files
             return FileResponse(files("plotly").joinpath("package_data", name), media_type="text/javascript")
         if name in {"console.js", "console.css", "theme.css", "reactor.js", "mark.svg", "capture.js",
                     "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css", "analytics.js",
-                    "orbit.js"}:
+                    "orbit.js", "controls.js"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
             return FileResponse(OUTPUT / name, media_type="audio/wav")
@@ -222,6 +229,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     default_asr=next(iter(catalog.get("asr", {})), None),
                     board=app.state.board is not None,
                     native_workspace=app.state.workspace is not None,
+                    agent_controls=bool(app.state.controls.targets),
                     backlog=app.state.backlog is not None,
                     shortcuts=app.state.display_factory.shortcuts if app.state.display_factory else {},
                     reply=(OUTPUT / "response.wav").is_file())

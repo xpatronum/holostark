@@ -52,6 +52,8 @@ textarea::placeholder {color:var(--dim)}
 .modules svg:first-child {grid-row:1/3;color:var(--ice);width:23px;height:23px}
 .modules svg:last-child {grid-column:3;grid-row:1/3;color:var(--dim);pointer-events:none;width:16px}
 .modules span {font-size:13px;color:var(--soft)}
+#source[hidden]+svg {display:none}
+#sourceName {grid-column:2/4;grid-row:2;font-weight:550}
 select {appearance:none;grid-column:2/4;grid-row:2;padding:0 18px 0 0;width:100%;font-weight:550;min-width:0;text-overflow:ellipsis}
 select:hover {color:var(--ice)}
 footer {gap:15px;padding:20px 4px;color:var(--dim);font-size:13px}
@@ -82,7 +84,7 @@ footer a {gap:10px}
   .modules label {display:grid;grid-template-columns:1fr 16px;padding:0 10px}
   .modules svg:first-child {display:none}
   .modules svg:last-child {grid-column:2}
-  select {grid-column:1/3;font-size:14px}
+  select,#sourceName {grid-column:1/3;font-size:14px}
   .ideas button {gap:7px;padding:9px 10px;font-size:13px}
   .chathead button {font-size:13px}
   .hint,footer {font-size:12px}

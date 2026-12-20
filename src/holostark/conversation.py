@@ -124,6 +124,7 @@ class Conversation:
         async with self.lock:
             await self._cancel(True)
             self.history.clear()
+            self.harness.reset()
             self._opened = False
 
     async def close(self):
@@ -200,9 +201,9 @@ class Conversation:
                         stage = type(event).stage
                         self.milestone(stage)
                         activity = {"type": "activity", "stage": stage}
-                        if isinstance(event, ToolStarted) and event.tool in ("web", "board"):
+                        if isinstance(event, ToolStarted) and event.tool in ("web", "board", "python"):
                             activity["tool"] = event.tool
-                            if voice:
+                            if voice and event.tool != "python":
                                 voice.cue(settings.web_reply if event.tool == "web" else settings.board_reply)
                         await self.socket.send_json(activity)
                         if isinstance(event, ApprovalRequired):

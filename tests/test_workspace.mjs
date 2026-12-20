@@ -4,10 +4,28 @@ import {Backlog} from '../src/holostark/ui/workspace.js';
 
 class Node {
   constructor(){this.value='';this.dataset={};this.children=[]}
+  get childElementCount(){return this.children.length}
   setAttribute(k,v){this[k]=v}
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children;this.value=children[0]?.value||''}
 }
+test('agent details use the configured channel and agent ID, even when callsigns collide',async()=>{
+  const {AgentControls}=await import('../src/holostark/ui/controls.js');
+  globalThis.document={createElement:()=>new Node()};
+  const controls=new AgentControls(()=>new Node(),null);
+  controls.online=true;
+  controls.items=[{run:'a',agent:'worker',name:'Echo',id:'job',type:'process',state:'stopped'}];
+  function details(run,agent,callsign){
+    const node=new Node();
+    node.isConnected=true;
+    controls.details(node,{run,agent,callsign});
+    return node.children[0]?.className;
+  }
+  assert.equal(details('a','worker','New name'),'agent-control');
+  assert.notEqual(details('b','worker','Echo'),'agent-control');
+  assert.notEqual(details('a','other','Echo'),'agent-control');
+  assert.notEqual(details('a',undefined,'Echo'),'agent-control');
+});
 const data={
   projects:[{id:'one',title:'One',chats:[{run:'a',title:'First'}]},
             {id:'two',title:'Two',chats:[{run:'b',title:'Second'}]}],
@@ -81,4 +99,39 @@ test('a spoken report supersedes a pending refresh and survives switching canvas
   assert.match(get('reportState').textContent,/нет агентов/);
   chart.clear();
   assert.equal(get('numbers').hidden,true);
+});
+
+test('Python charts omit absent marker objects and render only the latest validated data', async () => {
+  const {PythonChart}=await import('../src/holostark/ui/analytics.js');
+  const nodes=new Map();
+  const get=id=>{
+    if(!nodes.has(id))nodes.set(id,new Node());
+    return nodes.get(id);
+  };
+  const rendered=[];
+  globalThis.document={createElement:()=>new Node(),head:{append:script=>script.onload()}};
+  globalThis.window={Plotly:{
+    react:(plot,traces,layout)=>{rendered.push({traces,layout});plot.data=traces},
+    purge:plot=>{plot.data=null}
+  }};
+  globalThis.getComputedStyle=()=>({getPropertyValue:()=>"#fff"});
+  globalThis.ResizeObserver=class{observe(){}};
+  const axis={title:{text:'Units'}};
+  const layout={title:{text:'Revenue'},xaxis:axis,yaxis:axis,annotations:[{x:2,y:2,text:'<a>low</a>'}],
+    shapes:[{type:'rect',x0:1,x1:2,y0:0,y1:1,fillcolor:'red'}]};
+  const series={type:'scatter',name:'A',x:[1,2,3],y:[3,2,4],mode:'lines'};
+  const chart=new PythonChart(get);
+  const stale=chart.draw({source:'ignored',figure:{data:[],layout}});
+  await chart.draw({source:'input',figure:{data:[series,{...series,name:'plan',line:{dash:'dash'}}],layout}});
+  await stale;
+  assert.equal(rendered.length,1);
+  assert.equal(get('pythonSource').textContent,'input');
+  assert.equal(get('pythonError').hidden,true);
+  assert.equal(Object.hasOwn(rendered[0].traces[0],'marker'),false);
+  assert.equal(rendered[0].traces[1].line.dash,'dash');
+  assert.equal(rendered[0].layout.shapes[0].layer,'below');
+  assert.equal(rendered[0].layout.annotations[0].text,'&lt;a&gt;low&lt;/a&gt;');
+  chart.clear();
+  assert.equal(get('pythonPlot').data,null);
+  assert.equal(get('pythonChart').hidden,true);
 });

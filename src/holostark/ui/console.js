@@ -1,5 +1,5 @@
 import {reactor} from "./reactor.js";
-import {capture} from "./capture.js";
+import {capture, configureSources} from "./capture.js";
 import {HoloStar} from "./display.js";
 
 const $=id=>document.getElementById(id);
@@ -113,6 +113,7 @@ function remoteStop(status){
 }
 function update() {
   const playing=player.sources.size>0, busy=replying||playing||pending;
+  const hasMic=!!$("source").value;
   const connected=ws?.readyState===WebSocket.OPEN;
   $("linkDot").classList.toggle("on",connected);
   $("linkState").textContent=connected?"На связи":ws?"Подключение":"Нет связи";
@@ -122,13 +123,13 @@ function update() {
   $("mic-status").hidden=!mic?.ready;
   if(mic?.ready)mic.render();
   else $("guide").textContent=playing?"Можно прервать ответ":busy?"Готовлю ответ":
-    !info?.profile?"Доступен ввод с клавиатуры":!info.profile.ready?
+    !hasMic?"Доступен ввод с клавиатуры":!info.profile.ready?
     "Для голосового ввода запишите три фразы в профиле":"Начните фразу со слова «Джарвис»";
   $("listen").classList.toggle("recording",!!mic);
   $("listen").querySelector("span").textContent=mic?"Выключить микрофон":
-    !info?.profile?"Микрофон недоступен":info.profile.ready?"Включить микрофон":"Настроить микрофон";
+    !hasMic?"Микрофон недоступен":info.profile.ready?"Включить микрофон":"Настроить микрофон";
   $("listen").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
-  $("listen").disabled=!mic&&(!info?.profile||pending||!!switching);
+  $("listen").disabled=!mic&&(!hasMic||pending||!!switching);
   $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
   $("warm").disabled=warming;
   $("warm").lastChild.textContent=warming?"Идёт прогрев…":"Прогреть голос";
@@ -144,12 +145,13 @@ function update() {
   $("screenCompose").querySelector("button").disabled=!info||!$("screenQuestion").value.trim()||pending||!!switching;
   $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending||!!switching;
   for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
-    (!info?.profile&&["source","asr"].includes(key));
+    (!hasMic&&["source","asr"].includes(key));
   $("clear").disabled=!info;
   $("privacy").textContent=$("text").value==="codex"?
     "Codex получает текст и контекст."+
     (capabilities.web_search==="live"?" Веб-поиск включён.":capabilities.web_search==="cached"?" Поиск по индексу.":"")+
-    (capabilities.read_board?" Статусы проектов доступны для чтения.":"")+" Команды Mac и ПК отключены.":
+    (capabilities.read_board?" Статусы проектов доступны для чтения.":"")+
+    (capabilities.python?" Python в изолированной среде.":"")+" Команды Mac и ПК отключены.":
     $("text").value==="hermes"?
     "Hermes получает текст и контекст. Профиль шлюза может хранить историю и запускать инструменты.":
     $("text").value==="direct"?
@@ -228,7 +230,7 @@ function handle(e){
     }
   } else if(!rejecting && replying){
     if(e.type==="activity"){
-      const tool=e.tool==="web"?"Ищу в интернете…":e.tool==="board"?"Читаю доску…":"Запущен инструмент…";
+      const tool=e.tool==="web"?"Ищу в интернете…":e.tool==="board"?"Читаю доску…":e.tool==="python"?"Считаю в Python…":"Запущен инструмент…";
       $("timing").textContent=({
         tool_started:tool,tool_completed:"Инструмент завершил работу",
         subagent_started:"Запущен субагент…",approval_required:"Запрошено разрешение"
@@ -401,15 +403,21 @@ try {
   info=await r.json();
   if(display){
     display.shortcuts=new Map(Object.entries(info.shortcuts));
-    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace)
+    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls)
       .catch(()=>notice("Проекты не загрузились. Обновите страницу."));
   }
   // Wake detection and other server-only providers have no browser selector.
   for(const kind of ["text","speech","asr"])
     for(const [id,label] of Object.entries(info.providers[kind]||{}))$(kind).add(new Option(label,id));
   $("speech").add(new Option("Без озвучки","off"));
-  if(!info.devices){$("source").value="browser";$("source").options[0].disabled=true}
-  else $("source").title=info.devices.mic.name;
+  const source=$("source");
+  configureSources(source,info);
+  $("sourceName").hidden=!source.hidden;
+  if(source.hidden){
+    const [only]=source.options;
+    $("sourceName").textContent=only?.text??"Недоступен";
+    $("sourceName").title=only?.title??"";
+  }
   $("profile").textContent=!info.profile?"Микрофон не настроен":info.profile.ready?
     "Профиль голоса · Образцов "+info.profile.count+" ↗":"Настроить голос ↗";
   speechSelection.restore(info.default_speech);

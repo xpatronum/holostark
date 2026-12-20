@@ -6,6 +6,8 @@ The interface and enrollment prompts are currently in Russian. During enrollment
 
 ## Choose a capture mode
 
+The profile and console show a selector only when both modes are available. On macOS, the browser microphone is selected automatically. Change the input device in your browser or system settings. Opening either page leaves the microphone off.
+
 - **Windows** captures the microphone and the PC's playback audio through WASAPI. Choose this mode in WSL when a movie is playing through the same PC. The playback channel gives the echo canceller a reference signal. It cannot capture playback from a separate TV.
 - **Browser** uses the browser's default microphone and built-in echo cancellation. This mode works without a separate Windows playback channel or the Windows capture helper.
 
@@ -83,7 +85,7 @@ If `profile` is `null`, check the WeSpeaker model path and the Python dependenci
 
 Open the [profile page](http://127.0.0.1:8097/profile) in your browser. Reload it after a server restart or a device change. Opening the page leaves the microphone off.
 
-1. Pause any background playback and select a capture mode. Sit at your usual distance from the microphone.
+1. Pause any background playback and check the capture mode. Sit at your usual distance from the microphone.
 2. Press **Record phrase 1**, wait for the listening indicator, read the entire sentence on screen, then stay quiet for one second.
 3. Repeat for the next two prompts. You can add a fourth sample with a different intonation. Each recording attempt lasts up to 25 seconds.
 4. Turn on the microphone and start a short request in Russian with “Jarvis”. For example, ask whether the assistant can hear you. A voice match with the wake word at the start of the phrase ends the listening session on the profile page. If you enabled the test reply and [created the WAV file](#create-a-test-reply), the page plays it. Other speech that matches your profile appears as text.

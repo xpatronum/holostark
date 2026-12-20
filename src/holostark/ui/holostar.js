@@ -1,3 +1,4 @@
+import {AgentControls} from "./controls.js";
 import {Orbit} from "./orbit.js";
 
 const states = new Map([
@@ -102,13 +103,14 @@ export class ProjectBoard {
   drafts = new Map();
   data = {projects:[],cards:[],tasks:[],events:[]};
 
-  constructor(get, token, native) {
+  constructor(get, token, native, controls) {
     this.host = get("holostar");
     this.native = native;
     this.root = this.host.attachShadow({mode:"open"});
     this.root.append(get("starTemplate").content.cloneNode(true));
     const $ = this.$ = id => this.root.getElementById(id);
     this.feed = new BoardFeed(token,native,data => this.receive(data),(ok,why) => this.status(ok,why));
+    if (controls) this.controls = new AgentControls($,this.feed);
     this.map = new Orbit($,agent => this.details(agent));
     this.key = native ? "holostar.native.favorites" : "holostar.favorites";
     try { this.favorites = new Set(JSON.parse(localStorage.getItem(this.key) || "[]")); } catch {}
@@ -207,6 +209,7 @@ export class ProjectBoard {
   }
 
   sync() {
+    this.controls?.show(!this.host.hidden && !document.hidden);
     if (this.host.hidden || document.hidden) {
       this.feed.stop();
       this.thread?.abort();
@@ -269,6 +272,7 @@ export class ProjectBoard {
       if (active) button.setAttribute("aria-current","page");
       else button.removeAttribute("aria-current");
     }
+    this.controls?.select(this.run,this.tab);
     this.sidebar(projects);
     $("summary").replaceChildren();
     for (const [state,label] of [["working","в работе"],["blocked","перепроверка"],["done","готово"]]) {
@@ -467,6 +471,11 @@ export class ProjectBoard {
     const c = this.channels.find(c => c.run === item.run);
     fields.append(el("small",[item.role || item.agent, date.format(item.ts)].filter(Boolean).join(" · ")));
     if (c) fields.append(link(c.project.title + " / " + c.title,"board",item.run));
+    if (item.callsign && this.controls) {
+      const controls = el("div");
+      fields.append(controls);
+      this.controls.details(controls,item);
+    }
     if (item.callsign && this.native) {
       const message = el("button","Написать агенту");
       message.type = "button";
