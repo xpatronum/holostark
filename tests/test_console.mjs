@@ -34,6 +34,7 @@ class Socket {
   close(){this.readyState=3;this.onclose()}
 }
 const preferences=new Map();
+Object.defineProperty(globalThis,'navigator',{value:{},configurable:true});
 let elements, fixtures;
 const $=id=>{if(!elements.has(id))throw Error("Bad id "+id);return elements.get(id)};
 Object.assign(globalThis,{
@@ -41,16 +42,15 @@ Object.assign(globalThis,{
   document:{body:{dataset:{view:'voice'}},querySelector:()=>({content:'dummy'}),querySelectorAll:()=>[],
             getElementById:$,createElement:tag=>new Element(tag),createTextNode:()=>({appendData(){}})},
   window:{addEventListener(){}},location:{host:'test.invalid',hash:'#voice'},
-  Option:class{constructor(title,value){this.value=value}},WebSocket:Socket,
+  Option:class{constructor(text,value){this.text=text;this.value=value}},WebSocket:Socket,
   localStorage:{getItem:k=>preferences.get(k)??null,setItem:(k,v)=>preferences.set(k,v)},
   fetch:async()=>({ok:true,json:async()=>fixtures})
 });
 async function boot(overrides={}){
   fixtures={default_speech:'off',default_asr:'jarvis',profile:{ready:true,count:3},
-            devices:{mic:{name:'stub'}},shortcuts:{'включи экран':'screen'},
+            devices:{mic:{name:'stub'},loopback:{name:'speakers'}},shortcuts:{'включи экран':'screen'},
             providers:{text:{codex:'Codex'},speech:{drama3:'Drama 3'},asr:{gigaam:'GigaAM',jarvis:'Jarvis'}},...overrides};
   elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,new Element(id)]));
-  $('source').add({value:'windows'});$('source').add({value:'browser'});
   await import(pathToFileURL(ui+'console.js').href+'?holo='+(++current));
   assert.equal($('linkState').textContent,'На связи');
 }
@@ -69,6 +69,37 @@ const active=(timeout='03:00')=>{
   assert.equal($('mic-timer').hidden,false);
   assert.equal($('mic-timer').textContent,timeout);
 };
+test('only offer usable capture modes and never open the microphone on load',async t=>{
+  const open=t.mock.fn();
+  navigator.mediaDevices={getUserMedia:open};
+  t.after(()=>delete navigator.mediaDevices);
+  await boot({devices:null});
+  assert.deepEqual($('source').options.map(o=>o.value),['browser']);
+  assert.equal($('source').value,'browser');
+  assert.equal($('source').hidden,true);
+  assert.equal($('sourceName').textContent,'Браузер');
+  assert.equal($('listen').disabled,false);
+  await boot({devices:{mic:{name:'missing loopback'}}});
+  assert.deepEqual($('source').options.map(o=>o.value),['browser']);
+  await boot();
+  assert.deepEqual($('source').options.map(o=>o.value),['windows','browser']);
+  assert.equal($('source').hidden,false);
+  assert.equal($('sourceName').hidden,true);
+  await listen();
+  assert.equal(open.mock.callCount(),0);
+});
+test('no capture API or disabled microphone keeps voice controls unavailable',async()=>{
+  for(const config of [{devices:null},{profile:null}]) {
+    await boot(config);
+    assert.equal($('source').options.length,0);
+    assert.equal($('listen').disabled,true);
+    assert.equal($('screenMic').disabled,true);
+  }
+  await boot();
+  assert.deepEqual($('source').options.map(o=>o.value),['windows']);
+  assert.equal($('source').hidden,true);
+  assert.equal($('sourceName').title,'stub');
+});
 test('a configured server-side wake detector does not prevent connecting',async()=>{
   await boot({default_speech:'drama3',providers:{
     text:{codex:'Codex'},speech:{drama3:'Drama 3'},asr:{jarvis:'Jarvis'},wake:{'jarvis-v2':'Jarvis v2'}

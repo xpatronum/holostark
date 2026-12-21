@@ -1,4 +1,4 @@
-"use strict";
+import {capture, configureSources} from "./capture.js";
 const $ = id => document.getElementById(id);
 const token = document.querySelector("meta[name=voice-token]").content;
 const score = n => n == null ? "—" : n.toFixed(3).replace(".", ",");
@@ -41,24 +41,25 @@ function threshold(value) {
   $("cut").style.left = value * 100 + "%";
 }
 function sourceLabel() {
-  const d = info.devices;
-  $("device").textContent = $("source").value === "windows" && d
-    ? d.mic.name + " · SpeexDSP"
-    : "Устройство браузера по умолчанию · встроенное эхоподавление";
+  const source = $("source").value;
+  if (source === "windows") $("device").textContent = info.devices.mic.name + " · звук ПК · SpeexDSP";
+  else if (source === "browser") $("device").textContent = "Микрофон браузера по умолчанию · встроенное эхоподавление";
+  else $("device").textContent = "Нет доступного источника звука";
 }
 function draw() {
   const p = profile, recording = Boolean(session);
   const enroll = addSample || !p.ready;
-  $("start").disabled = recording;
+  const canStart = !recording && Boolean($("source").value);
+  $("start").disabled = !canStart;
   $("stop").disabled = !recording;
   $("source").disabled = recording;
   $("reset").disabled = recording || p.count === 0;
   $("sample").disabled = recording || !info.reply;
   $("reply").disabled = !info.reply || recording;
-  $("noise").disabled = recording || !p.ready;
+  $("noise").disabled = !canStart || !p.ready;
   $("add").hidden = !p.ready || p.count >= p.limit;
   $("add").textContent = addSample ? "К проверке" : "Добавить фразу";
-  $("add").disabled = recording;
+  $("add").disabled = !canStart;
   $("threshold").disabled = recording || !p.ready;
   $("threshold").value = p.threshold;
   $("auto").disabled = recording || !p.manual;
@@ -186,7 +187,6 @@ function end(s, error) {
   if (s.answer) play();
 }
 async function browserCapture(s) {
-  const {capture} = await import("/assets/capture.js");
   s.closeCapture = await capture(data => {
     if (session !== s || !s.accept || s.ws.readyState !== WebSocket.OPEN) return;
     if (s.ws.bufferedAmount > 64000) return end(s,"Обработка не успевает за микрофоном. Повторите запись.");
@@ -259,7 +259,7 @@ async function start(mode) {
     ws.onclose = () => end(s,"Соединение прервано. Обновите страницу.");
     ws.onerror = () => end(s,"Сервер недоступен. Обновите страницу.");
   } catch (e) {
-    end(s,e.name === "NotAllowedError" ? "Разрешите микрофон для этой страницы или выберите Windows." : e.message);
+    end(s,e.name === "NotAllowedError" ? "Разрешите доступ к микрофону в настройках сайта." : e.message);
   }
 }
 $("start").onclick = () => start(!profile.ready || addSample ? "enroll" : "listen");
@@ -288,10 +288,7 @@ request("/api/status").then(r=>{
   info=r;
   $("linkDot").classList.add("on");
   $("linkState").textContent = "На связи";
-  if (!r.devices) {
-    $("source").value = "browser";
-    $("source").options[0].disabled = true;
-  }
+  configureSources($("source"), r);
   if (!r.reply) $("reply").checked=false;
   if (!r.profile) {
     document.querySelectorAll("button,select,input").forEach(el => el.disabled = true);
@@ -302,6 +299,7 @@ request("/api/status").then(r=>{
   }
   profile=r.profile;
   draw();
+  if (!$("source").value) return message("Этот браузер не поддерживает доступ к микрофону. Откройте профиль в другом браузере.","warn");
   message(r.busy ? "Микрофон уже используется в другой вкладке." :
     (profile.ready ? "Нажмите «Включить микрофон» и произнесите команду." :
       "Выключите фильм на время настройки. Дождитесь «Слушаю» и прочитайте фразу."));
