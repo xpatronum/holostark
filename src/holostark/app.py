@@ -18,14 +18,15 @@ from src.asr.mask import ISpeakerProfile
 from src.asr.capture import endpoints, packets, windows_command
 from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
-from src.holostark.errors import ProviderError
+from src.holostark.errors import Conflict, ProviderError
 from src.holostark.analytics import BoardAnalytics
 from src.holostark.controls import AgentControls, install_controls
+from src.holostark.collaboration import HoloStarCollaboration
 from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
 from src.holostark.config import Codex, RethinkSettings, SpeechSettings, load_config
-from src.holostark.workspace import Conflict, WorkspaceBacklog, WorkspaceReader, install_workspace
+from src.holostark.workspace import WorkspaceBacklog, WorkspaceReader, install_workspace
 from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
@@ -76,6 +77,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                 config.harness = config.harness.model_copy(update={"python": None})
         app.state.plotly = bool(config.board or (isinstance(config.harness, Codex) and config.harness.python))
         store = None
+        app.state.collaboration = None
         board = backlog = None
         if isinstance(config.board, RethinkSettings):
             try:
@@ -89,9 +91,11 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             if config.board.backlog:
                 backlog = WorkspaceBacklog(store)
         elif config.board:
-            board = HoloStarReader(config.board.port)
+            board = HoloStarReader(config.board.port, socket=config.board.socket, interactive=config.board.interactive)
+            if config.board.interactive:
+                app.state.collaboration = HoloStarCollaboration(board)
             if config.board.backlog:
-                backlog = HoloStarBacklog(config.board.port, board)
+                backlog = HoloStarBacklog(config.board.port, board, socket=config.board.socket)
         app.state.controls = AgentControls(config)
         app.state.workspace = store
         app.state.board = board
@@ -209,7 +213,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             return FileResponse(files("plotly").joinpath("package_data", name), media_type="text/javascript")
         if name in {"console.js", "console.css", "theme.css", "reactor.js", "mark.svg", "capture.js",
                     "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css", "analytics.js",
-                    "orbit.js", "controls.js"}:
+                    "orbit.js", "controls.js", "inbox.js", "archive.js"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
             return FileResponse(OUTPUT / name, media_type="audio/wav")
@@ -229,6 +233,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     default_asr=next(iter(catalog.get("asr", {})), None),
                     board=app.state.board is not None,
                     native_workspace=app.state.workspace is not None,
+                    collaboration=app.state.collaboration is not None,
                     agent_controls=bool(app.state.controls.targets),
                     backlog=app.state.backlog is not None,
                     shortcuts=app.state.display_factory.shortcuts if app.state.display_factory else {},

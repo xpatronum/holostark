@@ -403,7 +403,7 @@ try {
   info=await r.json();
   if(display){
     display.shortcuts=new Map(Object.entries(info.shortcuts));
-    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls)
+    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls,info.collaboration)
       .catch(()=>notice("Проекты не загрузились. Обновите страницу."));
   }
   // Wake detection and other server-only providers have no browser selector.

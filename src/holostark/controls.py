@@ -1,16 +1,24 @@
 """Manual controls are configured on the server, never inferred from agent reports."""
 import asyncio
-from contextlib import suppress
 import os
 import signal
+from contextlib import suppress
 from typing import Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request
-import httpx
 
-from .config import AgentSettings, BoardSettings, ConsoleConfig, MonitorSettings, ProcessSettings, Settings
-from .errors import ProviderError
-from .workspace import Conflict
+from .board import HoloStarClient
+from .config import (
+    AgentSettings,
+    BoardSettings,
+    ConsoleConfig,
+    ControlId,
+    MonitorSettings,
+    ProcessSettings,
+    Settings,
+)
+from .errors import Conflict, ProviderError
+from .inbox import Question, Reply
 
 
 class Switch(Settings):
@@ -25,35 +33,29 @@ class IAgentControl(Protocol):
     async def close(self) -> None: ...
 
 
-class HoloStarMonitor:
-    """Use the existing worker switch. Stopping can take until the current pass finishes."""
+class Option(Settings):
+    key: ControlId
+    enabled: bool
 
-    def __init__(self, config: MonitorSettings, port: int, transport=None):
+
+class HoloStarMonitor(HoloStarClient):
+    """Monitor commands and private replies are opt-in, bound to one configured target."""
+
+    def __init__(self, config: MonitorSettings, port: int, transport=None, *, socket=None):
+        super().__init__(port, socket=socket, transport=transport)
         self.config = config
-        self.origin = f"http://127.0.0.1:{port}"
-        self.transport = transport
 
-    async def _request(self, action=None):
-        cfg = self.config
-        try:
-            async with asyncio.timeout(4), httpx.AsyncClient(
-                base_url=self.origin, trust_env=False, follow_redirects=False, transport=self.transport
-            ) as client:
-                if action:
-                    response = await client.post("/api/" + cfg.endpoint, headers={"Origin": self.origin},
-                                                 json={"run": cfg.run, "agent": cfg.agent, "action": action})
-                else:
-                    response = await client.get("/api/board", params={"run": cfg.run})
-                response.raise_for_status()
-                data = response.json()
-                if not isinstance(data, dict):
-                    raise ValueError
-                return data
-        except (httpx.HTTPError, TimeoutError, ValueError) as exc:
-            raise ProviderError("Нет подтверждения от сервиса агента. Проверьте статус.") from exc
+    async def _request(self, endpoint, payload=None, *, inbox=False):
+        headers = {"Origin": self.origin}
+        if inbox:
+            headers["X-HoloStar-Inbox"] = "1"
+        params = {"run": self.config.run} if endpoint == "board" else None
+        return await self.request_json(endpoint, payload, params=params, headers=headers,
+                                       expected=list if inbox and payload is None else dict,
+                                       accepted=inbox and payload is not None)
 
     async def status(self):
-        data = await self._request()
+        data = await self._request("board")
         cfg = self.config
         state = data.get(cfg.state_field)
         cards = data.get("cards")
@@ -61,25 +63,68 @@ class HoloStarMonitor:
                 or not isinstance(cards, list)
                 or not any(isinstance(c, dict) and c.get("agent") == cfg.agent for c in cards)):
             raise ProviderError("Мониторинг недоступен.")
-        details = []
+        result = {"state": state, "enabled": []}
         options = data.get(cfg.options_field)
         if cfg.labels:
             if not isinstance(options, dict) or not all(type(options.get(k)) is bool for k in cfg.labels):
-                if state == "paused":
+                if state == "paused" or cfg.settings_endpoint:
                     raise ProviderError("Настройки не подтверждены.")
             else:
-                details = [label for k, label in cfg.labels.items() if options[k]]
-        return {"state": state, "enabled": details}
+                result["enabled"] = [label for k, label in cfg.labels.items() if options[k]]
+                if cfg.settings_endpoint:
+                    result["options"] = [{"key": k, "label": label, "enabled": options[k]}
+                                         for k, label in cfg.labels.items()]
+        if cfg.inbox:
+            result["inbox"] = True
+        return result
 
     async def apply(self, action: str):
         state = (await self.status())["state"]
         if not ((action == "start" and state == "paused") or
                 (action == "stop" and state in ("running", "enabled"))):
             raise Conflict("Состояние изменилось. Проверьте мониторинг.")
-        result = await self._request(action)
+        cfg = self.config
+        result = await self._request(cfg.endpoint, {"run": cfg.run, "agent": cfg.agent, "action": action})
         allowed = ("enabled", "running") if action == "start" else ("paused", "stopping")
         if result.get("state") not in allowed:
             raise ProviderError("Смена режима не подтверждена.")
+
+    async def configure(self, option: Option):
+        cfg = self.config
+        if not cfg.settings_endpoint or option.key not in cfg.labels:
+            raise HTTPException(404)
+        await self.status()
+        result = await self._request(cfg.settings_endpoint, {
+            "run": cfg.run, "agent": cfg.agent, **option.model_dump()
+        })
+        if result.get(option.key) is not option.enabled:
+            raise ProviderError("Изменение настройки не подтверждено.")
+
+    async def questions(self):
+        cfg = self.config.inbox
+        if not cfg:
+            raise HTTPException(404)
+        rows = await self._request(cfg.endpoint, inbox=True)
+        try:
+            items = [Question.from_row(row, cfg) for row in rows]
+            if len({item.id for item in items}) != len(items):
+                raise ValueError
+            return items
+        except (TypeError, ValueError) as exc:
+            raise ProviderError("Проверьте формат очереди ответов.") from exc
+
+    async def enqueue(self, reply: Reply):
+        cfg = self.config.inbox
+        if not cfg:
+            raise HTTPException(404)
+        if (await self.status())["state"] not in ("enabled", "running"):
+            raise Conflict("Возобновите мониторинг перед отправкой.")
+        if not any(q.id == reply.id and q.status == "open" and q.question for q in await self.questions()):
+            raise Conflict("Вопрос изменился или ответ уже принят.")
+        # The worker owns atomic deduplication and must recheck the conversation before delivery.
+        result = await self._request(cfg.endpoint, reply.model_dump(), inbox=True)
+        if result.get("status") != "queued":
+            raise ProviderError("Постановка ответа в очередь не подтверждена.")
 
     async def close(self):
         # The scheduler belongs to the external service.
@@ -153,8 +198,21 @@ class AgentControls:
                 if isinstance(item, ProcessSettings):
                     self.targets[key] = ProcessControl(item)
                 elif isinstance(config.board, BoardSettings):
-                    self.targets[key] = HoloStarMonitor(item, config.board.port)
+                    self.targets[key] = HoloStarMonitor(item, config.board.port, socket=config.board.socket)
                 self.locks[key] = asyncio.Lock()
+
+    def monitor(self, key: str) -> HoloStarMonitor:
+        target = self.targets.get(key)
+        if not isinstance(target, HoloStarMonitor):
+            raise HTTPException(404)
+        return target
+
+    def lock(self, key: str):
+        if key not in self.targets:
+            raise HTTPException(404)
+        if self.locks[key].locked():
+            raise Conflict("Подождите подтверждения.")
+        return self.locks[key]
 
     async def describe(self, key):
         target = self.targets[key]
@@ -189,10 +247,24 @@ def install_controls(app: FastAPI, token: str):
     @app.post("/api/workspace/controls/{key}")
     async def switch(key: str, body: Switch, request: Request):
         controls = require_console(request)
-        if key not in controls.targets:
-            raise HTTPException(404)
-        if controls.locks[key].locked():
-            raise Conflict("Подождите подтверждения.")
-        async with controls.locks[key]:
+        async with controls.lock(key):
             await controls.targets[key].apply(body.action)
             return await controls.describe(key)
+
+    @app.post("/api/workspace/controls/{key}/settings")
+    async def change_option(key: str, body: Option, request: Request):
+        controls = require_console(request)
+        async with controls.lock(key):
+            await controls.monitor(key).configure(body)
+            return await controls.describe(key)
+
+    @app.get("/api/workspace/controls/{key}/inbox")
+    async def inbox(key: str, request: Request):
+        return await require_console(request).monitor(key).questions()
+
+    @app.post("/api/workspace/controls/{key}/inbox", status_code=202)
+    async def reply(key: str, body: Reply, request: Request):
+        controls = require_console(request)
+        async with controls.lock(key):
+            await controls.monitor(key).enqueue(body)
+            return {"status": "queued"}

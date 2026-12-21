@@ -200,6 +200,33 @@ textarea {resize:vertical;min-height:72px}
 .agent-control button {border:1px solid var(--outline);background:var(--selected);font-size:14px;padding:7px 13px;flex:none}
 .agent-control button:hover:not(:disabled) {border-color:var(--soft)}
 .agent-control button[data-action=start] {color:var(--ice);background:var(--accent-panel);border-color:var(--accent-line)}
-.agent-control button:before {content:"";width:9px;height:10px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
-.agent-control button[data-action=stop]:before {clip-path:none}
-.agent-control[data-state=enabled] button:before {background:linear-gradient(to right,currentColor 35%,transparent 35% 65%,currentColor 65%)}
+.agent-control button[data-action]:before {content:"";width:9px;height:10px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
+.agent-control button[data-action=stop]:before {clip-path:none;background:linear-gradient(to right,currentColor 35%,transparent 35% 65%,currentColor 65%)}
+.agent-control a {font-size:13px;color:var(--ice)}
+.monitor-options {display:flex;flex-wrap:wrap;align-items:center;gap:5px 16px}
+.monitor-options button {border:none;background:none;padding:5px 0;font-size:13px;gap:7px}
+.monitor-options button:before {content:"";width:31px;height:17px;border-radius:15px;background:radial-gradient(circle at 9px 50%,var(--bright) 5px,transparent 6px),var(--outline)}
+.monitor-options button[aria-checked=true]:before {background:radial-gradient(circle at 22px 50%,var(--field) 5px,transparent 6px),var(--ice)}
+#agentInboxes details {margin:-3px 0 18px;font-size:14px;overflow-wrap:anywhere}
+#agentInboxes summary {gap:10px;color:var(--soft);padding:5px 2px}
+#agentInboxes summary:hover,#agentInboxes details[open] summary {color:var(--bright)}
+#agentInboxes article {border:1px solid var(--rule);border-radius:var(--panel-radius);padding:14px 16px;background:var(--surface);margin:10px 0 0}
+#agentInboxes header>* {max-width:100%}
+#agentInboxes header,#agentInboxes article>div {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:0;border:none;background:none;height:auto}
+#agentInboxes header {position:static;font-size:14px}
+#agentInboxes strong {color:var(--soft)}
+#agentInboxes [data-status=open] strong,#agentInboxes [data-status=uncertain] strong {color:var(--amber)}
+#agentInboxes a,#agentInboxes [data-status=sent] strong {color:var(--ice)}
+#agentInboxes p {white-space:pre-wrap;margin:12px 0;padding-left:12px;border-left:2px solid var(--accent-line)}
+#agentInboxes textarea {display:block;margin:12px 0}
+#agentInboxes button {margin-left:auto;padding:7px 14px;color:var(--ice);border:1px solid var(--accent-line);background:var(--accent-panel)}
+#fields:has(.agent-archive) {grid-template-columns:minmax(0,1fr)}
+dialog:has(.agent-archive) {width:min(680px,93%)}
+.agent-archive article {margin:0;padding:14px 0}
+.agent-archive h3 {margin:5px 0;font-size:16px;color:var(--bright)}
+.agent-archive code {white-space:pre-wrap}
+.agent-archive time {margin-left:auto}
+.report-table {overflow:auto}
+.report-table table {border-collapse:collapse;width:100%;font-size:13px}
+.report-table :is(td,th) {padding:6px 10px;text-align:left;border-bottom:1px solid var(--rule)}
+.report-table td {font-variant-numeric:tabular-nums}

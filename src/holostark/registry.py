@@ -109,7 +109,7 @@ def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader |
     registry = Registry(speech_ready=lambda: Drama3Provider().available_by_default())
     config = config or load_config()
     if board is None and isinstance(config.board, BoardSettings):
-        board = HoloStarReader(config.board.port)
+        board = HoloStarReader(config.board.port, socket=config.board.socket)
     _register_harness(registry, config, board)
     # Separate clients share only pre-rendered cues within this console process.
     registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", partial(Drama3Provider, clips={}))
