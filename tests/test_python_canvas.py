@@ -55,6 +55,7 @@ def test_context_does_not_cross_sessions_or_reset():
     a, b = registry.create("harness"), registry.create("harness")
     assert a.python.runner is b.python.runner
     a.python.previous = Figure(data=[TRACE], layout=LAYOUT)
+    assert TRACE["name"] not in a.python.instructions()
     assert b.python.previous is None
     a.reset()
     assert a.python.previous is None

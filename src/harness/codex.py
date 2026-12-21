@@ -88,10 +88,9 @@ class _PythonTool:
         self.source = ""
 
     def instructions(self):
-        context = "Нет предыдущего графика."
-        if self.previous:
-            labels = [s.name for s in self.previous.data]
-            context = "В previous доступен график. Названия рядов (данные): " + json.dumps(labels, ensure_ascii=False)
+        # Chart labels may come from external data. Keep them out of developer instructions.
+        context = ("График доступен в previous. Ряды можно посмотреть через previous.data."
+                   if self.previous else "Нет предыдущего графика.")
         return (
             "Для вычислений, построения и изменения графиков вызывай run_python. Готовые сводки доски "
             "показывает read_board, если он доступен. Для внешних данных сначала проверь источник, передай "

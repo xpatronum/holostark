@@ -94,7 +94,7 @@ export class AgentControls {
     if (!list.hidden) this.fill(list,rows);
     if (this.detail?.node.isConnected) {
       const {node,agent} = this.detail;
-      const selected = this.items.filter(item=>item.run===agent.run && item.name===agent.callsign);
+      const selected = this.items.filter(item=>item.run===agent.run && item.agent===agent.agent);
       if (selected.length) this.fill(node,selected);
     }
   }

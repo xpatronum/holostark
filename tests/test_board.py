@@ -148,13 +148,16 @@ def test_board_api_and_harness_share_the_configured_reader(tmp_path, monkeypatch
         assert client.get("/api/board", headers={**headers, "origin": "https://example.com"}).status_code == 403
         def get_workspace(request):
             assert request.url.port == 9876 and "x-voice-token" not in request.headers
-            return httpx.Response(200, json={**WORKSPACE, "events": [None, *WORKSPACE["cards"]]})
+            cards = [dict(WORKSPACE["cards"][0], agent="worker-id")]
+            return httpx.Response(200, json={**WORKSPACE, "cards": cards, "events": [None, *cards]})
         harness.board._transport = httpx.MockTransport(get_workspace)
         response = client.get("/api/board", headers=headers)
         assert response.status_code == 200 and "private" not in response.text
         assert len(response.json()["tasks"]) == 2
         assert "events" not in response.json()
+        assert "worker-id" not in response.text
         frame = client.get("/api/board?timeline=true", headers=headers)
+        assert frame.json()["cards"][0]["agent"] == "worker-id"
         assert len(frame.json()["events"]) == 1 and "private" not in frame.text
         report = client.get("/api/board/report?project=work", headers=headers)
         assert report.json()["tasks"] == {"done": 1} and "private" not in report.text

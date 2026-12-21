@@ -126,7 +126,14 @@ class ProcessControl:
             else:
                 child.terminate()
         try:
-            await asyncio.wait_for(child.wait(), 3)
+            async with asyncio.timeout(3):
+                await child.wait()
+                # A foreground worker can exit before its children finish stopping.
+                if os.name == "posix":
+                    with suppress(ProcessLookupError):
+                        while True:
+                            os.killpg(child.pid, 0)
+                            await asyncio.sleep(.05)
         except TimeoutError:
             with suppress(ProcessLookupError):
                 if os.name == "posix":
@@ -156,7 +163,8 @@ class AgentControls:
             status = await target.status()
         except ProviderError:
             status = {"state": "unavailable"}
-        return {"id": key, "name": config.name, "type": config.type, "run": config.run, **status}
+        return {"id": key, "name": config.name, "type": config.type,
+                "run": config.run, "agent": config.agent, **status}
 
     async def close(self):
         await asyncio.gather(*(target.close() for target in self.targets.values()))

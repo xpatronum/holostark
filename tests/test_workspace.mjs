@@ -4,10 +4,28 @@ import {Backlog} from '../src/holostark/ui/workspace.js';
 
 class Node {
   constructor(){this.value='';this.dataset={};this.children=[]}
+  get childElementCount(){return this.children.length}
   setAttribute(k,v){this[k]=v}
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children;this.value=children[0]?.value||''}
 }
+test('agent details use the configured channel and agent ID, even when callsigns collide',async()=>{
+  const {AgentControls}=await import('../src/holostark/ui/controls.js');
+  globalThis.document={createElement:()=>new Node()};
+  const controls=new AgentControls(()=>new Node(),null);
+  controls.online=true;
+  controls.items=[{run:'a',agent:'worker',name:'Echo',id:'job',type:'process',state:'stopped'}];
+  function details(run,agent,callsign){
+    const node=new Node();
+    node.isConnected=true;
+    controls.details(node,{run,agent,callsign});
+    return node.children[0]?.className;
+  }
+  assert.equal(details('a','worker','New name'),'agent-control');
+  assert.notEqual(details('b','worker','Echo'),'agent-control');
+  assert.notEqual(details('a','other','Echo'),'agent-control');
+  assert.notEqual(details('a',undefined,'Echo'),'agent-control');
+});
 const data={
   projects:[{id:'one',title:'One',chats:[{run:'a',title:'First'}]},
             {id:'two',title:'Two',chats:[{run:'b',title:'Second'}]}],
