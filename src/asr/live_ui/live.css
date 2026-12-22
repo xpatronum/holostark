@@ -31,7 +31,7 @@ select {background:var(--field);padding:10px 12px;text-overflow:ellipsis}
 #start {border:1px solid transparent;flex:1}
 #stop {min-width:100px}
 #stop:enabled {border-color:var(--blocked);color:var(--danger)}
-#monitor {border-radius:var(--panel-radius);background:var(--signal-grid),radial-gradient(ellipse at center,#143236,transparent 75%),var(--signal-bg);border:1px solid var(--rule);overflow:hidden;display:flex;flex-direction:column;flex:1}
+#monitor {border-radius:var(--panel-radius);background:var(--signal-grid),radial-gradient(ellipse at center,var(--accent-panel),transparent 75%),var(--signal-bg);border:1px solid var(--rule);overflow:hidden;display:flex;flex-direction:column;flex:1}
 canvas {display:block;width:100%;height:clamp(92px,13vh,160px);flex:1;min-height:92px;padding:0 12px}
 .levels,.caption,#score,output,.event time {font:13px var(--mono);font-variant-numeric:tabular-nums}
 .levels {color:var(--soft);font-size:12px;padding:10px 14px;gap:6px;flex-wrap:wrap}

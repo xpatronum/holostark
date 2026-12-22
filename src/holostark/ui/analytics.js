@@ -24,6 +24,13 @@ function tick(title) {
   return label.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll("$","&#36;");
 }
 
+function boardStats(report) {
+  return [
+    ["Задачи",total(report.tasks)], ["Выполнено",report.completed_percent===null?"—":report.completed_percent+"%"],
+    ["Агенты",total(report.agents)], ["В работе",report.agents.working||0]
+  ];
+}
+
 export class Analytics {
   metric = "tasks";
   projects = new Map();
@@ -118,11 +125,7 @@ export class Analytics {
     const time = new Date(report.sampled_ms).toLocaleTimeString("ru-RU");
     $("reportState").textContent = "Снимок в "+time+" · Каналов "+report.channels;
     $("numbers").hidden = false;
-    const stats = [
-      ["Задачи",total(report.tasks)], ["Выполнено",report.completed_percent===null?"—":report.completed_percent+"%"],
-      ["Агенты",total(report.agents)], ["В работе",report.agents.working||0]
-    ];
-    $("numbers").replaceChildren(...stats.map(([label,value]) => {
+    $("numbers").replaceChildren(...boardStats(report).map(([label,value]) => {
       const card = document.createElement("div"), count = document.createElement("strong");
       count.textContent = value;
       card.append(label,count);
@@ -217,28 +220,42 @@ export async function reportChart(plot, chart) {
 }
 
 export class PythonChart {
-  constructor(get) {
+  constructor(get, compact=false) {
     this.get = get;
+    this.compact = compact;
     const plot = get("pythonPlot");
     this.resize = new ResizeObserver(() => {
       if (plot.data && plot.clientWidth) window.Plotly.Plots.resize(plot);
     });
-    this.resize.observe(get("pythonChart"));
+    this.resize.observe(plot);
   }
 
-  clear() {
+  release() {
     this.current = null;
     const plot = this.get("pythonPlot");
     if (plot.data) window.Plotly.purge(plot);
+  }
+
+  clear() {
+    this.release();
+    this.stats?.replaceChildren();
     this.get("pythonChart").hidden = true;
     this.get("pythonTitle").textContent = this.get("pythonSource").textContent = "";
   }
 
-  async draw(report) {
+  async draw(report,withStats=false) {
     const $ = this.get, plot = $("pythonPlot");
     this.current = report;
     const {data,layout} = report.figure;
     $("pythonChart").hidden = false;
+    this.stats?.replaceChildren();
+    if(withStats){
+      if(!this.stats){
+        this.stats=element("div",null,"inline-summary");
+        $("pythonChart").append(this.stats);
+      }
+      seriesStats(this.stats,report.figure);
+    }
     $("pythonTitle").textContent = layout.title.text || "Результат расчёта";
     $("pythonSource").textContent = report.source;
     $("pythonSource").hidden = !report.source;
@@ -269,17 +286,130 @@ export class PythonChart {
       await Plotly.react(plot,traces,{
         paper_bgcolor:"transparent",plot_bgcolor:"transparent",
         colorway:["ice","amber","blocked","green"].map(color).concat(["#aea4fc","#88b5ec"]),
-        font:{family:color("sans"),color:color("text")},margin:{t:46,r:24,b:45,l:48},
+        font:{family:color("sans"),color:color("text")},margin:this.compact?{t:24,r:16,b:32,l:36}:{t:46,r:24,b:45,l:48},
         xaxis,yaxis:axis(layout.yaxis),
         shapes:(layout.shapes || []).map(s=>({...s,layer:"below",line:s.type==="rect"?{width:0}:{...s.line}})),
         legend:{orientation:"h",y:-.18},hoverlabel:{bgcolor:color("selected")},
         annotations:layout.annotations.map(a=>({x:plain(a.x),y:plain(a.y),xref:a.xref,yref:a.yref,text:plain(a.text),
           bgcolor:color("selected"),font:{...a.font},arrowcolor:a.arrowcolor||color("soft"),borderpad:5,ay:-32,ax:0}))
-      },{...config,doubleClick:"reset",responsive:true});
+      },{...config,doubleClick:"reset",responsive:!this.compact});
     } catch {
       if (report !== this.current) return;
       plot.hidden = true;
       $("pythonError").hidden = false;
     }
   }
+}
+
+function element(tag, label, style) {
+  const node=document.createElement(tag);
+  if(label!=null)node.textContent=label;
+  if(style)node.className=style;
+  return node;
+}
+
+function numbers(container, stats) {
+  const row=element("div",null,"inline-stats");
+  for(const [label,value] of stats){
+    const metric=element("div",label);
+    metric.append(element("strong",value));
+    row.append(metric);
+  }
+  container.append(row);
+}
+
+// Python's validated traces can have different units, missing values or pie slices.
+// Never combine separate series or treat a missing value as zero.
+function seriesStats(summary, figure) {
+  const format=new Intl.NumberFormat("ru-RU",{maximumSignificantDigits:6});
+  figure.data.forEach((series,i)=>{
+    const values=(series.y||series.values).filter(Number.isFinite);
+    const unit=series.type==="pie"?"":figure.layout.yaxis.title.text;
+    const label=[...new Set([series.name,unit].filter(Boolean))].join(" · ");
+    if(label || figure.data.length>1)summary.append(element("strong",label||"Ряд "+(i+1)));
+    if(!values.length){
+      summary.append(element("div","Нет числовых значений"));
+      return;
+    }
+    const mean=values.reduce((sum,n)=>sum+n/values.length,0);
+    numbers(summary,[
+      ["Среднее",format.format(mean)],
+      ["Минимум",format.format(Math.min(...values))],
+      ["Максимум",format.format(Math.max(...values))]
+    ]);
+  });
+}
+
+function boardPreview(report,graph,summary) {
+  const counts=report[report.metric||"tasks"],n=total(counts);
+  if(!n)graph.textContent=report.metric==="agents"?"Пока нет агентов":"Пока нет задач";
+  for(const [key,value] of Object.entries(counts)){
+    if(!value)continue;
+    const [label,color]=states.get(key)||["Другие","soft"];
+    const row=element("div",null,"inline-bar");
+    const bar=element("progress");
+    bar.max=n;
+    bar.value=value;
+    bar.setAttribute("aria-label",label);
+    bar.style.accentColor="var(--"+color+")";
+    row.append(element("span",label),bar,element("strong",value));
+    graph.append(row);
+  }
+  numbers(summary,boardStats(report));
+}
+
+export function inlineReport(message,report,show,onPresent) {
+  const card=element("section",null,"inline-report");
+  const head=element("div",null,"inline-heading");
+  const title=element("strong");
+  const switches=element("div",null,"inline-switch");
+  switches.setAttribute("role","group");
+  switches.setAttribute("aria-label","Вид отчёта");
+  const plotButton=element("button","График"), statsButton=element("button","Отчёт");
+  const graph=element("div"), summary=element("div",null,"inline-summary");
+  const foot=element("div",null,"inline-foot"), source=element("span");
+  switches.append(plotButton,statsButton);
+  head.append(title,switches);
+  foot.append(source,show);
+  card.append(head,graph,summary,foot);
+  message.append(card);
+
+  function select(stats) {
+    graph.hidden=stats;
+    summary.hidden=!stats;
+    plotButton.setAttribute("aria-pressed",String(!stats));
+    statsButton.setAttribute("aria-pressed",String(stats));
+  }
+  show.onclick=()=>onPresent(!summary.hidden);
+  plotButton.onclick=()=>select(false);
+  statsButton.onclick=()=>select(true);
+  select(false);
+
+  if(report.kind!=="python"){
+    title.textContent=(report.metric==="agents"?"Агенты":"Задачи")+" · "+report.title;
+    source.textContent="HoloStar · "+new Date(report.sampled_ms).toLocaleTimeString("ru-RU");
+    boardPreview(report,graph,summary);
+    return;
+  }
+
+  title.textContent=report.figure.layout.title.text||"Результат расчёта";
+  source.textContent=report.source;
+  seriesStats(summary,report.figure);
+  const plot=element("div",null,"plot");
+  const error=element("div","График недоступен. Откройте «Отчёт».");
+  error.hidden=true;
+  graph.append(plot,error);
+  const nodes={pythonChart:card,pythonTitle:title,pythonPlot:plot,pythonSource:source,pythonError:error};
+  const chart=new PythonChart(key=>nodes[key],true);
+  // Only keep Plotly instances for visible cards, not the entire chat history.
+  const visible=new IntersectionObserver(entries=>{
+    if(entries.at(-1).isIntersecting && card.isConnected)chart.draw(report);
+    else chart.release();
+  });
+  visible.observe(graph);
+  return ()=>{
+    visible.disconnect();
+    chart.resize.disconnect();
+    chart.release();
+  };
 }

@@ -38,7 +38,7 @@ Open [the console](http://127.0.0.1:8097/) and type a message. The first `uv run
 
 See [assistant configuration](docs/holostark.md#choose-an-assistant) for Codex, Hermes, OpenAI and Anthropic examples. By default the console keeps six completed exchanges per connection. Set `history_turns: 0` to disable local conversation history.
 
-The web interface and voice enrollment prompts are currently in Russian. The guides use English names for the controls.
+The web interface and voice enrollment prompts are currently in Russian. The Prism reactor responds to microphone input and speech playback. Click it for a closer look and press Escape to return to your draft. The console respects the reduced motion preference on your device.
 
 ## Show something on screen
 
@@ -46,11 +46,15 @@ The web interface and voice enrollment prompts are currently in Russian. The gui
 
 `uv run holostark run` includes the [screen](docs/holostark.md#native-screen). Use `--no-board` to disable it. The assistant and its display work without a database.
 
-To plot a series from a spoken or typed request, enable the optional [Python container](docs/workspace.md#python-charts-on-request). Ask for a chart and refine it in the next turn. Use [manual agent controls](docs/workspace.md#manual-agent-controls) to start, stop or pause configured workers from the project screen.
+To plot a series from a spoken or typed request, enable the optional [Python container](docs/workspace.md#python-charts-on-request). Try a chart from the **+** menu. The result appears under the reply. Switch between **График** (chart) and **Отчёт** (summary), or choose **На экран** to expand that result. Each reply keeps its own last report, so you can revisit an earlier chart after asking for changes.
+
+![The Prism voice console with an inline GPU utilization chart](docs/images/prism-console.png)
+
+*The example uses test providers and synthetic GPU data.*
 
 ### HoloStar workspace
 
-With a board configured, try “Джарвис, покажи сводку по статусам на доске”. A Codex board read opens **Экран → Рядом** with Python-computed Plotly charts next to live projects. Switch to **Аналитика** or **Проекты** for a full-width view. Ask a follow-up with the same microphone or the input below either view.
+With a board configured, try “Джарвис, покажи сводку по статусам на доске”. Choose **На экран** on the status report to open **Экран → Рядом** with Plotly charts next to live projects. Switch to **Аналитика** or **Проекты** for a full-width view. Use [manual agent controls](docs/workspace.md#manual-agent-controls) to start, stop or pause configured workers from the project screen.
 
 For projects, agent status, a task board and channel discussions, start the optional [RethinkDB container](docker-compose.rethinkdb.yaml) and open the [workspace](http://127.0.0.1:8097/#board) in the same voice console.
 

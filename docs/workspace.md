@@ -6,7 +6,7 @@ The console opens on **Ассистент**. Select **Экран** (`/#board`) o
 
 With a board connected, **Проекты** shows channels, agent status, tasks and history. **Аналитика** shows answers and interactive Plotly charts. **Рядом** displays both panes in the same tab. Say “Покажи оба окна” or “Открой аналитику” to change the layout without invoking a model.
 
-Ask Codex “Джарвис, что у нас на доске по статусам?” to open both panes automatically. On a successful status read, [Python](../src/holostark/analytics.py) counts tasks and agents by status and project from the same snapshot as the tool. Completion is the share of all tasks marked done. Projects without tasks show a dash. The time above the charts identifies the snapshot. Project cards continue to update independently. Refresh the snapshot with the circular arrow. Choose **Задачи** or **Агенты** and click a bar to focus on a project. The project pane opens its first channel. The chart covers all its channels.
+Ask Codex “Джарвис, что у нас на доске по статусам?” for an inline status report. Choose **На экран** to see it alongside live projects. On a successful status read, [Python](../src/holostark/analytics.py) counts tasks and agents by status and project from the same snapshot as the tool. Completion is the share of all tasks marked done. Projects without tasks show a dash. The time above the charts identifies the snapshot. Project cards continue to update independently. Refresh the snapshot with the circular arrow. Choose **Задачи** or **Агенты** and click a bar to focus on a project. The project pane opens its first channel. The chart covers all its channels.
 
 The console serves Plotly locally from the installed Python package. The browser fetches manual summaries from `GET /api/board/report` with the page token. The board tool accepts predefined filters. It never accepts SQL, ReQL or scripts. Other harnesses can use the same manual controls or emit a `ScreenReport` event.
 
@@ -26,7 +26,9 @@ harness:
   python: {timeout: 15}
 ```
 
-Try “Джарвис, выведи график продаж по дням 135, 128, 108, 127, 145. Отметь минимум и посчитай падение.” Then ask “Добавь на тот же график линию плана 120”. **Экран → Аналитика** shows the interactive chart and the answer. If a workspace is connected, switch between **График** and **Сводка доски**.
+Try “Джарвис, построй график продаж по дням 135, 128, 108, 127, 145. Отметь минимум и посчитай падение.” Then ask “Добавь на тот же график линию плана 120”. Each completed reply keeps its last report. Choose **Отчёт** to inspect the mean, minimum and maximum of each series. The calculation skips missing values and includes zeros.
+
+Choose **На экран** under either reply to open its chart and answer in **Экран → Аналитика**. To open the screen as the answer streams, include “выведи на экран” in the request. If a workspace is connected, switch between **График** and **Сводка доски**.
 
 Both spoken and typed requests can invoke the [Python runner](../src/holostark/python_canvas.py). Each calculation starts a disposable, non-root container with a read-only root filesystem, a 32 MiB temporary directory, no host mounts or external network, one CPU and 512 MiB of memory. Use a trusted local Docker engine and image. The timeout is 2–60 seconds. The console admits one calculation at a time. There is no fallback to Python on the host. The separate Codex web search setting controls lookup of external data.
 

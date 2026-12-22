@@ -178,7 +178,7 @@ HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **�
 | Request | Behavior |
 |---|---|
 | “Джарвис, выведи на экран план выпуска” or “Show the plan on screen” | The server sends `{"type":"display","view":"answer"}` after `turn`. The client renders the same text stream as the chat. |
-| “Покажи последний ответ” or **На экран** under a reply | Presents a completed answer locally. |
+| “Покажи последний ответ” or **На экран** under a reply | Presents the selected answer and its last chart or board report locally. |
 | “Покажи оба окна” or “Открой аналитику” | Switches between split and full-width [charts](workspace.md#voice-and-charts) without starting a model turn. |
 | “Открой доску” or “Покажи задачи” | Opens the full workspace or its task columns. Select a channel in the sidebar to narrow the view. |
 | “Покажи агентов” | Shows stored agent cards when the workspace is connected, otherwise shows launches for the current turn. |
@@ -186,6 +186,8 @@ HoloStar uses the existing `/dialogue` connection. Open `/#board` or use the **�
 | “Открой экран” or “Закрой экран” | Switches between display and assistant. |
 
 The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks`, `roster`, `analytics` and `split`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The built-in Codex configuration disables delegation. Launches carry no tool arguments, remote IDs or inferred completion state.
+
+A harness can emit a `ScreenReport` during a turn. In the assistant view the console attaches the last report to the reply when it receives `text_done`. Reports from an unfinished turn are discarded on cancellation. See [charts and board reports](workspace.md#voice-and-charts).
 
 A harness can present separate plain text while giving a short spoken reply. In its `stream` method, yield the following events.
 
