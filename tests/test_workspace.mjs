@@ -135,3 +135,59 @@ test('Python charts omit absent marker objects and render only the latest valida
   assert.equal(get('pythonPlot').data,null);
   assert.equal(get('pythonChart').hidden,true);
 });
+
+test('monitor switches use fixed keys and inbox polling stays in the active channel', async t=>{
+  const {AgentControls} = await import('../src/holostark/ui/controls.js');
+  globalThis.document = {createElement:()=>new Node()};
+  const nodes = new Map();
+  const get = key=>{
+    if(!nodes.has(key))nodes.set(key,new Node());
+    return nodes.get(key);
+  };
+  const item={run:'project',agent:'worker',name:'WATCH',type:'monitor',id:'watch',
+    state:'enabled',inbox:true,options:[{key:'scan',label:'Scan',enabled:false}]};
+  const question={id:'one',channel:'Team',sender:'Example',subject:'Demo',question:'Question',status:'open'};
+  const calls=[];
+  const feed={request:async (url,body)=>{
+    calls.push([url,body]);
+    if(url==='/controls')return [item];
+    if(url.endsWith('/settings'))return item;
+    if(!body)return [{...question}];
+    question.status='queued';
+    return {status:'queued'};
+  }};
+  const control = new AgentControls(get,feed);
+  t.after(()=>control.show(false));
+  control.visible=control.online=true;
+  control.items=[item];
+  control.select('','agents');
+  const row=()=>get('agentControls').children[0];
+  const option=row().children[1].children[0];
+  assert.equal(option.role,'switch');
+  assert.equal(option['aria-checked'],'false');
+  assert.equal(calls.length,0);
+  await option.onclick();
+  assert.deepEqual(calls[0],['/controls/watch/settings',{key:'scan',enabled:true}]);
+  control.select('project','board');
+  await new Promise(resolve=>setImmediate(resolve));
+  const box=control.inboxes.get('watch');
+  const card=box.cards.get('one');
+  card.input.value='Test draft';
+  card.input.oninput();
+  await box.refresh();
+  assert.equal(box.cards.get('one'),card);
+  assert.equal(card.input.value,'Test draft');
+  control.select('','agents');
+  assert.equal(box.node.hidden,true);
+  assert.ok(row().children.some(node=>node.href==='#board?run=project'));
+  control.select('project','board');
+  await new Promise(resolve=>setImmediate(resolve));
+  await Promise.all([card.submit(),card.submit()]);
+  assert.deepEqual(calls.filter(([url,body])=>url.endsWith('/inbox')&&body),
+    [['/controls/watch/inbox',{id:'one',answer:'Test draft'}]]);
+  assert.equal(card.input.value,'');
+  assert.equal(card.send.disabled,true);
+  control.show(false);
+  assert.equal(box.visible,false);
+  assert.ok(box.controller.signal.aborted);
+});

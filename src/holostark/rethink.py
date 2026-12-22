@@ -7,8 +7,8 @@ from uuid import uuid4
 from rethinkdb import RethinkDB
 
 from .config import RethinkSettings
-from .errors import ProviderError
-from .workspace import AgentUpdate, ChannelName, Conflict, Message, MoveTask, NewTask, ProjectName
+from .errors import Conflict, ProviderError
+from .workspace import AgentUpdate, ChannelName, Message, MoveTask, NewTask, ProjectName
 
 r = RethinkDB()
 r.set_loop_type("asyncio")

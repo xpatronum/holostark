@@ -11,8 +11,8 @@ import pytest
 from src.holostark.app import create_app
 from src.holostark.board import BoardQuery, TaskDraft
 from src.holostark.config import RethinkSettings, load_config
-from src.holostark.errors import ProviderError
-from src.holostark.workspace import Conflict, WorkspaceBacklog, WorkspaceReader
+from src.holostark.errors import Conflict, ProviderError
+from src.holostark.workspace import WorkspaceBacklog, WorkspaceReader
 
 BASE = "http://127.0.0.1:8097"
 

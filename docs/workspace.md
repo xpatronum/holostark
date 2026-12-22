@@ -52,12 +52,33 @@ agent_controls:
     name: WATCH
     endpoint: job-monitor
     state_field: job_status
+    options_field: flags
+    labels: {scan: Scan, alerts: Alerts}
+    settings_endpoint: job-settings
+    inbox:
+      endpoint: job-replies
+      channels: {team: Team}
 ```
 
 * **Запустить / Стоп** runs the fixed argument list from the trusted local configuration as your OS user. This is separate from the Python container. Use a trusted foreground worker that stays attached until completion. HoloStark passes `RUN` and `AGENT_ID`, rejects duplicate starts and stops its own workers on shutdown. The browser can only choose a configured control and action. No command or argument comes from board text, voice or the model.
 * **Пауза / Возобновить** requires a compatible HoloStar scheduler. Replace the example identifiers with your service values. The adapter reads `GET /api/board?run=...` and the configured state field, checks the connected agent ID and sends only `run`, `agent` and `action` to the configured local `POST /api/<endpoint>`. A scheduler may finish a running pass before reporting `paused`. Resuming allows the next scheduled run. Closing HoloStark leaves the external scheduler alone.
 
 Only configured workers have buttons. A status report or a database row grants no control. Manual actions require the page token and the local browser origin. A worker's last reported task status can differ from its current process or scheduler state.
+
+### Monitor settings and private replies
+
+Both features are optional. With just `labels`, the card lists enabled flags. Set `settings_endpoint` to enable switches for those boolean keys. Each change sends `run`, `agent`, `key` and `enabled` to `POST /api/<settings_endpoint>`. The service returns the resulting flags. A running pass may already have read its settings.
+
+Open a monitor's channel or choose **Вопросы и ответы** on the overview. Expand the question list, verify the destination and type a response. The console keeps drafts in this tab while refreshing status. Only **Отправить** queues a reply. A paused monitor can display questions. Resume it to send a reply. The queue receipt is separate from delivery confirmation.
+
+For a compatible local service, assign each inbox a unique endpoint ending in `-replies`. The console sends `X-HoloStar-Inbox: 1` and the local origin to that endpoint. `GET` returns a list of records like this one.
+
+```json
+{"id":"q1","sender":"QA","subject":"Release","channel":"team","question":"Which build?",
+ "received":"2026-03-01T13:00:00Z","updated":"2026-03-01T13:00:00Z","status":"open"}
+```
+
+The configured `channels` map supplies destination labels. Use `sender_field` and `subject_field` for alternate source keys. An optional numeric `reference_field` and trusted HTTPS `link_prefix` generate a reference link. Keep question IDs immutable and unique. The console posts only `id` and `answer` (up to 2,000 characters) and expects HTTP 202 with `{"status":"queued"}`. The worker must atomically reject duplicate or obsolete answers, check the recipient and recheck the current question before delivery. Other statuses are `sending`, `sent`, `stale`, `uncertain` and `unavailable`. Review uncertain results directly. The console never retries a write.
 
 ## Local RethinkDB
 
@@ -117,7 +138,19 @@ The native [workspace API](../src/holostark/workspace.py) uses fixed operations.
 
 ## Existing HoloStar service
 
-To view an existing workspace, keep `board: {type: holostar, port: 8787}`. This uses the existing API and requires no local database driver. The full board shows projected projects, agents and tasks. The timeline displays up to 250 status changes with timestamps, titles and callsigns. Notes and task bodies are excluded. Editing, channel discussions and detailed scheduler settings remain in the original service. Configured monitoring switches are also available in HoloStark. Set `backlog: true` for reviewed task submission from the assistant or **+ Задача** on the screen.
+To view an existing workspace, keep `board: {type: holostar, port: 8787}`. This uses the existing API and requires no local database driver. The full board shows projected projects, agents and tasks. The timeline displays up to 250 status changes with timestamps, titles and callsigns. Notes and task bodies are excluded. The default connection is read-only. Monitor settings and replies use the separate capabilities above. Set `backlog: true` for reviewed task submission from the assistant or **+ Задача** on the screen.
+
+To put the browser interface on the console alone, run a compatible workspace API on a private Unix socket and replace the TCP port with its absolute path. The API and its database must remain available. Protect the socket directory with owner-only access. There is no fallback to TCP when a socket is configured.
+
+```yaml
+board:
+  type: holostar
+  socket: /absolute/path/to/private/api.sock
+  interactive: true
+  backlog: true
+```
+
+Enable `interactive` only for a trusted workspace. It enables task, project and channel creation, channel discussions, status notes, task details, paginated executions (**Запуски**) and reports in agent cards. Task state transitions remain with the external worker. The discussion view shows the latest 100 messages. This option works over either transport. The model still receives only the limited board projection. Private inbox contents, messages, reports and control operations stay outside that projection.
 
 Remove the board section for the basic display, or run with `--no-board` to disable both views.
 

@@ -7,7 +7,6 @@ from pydantic import Field
 
 from .board import TaskDraft, Workspace
 from .config import Settings
-from .errors import ProviderError
 
 Key = Annotated[str, Field(pattern=r"^[\w][\w.-]{0,79}$")]
 State = Literal["queued", "working", "blocked", "done", "stopped"]
@@ -51,10 +50,6 @@ class Message(Settings):
     text: str = Field(max_length=4000)
 
 
-class Conflict(ProviderError):
-    """The requested change no longer matches the board."""
-
-
 class IWorkspace(Protocol):
     """Persistence is only accessible through fixed operations, never arbitrary queries."""
 
@@ -91,44 +86,68 @@ class WorkspaceBacklog:
 
 def install_workspace(app: FastAPI, token: str):
     def allowed(request: Request):
-        if app.state.workspace is None:
+        if app.state.workspace is None and app.state.collaboration is None:
             raise HTTPException(404)
         if request.headers.get("x-voice-token") != token:
             raise HTTPException(403)
+
+        if app.state.collaboration is not None and request.method == "POST" and not request.headers.get("origin"):
+            raise HTTPException(403)
+
+    def native():
+        if app.state.workspace is None:
+            raise HTTPException(404)
+        return app.state.workspace
+
+    def archive():
+        if app.state.collaboration is None:
+            raise HTTPException(404)
+        return app.state.collaboration
+
+    def editor():
+        return app.state.collaboration or native()
 
     routes = APIRouter(prefix="/api/workspace", dependencies=[Depends(allowed)])
 
     @routes.get("")
     async def page(after: str | None = None):
-        current = await app.state.workspace.page(after)
+        current = await native().page(after)
         return current if current is not None else Response(status_code=204)
 
     @routes.post("/projects", status_code=201)
     async def project(data: ProjectName):
-        return await app.state.workspace.project(data)
+        return await editor().project(data)
 
     @routes.post("/channels", status_code=201)
     async def channel(data: ChannelName):
-        return await app.state.workspace.channel(data)
+        return await editor().channel(data)
 
     @routes.post("/tasks", status_code=201)
     async def task(data: NewTask):
-        return await app.state.workspace.task(data)
+        return await editor().task(data)
 
     @routes.post("/tasks/move")
     async def move(data: MoveTask):
-        return await app.state.workspace.move(data)
+        return await native().move(data)
 
     @routes.post("/agents")
     async def update(data: AgentUpdate):
-        return await app.state.workspace.update(data)
+        return await native().update(data)
 
     @routes.get("/messages")
     async def messages(run: Key):
-        return await app.state.workspace.messages(run)
+        return await editor().messages(run)
 
     @routes.post("/messages", status_code=201)
     async def post(data: Message):
-        return await app.state.workspace.post(data)
+        return await editor().post(data)
+
+    @routes.get("/executions")
+    async def executions(run: Key | None = None, before: str | None = None):
+        return await archive().executions(run, before)
+
+    @routes.get("/reports")
+    async def reports(run: Key, agent: Key, before: Key | None = None):
+        return await archive().reports(run, agent, before)
 
     app.include_router(routes)

@@ -1,3 +1,4 @@
+import {showArchive} from "./archive.js";
 import {AgentControls} from "./controls.js";
 import {Orbit} from "./orbit.js";
 
@@ -79,6 +80,7 @@ class BoardFeed {
         else revision = signature;
       }
       if (signal.aborted) return;
+      if (!data) this.onIdle?.();
       if (data) {
         this.receive(data);
         if (this.native) revision = data.revision;
@@ -103,13 +105,18 @@ export class ProjectBoard {
   drafts = new Map();
   data = {projects:[],cards:[],tasks:[],events:[]};
 
-  constructor(get, token, native, controls) {
+  constructor(get, token, native, controls, collaboration) {
     this.host = get("holostar");
     this.native = native;
+    this.collaboration = collaboration;
+    this.editable = native || collaboration;
     this.root = this.host.attachShadow({mode:"open"});
     this.root.append(get("starTemplate").content.cloneNode(true));
     const $ = this.$ = id => this.root.getElementById(id);
     this.feed = new BoardFeed(token,native,data => this.receive(data),(ok,why) => this.status(ok,why));
+    if (collaboration) this.feed.onIdle = () => {
+      if (this.tab === "messages" && this.run) this.messages();
+    };
     if (controls) this.controls = new AgentControls($,this.feed);
     this.map = new Orbit($,agent => this.details(agent));
     this.key = native ? "holostar.native.favorites" : "holostar.favorites";
@@ -125,7 +132,7 @@ export class ProjectBoard {
     $("search").onclick = $("quickSearch").onclick = () => this.search();
     $("addProject").onclick = $("newProject").onclick = () => this.create("projects");
     $("newChannel").onclick = () => this.create("channels");
-    $("newTask").onclick = () => this.native ? this.create("tasks") : this.addTask?.(this.run);
+    $("newTask").onclick = () => this.editable ? this.create("tasks") : this.addTask?.(this.run);
     $("star").onclick = () => {
       const id = this.project.id;
       if (!this.favorites.delete(id)) this.favorites.add(id);
@@ -139,7 +146,12 @@ export class ProjectBoard {
       } catch { $("copy").textContent = this.run; }
     };
     $("openTasks").onclick = () => this.navigate("tasks");
-    $("openHistory").onclick = $("eventLog").onclick = () => this.navigate("history");
+    $("eventLog").onclick = () => this.navigate("history");
+    $("openHistory").onclick = $("eventLog").onclick;
+    if (collaboration) {
+      $("openHistory").lastChild.textContent = " Запуски";
+      $("openHistory").onclick = () => showArchive(this.modal("Запуски"),this.feed,this.agents,badge,this.run);
+    }
     $("cards").onclick = () => { this.kanban = false; this.members(); };
     $("lanes").onclick = () => { this.kanban = true; this.members(); };
     $("close").onclick = () => $("sheet").close();
@@ -196,7 +208,7 @@ export class ProjectBoard {
       const args = new URLSearchParams(query);
       this.tab = Object.hasOwn(tabs,args.get("tab")) ? args.get("tab") : "board";
       this.run = args.get("run") || "";
-      if (this.tab === "messages" && (!this.native || !this.run)) this.tab = "board";
+      if (this.tab === "messages" && (!this.editable || !this.run)) this.tab = "board";
       this.$("recipient").replaceChildren();
       this.$("copy").textContent = "Скопировать RUN";
       this.$("pane").scrollTop = 0;
@@ -259,15 +271,15 @@ export class ProjectBoard {
     $("star").hidden = !channel;
     $("star").setAttribute("aria-pressed",String(this.favorites.has(this.project?.id)));
     $("star").setAttribute("aria-label",this.favorites.has(this.project?.id) ? "Убрать из избранного" : "Добавить в избранное");
-    $("addProject").hidden = !this.native;
-    $("newProject").hidden = !this.native || !!channel;
-    $("newChannel").hidden = !this.native || !channel;
-    $("newTask").hidden = (!this.native && !this.addTask) || !projects.length;
+    $("addProject").hidden = !this.editable;
+    $("newProject").hidden = !this.editable || !!channel;
+    $("newChannel").hidden = !this.editable || !channel;
+    $("newTask").hidden = (!this.editable && !this.addTask) || !projects.length;
     $("copy").hidden = !channel;
-    $("readonly").hidden = this.native || !!this.addTask;
+    $("readonly").hidden = this.editable || !!this.addTask;
     for (const button of this.root.querySelectorAll("[data-tab]")) {
       const section = button.dataset.tab;
-      if (section === "messages") button.hidden = !this.native || !projects.length;
+      if (section === "messages") button.hidden = !this.editable || !projects.length;
       const active = this.tab === section && (!channel || button.tagName === "BUTTON");
       if (active) button.setAttribute("aria-current","page");
       else button.removeAttribute("aria-current");
@@ -284,7 +296,7 @@ export class ProjectBoard {
     $("team").hidden = !["board","agents"].includes(this.tab);
     $("history").hidden = this.tab !== "history";
     $("tasks").hidden = this.tab !== "tasks";
-    $("discussion").hidden = this.tab !== "messages" || !this.native;
+    $("discussion").hidden = this.tab !== "messages" || !this.editable;
     if (this.tab === "board") {
       this.map.show(this.agents,this.run);
       $("progress").textContent = "Готово " + this.agents.filter(a => a.state === "done").length + " из " + this.agents.length;
@@ -293,7 +305,7 @@ export class ProjectBoard {
     if (!$("team").hidden) this.members();
     if (this.tab === "history") this.history($("history"),timeline);
     if (this.tab === "tasks") this.columns($("tasks"),this.tasks);
-    if (this.tab === "messages" && this.native && channel) this.messages();
+    if (this.tab === "messages" && this.editable && channel) this.messages();
   }
 
   sidebar(projects) {
@@ -323,7 +335,7 @@ export class ProjectBoard {
           if (chat.run === this.run) a.setAttribute("aria-current","page");
           row.append(a);
         }
-        if (this.native) {
+        if (this.editable) {
           const add = el("button","＋ Новый канал","channel-add");
           add.onclick = () => this.create("channels",project);
           row.append(add);
@@ -347,7 +359,7 @@ export class ProjectBoard {
     }
     if (!events.length) {
       const empty = el("div",null,"empty");
-      empty.append(el("strong","Событий пока нет"),el("p",this.native && !this.data.projects.length ?
+      empty.append(el("strong","Событий пока нет"),el("p",this.editable && !this.data.projects.length ?
         "Создайте проект, чтобы добавить первую задачу." : "Здесь появятся изменения задач и статусы агентов."));
       container.append(empty);
     }
@@ -476,7 +488,16 @@ export class ProjectBoard {
       fields.append(controls);
       this.controls.details(controls,item);
     }
-    if (item.callsign && this.native) {
+    if (item.callsign && item.agent && this.collaboration) {
+      const reports = el("button","Отчёты агента");
+      reports.type = "button";
+      reports.onclick = () => {
+        reports.remove();
+        showArchive(fields,this.feed,this.agents,badge,item.run,item.agent);
+      };
+      fields.append(reports);
+    }
+    if (item.callsign && this.editable) {
       const message = el("button","Написать агенту");
       message.type = "button";
       message.onclick = () => {
@@ -512,7 +533,7 @@ export class ProjectBoard {
   }
 
   people(run) {
-    return this.data.cards.filter(a => a.run === run).map(a => [a.agent,a.callsign]);
+    return this.data.cards.filter(a => a.run === run && a.agent).map(a => [a.agent,a.callsign]);
   }
 
   async messages() {

@@ -1,14 +1,15 @@
 """Local HoloStar API clients. Only the console can submit reviewed drafts."""
 
 import asyncio
-from collections import Counter
+import json
 import time
+from collections import Counter
 from typing import Literal, Protocol
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, OnErrorOmit, ValidationError
 
-from .errors import ProviderError
+from .errors import Conflict, ProviderError
 
 
 class Channel(BaseModel):
@@ -107,6 +108,24 @@ class BoardFrame(Workspace):
     events: list[OnErrorOmit[StatusChange]] = Field(default_factory=list)
 
 
+class DetailedAgent(ScreenAgent):
+    note: str = ""
+
+
+class DetailedEvent(StatusChange):
+    note: str = ""
+
+
+class DetailedTask(Task):
+    body: str = ""
+
+
+class DetailedFrame(BoardFrame):
+    cards: list[DetailedAgent]
+    tasks: list[DetailedTask]
+    events: list[OnErrorOmit[DetailedEvent]] = Field(default_factory=list)
+
+
 class IBoardReader(Protocol):
     async def snapshot(self) -> Workspace: ...
 
@@ -121,13 +140,51 @@ class IBacklog(Protocol):
     async def enqueue(self, draft: TaskDraft) -> None: ...
 
 
-class HoloStarBacklog:
+class HoloStarClient:
+    """A local endpoint, with no proxy, redirect or TCP fallback for Unix sockets."""
+
+    def __init__(self, port: int, *, socket: str | None = None, transport: httpx.AsyncBaseTransport | None = None):
+        self.origin = "http://127.0.0.1" if socket else f"http://127.0.0.1:{port}"
+        self._socket = socket
+        self._transport = transport
+
+    def client(self):
+        transport = self._transport
+        if self._socket and transport is None:
+            transport = httpx.AsyncHTTPTransport(uds=self._socket, trust_env=False)
+        return httpx.AsyncClient(base_url=self.origin, trust_env=False, follow_redirects=False, transport=transport)
+
+    async def request_json(self, endpoint: str, payload=None, *, params=None, headers=None,
+                           expected=dict, accepted=False):
+        method = "GET" if payload is None else "POST"
+        try:
+            async with asyncio.timeout(4), self.client() as client, client.stream(
+                method, "/api/" + endpoint, headers=headers, params=params, json=payload
+            ) as response:
+                if response.status_code == 409:
+                    raise Conflict("Состояние изменилось. Проверьте данные перед повтором.")
+                response.raise_for_status()
+                if accepted and response.status_code != 202:
+                    raise ValueError
+                body = bytearray()
+                async for block in response.aiter_bytes():
+                    if len(body) + len(block) > 4 * 1024 * 1024:
+                        raise ValueError
+                    body.extend(block)
+                data = json.loads(body)
+                if not isinstance(data, expected):
+                    raise TypeError
+                return data
+        except (httpx.HTTPError, TimeoutError, ValueError, TypeError, RecursionError) as exc:
+            raise ProviderError("Нет подтверждения от сервиса агента. Проверьте статус.") from exc
+
+
+class HoloStarBacklog(HoloStarClient):
     """Submit one unassigned task. Never retry a write with an unknown outcome."""
 
-    def __init__(self, port: int, reader: IBoardReader, *, transport: httpx.AsyncBaseTransport | None = None):
-        self._endpoint = f"http://127.0.0.1:{port}/api/tasks"
+    def __init__(self, port: int, reader: IBoardReader, *, socket=None, transport=None):
+        super().__init__(port, socket=socket, transport=transport)
         self._reader = reader
-        self._transport = transport
 
     async def enqueue(self, draft: TaskDraft) -> None:
         workspace = await self._reader.snapshot()
@@ -137,10 +194,8 @@ class HoloStarBacklog:
         title = line if len(line) <= 140 else line[:139] + "…"
         data = {"run": draft.run, "title": title, "body": draft.text if title != draft.text else ""}
         try:
-            async with asyncio.timeout(8), httpx.AsyncClient(
-                trust_env=False, follow_redirects=False, transport=self._transport
-            ) as client:
-                response = await client.post(self._endpoint, json=data)
+            async with asyncio.timeout(8), self.client() as client:
+                response = await client.post("/api/tasks", json=data)
                 response.raise_for_status()
                 result = response.json()
                 if (not isinstance(result, dict) or not result.get("id") or result.get("state") != "queued"
@@ -150,12 +205,12 @@ class HoloStarBacklog:
             raise ProviderError("Отправка не подтверждена. Перед повтором проверьте доску.") from exc
 
 
-class HoloStarReader:
+class HoloStarReader(HoloStarClient):
     """Share a short snapshot across concurrent console views and voice requests."""
 
-    def __init__(self, port: int, *, transport: httpx.AsyncBaseTransport | None = None):
-        self._endpoint = f"http://127.0.0.1:{port}/api/workspace"
-        self._transport = transport
+    def __init__(self, port: int, *, socket=None, transport=None, interactive=False):
+        super().__init__(port, socket=socket, transport=transport)
+        self._frame_type = DetailedFrame if interactive else BoardFrame
         self._lock = asyncio.Lock()
         self._snapshot: Workspace | None = None
         self._frame: BoardFrame | None = None
@@ -174,22 +229,21 @@ class HoloStarReader:
             if self._snapshot is not None and time.monotonic() < self._expires:
                 return self._snapshot
             try:
-                async with asyncio.timeout(6), httpx.AsyncClient(
-                    trust_env=False, follow_redirects=False, transport=self._transport
-                ) as client, client.stream("GET", self._endpoint) as response:
+                async with asyncio.timeout(6), self.client() as client, client.stream(
+                    "GET", "/api/workspace"
+                ) as response:
                     response.raise_for_status()
                     data = bytearray()
                     async for block in response.aiter_bytes():
                         if len(data) + len(block) > 4 * 1024 * 1024:
                             raise ProviderError("Слишком большой ответ HoloStar.")
                         data.extend(block)
-                    current = BoardFrame.model_validate_json(data)
+                    current = self._frame_type.model_validate_json(data)
             except (httpx.HTTPError, TimeoutError, ValidationError) as exc:
                 raise ProviderError("Нет связи с доской HoloStar. Проверьте API и RethinkDB.") from exc
             current.events = sorted(current.events, key=lambda e: e.ts, reverse=True)[:250]
             self._frame = current
             # Keep technical agent IDs and timeline events out of the assistant's view.
-            cards = [Agent.model_validate(card.model_dump()) for card in current.cards]
-            self._snapshot = Workspace(projects=current.projects, cards=cards, tasks=current.tasks)
+            self._snapshot = Workspace.model_validate(current.model_dump(exclude={"events"}))
             self._expires = time.monotonic() + 2
             return self._snapshot

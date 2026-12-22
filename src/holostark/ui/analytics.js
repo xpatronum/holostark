@@ -197,6 +197,25 @@ function plain(value) {
     .replaceAll(">","&gt;").replaceAll("$","&#36;") : value;
 }
 
+export async function reportChart(plot, chart) {
+  const Plotly = await plotly();
+  if (!plot.isConnected) return;
+  const css = getComputedStyle(plot);
+  const color = key => css.getPropertyValue("--"+key).trim();
+  const traces = chart.series.map(series=>({
+    ...(chart.type==="line" ? {type:"scatter",mode:"lines+markers"} : {type:"bar"}),
+    x:chart.labels.map(plain),y:series.values,name:plain(series.name)
+  }));
+  await Plotly.newPlot(plot,traces,{
+    height:240,margin:{t:15,b:46,r:14,l:50},paper_bgcolor:"transparent",plot_bgcolor:"transparent",
+    colorway:["ice","amber","blocked","green"].map(color).concat(["#aea4fc","#88b5ec"]),
+    font:{family:color("sans"),color:color("text")},
+    xaxis:{automargin:true,gridcolor:color("rule")},
+    yaxis:{automargin:true,gridcolor:color("rule"),title:{text:plain(chart.unit)}},
+    legend:{orientation:"h"}
+  },{...config,staticPlot:true});
+}
+
 export class PythonChart {
   constructor(get) {
     this.get = get;

@@ -59,7 +59,7 @@ docker compose -f docker-compose.rethinkdb.yaml up -d --wait
 uv run --extra board holostark run --board --no-mic --config configs/rethinkdb.example.yaml
 ```
 
-Remove `--no-mic` for voice input. If you already have a console configuration, copy just the [board section](configs/rethinkdb.example.yaml) into `configs/console.local.yaml` and omit `--config`. The [workspace guide](docs/workspace.md) covers storage, agent updates and the existing HoloStar API on port 8787. [Codex web search](docs/holostark.md#web-search-and-board-access) and [reviewed backlog submissions](docs/holostark.md#review-a-question-for-the-backlog) are independent settings.
+Remove `--no-mic` for voice input. If you already have a console configuration, copy just the [board section](configs/rethinkdb.example.yaml) into `configs/console.local.yaml` and omit `--config`. The [workspace guide](docs/workspace.md) covers storage, agent updates, [monitor switches and private replies](docs/workspace.md#monitor-settings-and-private-replies), and connecting an existing HoloStar API over loopback or a private Unix socket. [Codex web search](docs/holostark.md#web-search-and-board-access) and [reviewed backlog submissions](docs/holostark.md#review-a-question-for-the-backlog) are independent settings.
 
 ## Choose features
 

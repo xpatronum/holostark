@@ -15,10 +15,10 @@ export class HoloStar {
     this.route();
   }
 
-  async enableWorkspace(token,backlog,native,controls) {
+  async enableWorkspace(token,backlog,native,controls,collaboration) {
     const $=this.get;
     const {ProjectBoard}=await import("./holostar.js");
-    this.projects=new ProjectBoard($,token,native,controls);
+    this.projects=new ProjectBoard($,token,native,controls,collaboration);
     this.analytics=new Analytics($,token);
     this.projects.onProjects=projects=>this.analytics.options(projects);
     this.analytics.onProject=id=>this.projects.focusProject(id);

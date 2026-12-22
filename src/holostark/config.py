@@ -50,7 +50,16 @@ class Endpoint(Settings):
 class BoardSettings(Settings):
     type: Literal["holostar"]
     port: int = Field(default=8787, ge=1, le=65535)
+    socket: str | None = None
+    interactive: bool = False
     backlog: bool = False
+
+    @model_validator(mode="after")
+    def single_address(self):
+        if self.socket and ("port" in self.model_fields_set or not Path(self.socket).is_absolute()
+                            or "\x00" in self.socket or os.name != "posix"):
+            raise ValueError("use an absolute Unix socket path instead of a port")
+        return self
 
 
 class RethinkSettings(Settings):
@@ -151,12 +160,29 @@ class AgentSettings(Settings):
     name: str = Field(max_length=80)
 
 
+class InboxSettings(Settings):
+    endpoint: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}-replies$")
+    channels: dict[ControlId, str] = Field(min_length=1, max_length=16)
+    sender_field: ControlId = "sender"
+    subject_field: ControlId = "subject"
+    reference_field: ControlId | None = None
+    link_prefix: str | None = Field(default=None, pattern=r"^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_/-]*/$")
+
+
 class MonitorSettings(AgentSettings):
     type: Literal["monitor"]
     endpoint: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}-monitor$")
     state_field: ControlId
     options_field: ControlId | None = None
     labels: dict[ControlId, str] = Field(default_factory=dict, max_length=12)
+    settings_endpoint: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}-settings$")
+    inbox: InboxSettings | None = None
+
+    @model_validator(mode="after")
+    def require_options(self):
+        if self.settings_endpoint and not (self.options_field and self.labels):
+            raise ValueError("editable controls require options_field and labels")
+        return self
 
 
 class ProcessSettings(AgentSettings):
@@ -183,6 +209,7 @@ class ConsoleConfig(Settings):
     def check_pair(self):
         targets = set()
         labels = set()
+        inboxes = set()
         for agent in self.agent_controls.values():
             if not self.board or (isinstance(agent, MonitorSettings) and not isinstance(self.board, BoardSettings)):
                 raise ValueError("agent controls require a board and monitors require HoloStar")
@@ -190,6 +217,10 @@ class ConsoleConfig(Settings):
                 raise ValueError("duplicate agent control for this channel")
             targets.add((agent.run, agent.agent))
             labels.add((agent.run, agent.name))
+            if isinstance(agent, MonitorSettings) and agent.inbox:
+                if agent.inbox.endpoint in inboxes:
+                    raise ValueError("a private inbox must belong to one monitor")
+                inboxes.add(agent.inbox.endpoint)
         if isinstance(self.harness, Direct) != (self.llm is not None):
             raise ValueError("supply llm only and always for the direct harness")
         return self
