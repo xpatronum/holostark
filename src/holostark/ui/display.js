@@ -1,9 +1,10 @@
 import {Backlog} from "./workspace.js";
-import {Analytics,PythonChart} from "./analytics.js";
+import {Analytics,PythonChart,inlineReport} from "./analytics.js";
 
 // One dialogue connection, two independently resizable views.
 export class HoloStar {
   mode = "analytics";
+  inline = new WeakMap();
 
   constructor(get) {
     this.get=get;
@@ -41,6 +42,7 @@ export class HoloStar {
   }
 
   reset() {
+    this.boundReport=null;
     this.chart?.clear();
     this.chartVisible=false;
     this.get("reportSwitch").hidden=true;
@@ -80,6 +82,7 @@ export class HoloStar {
     $("canvases").dataset.mode=this.mode;
     $("insights").hidden=this.mode==="projects";
     this.projects?.route(visible && this.mode!=="analytics");
+    this.bindReport();
     this.analytics?.show(visible && this.mode!=="projects" && !this.chartVisible);
     for(const key of ["projects","split","analytics"])
       $(key+"View").setAttribute("aria-pressed",String(this.mode===key));
@@ -87,7 +90,7 @@ export class HoloStar {
   }
 
   open(view) {
-    if(view==="last")this.result=this.last||this.answer;
+    if(view==="last")return this.present(this.last||this.answer);
     const projects=this.projects;
     const directory=["workspace","tasks","roster","screen"].includes(view);
     this.mode=projects&&directory?"projects":projects&&view==="split"?"split":"analytics";
@@ -95,19 +98,67 @@ export class HoloStar {
       "#board?tab="+({workspace:"board",tasks:"tasks",roster:"agents"})[view] : "#board";
     if(this.get("display").hidden || directory)history.replaceState(null,"",target);
     this.route();
-    if(view==="answer"||view==="last"||view==="agents")this.get("insights").scrollTop=0;
+    if(view==="answer"||view==="agents")this.get("insights").scrollTop=0;
   }
 
-  attach(message) {
-    const text=message.textContent;
+  // The screen can open long after the report arrived, or while another
+  // answer is streaming. Only mount the selected answer's snapshot.
+  bindReport() {
+    const report=this.result?.report;
+    if(this.boundReport===report)return;
+    const $=this.get;
+    if(this.boundReport){
+      if(this.boundReport.kind==="python"){
+        this.chart.clear();
+        $("reportSwitch").hidden=true;
+        this.chartVisible=false;
+      }else if(this.analytics?.report===this.boundReport){
+        // Keep any independent refresh/filter the user selected afterwards.
+        this.analytics.clear();
+      }
+      this.boundReport=undefined;
+    }
+    if(!report || $("display").hidden || this.mode==="projects")return;
+    if(report.kind==="python"){
+      this.chart??=new PythonChart($);
+      $("reportSwitch").hidden=!this.analytics;
+      this.showChart(true);
+      this.chart.draw(report,this.result.withStats);
+    }else if(this.analytics){
+      this.analytics.receive(report);
+      this.showChart(false);
+    }
+    this.boundReport=report;
+  }
+
+  present(answer,withStats=false) {
+    this.result=withStats?{...answer,withStats}:answer;
+    // Explicit presentation restores this snapshot even after a manual filter.
+    if(answer?.report===this.boundReport)this.boundReport=undefined;
+    const report=answer?.report;
+    const board=report && report.kind!=="python" && this.analytics;
+    this.open(board?"split":"answer");
+    if(board)this.projects.focusProject(report.project);
+  }
+
+  // Called on text_done. No streaming update can overwrite the card or its controls.
+  attach(message,text=message.textContent) {
+    const answer={title:"Ответ",text,report:this.answer?.report};
     const show=document.createElement("button");
     show.className="present";
     show.textContent="На экран";
-    show.onclick=()=>{
-      this.result={title:"Ответ",text};
-      this.open("answer");
-    };
-    message.append(show);
+    if(answer.report){
+      const release=inlineReport(message,answer.report,show,stats=>this.present(answer,stats));
+      if(release)this.inline.set(message,release);
+    }else{
+      show.onclick=()=>this.present(answer);
+      message.append(show);
+    }
+  }
+
+  detach(message) {
+    this.inline.get(message)?.();
+    this.inline.delete(message);
   }
 
   handle(event) {
@@ -126,25 +177,19 @@ export class HoloStar {
         this.get("screenAgents").replaceChildren();
         this.answer={title:"Ответ Джарвиса",text:""};
         this.result=this.answer;
+        this.bindReport();
         this.render();
         break;
       case "display":
         if(!this.live)return;
-        if(event.view==="report" && event.report?.kind==="python"){
-          this.chart??=new PythonChart(this.get);
-          this.get("reportSwitch").hidden=!this.analytics;
-          this.showChart(true);
-          this.open("analytics");
-          this.chart.draw(event.report);
-          this.get("insights").scrollTop=0;
-          break;
-        }
-        if(event.view==="report" && this.analytics){
-          this.showChart(false);
-          this.analytics.receive(event.report);
-          this.open("split");
-          this.projects.focusProject(event.report.project);
-          this.get("insights").scrollTop=0;
+        if(event.view==="report"){
+          // A tool can revise its chart during the turn. Keep the final snapshot
+          // with this answer, independent of subsequent tool calls and navigation.
+          if(event.report?.kind==="python" || this.analytics){
+            this.answer.report=event.report;
+            // Explicit screen requests already opened the display via "answer".
+            if(!this.get("display").hidden)this.present(this.answer);
+          }
           break;
         }
         this.result=event.view==="card"?{title:event.title,text:event.text}:this.answer;
@@ -170,7 +215,10 @@ export class HoloStar {
       case "done":
       case "cancelled":
       case "error":
-        if(this.live && this.result===this.answer)this.result=this.last;
+        if(this.live && this.result===this.answer){
+          this.result=this.last;
+          this.bindReport();
+        }
         this.answer=null;
         this.live=false;
         this.render();

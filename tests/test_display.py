@@ -96,6 +96,8 @@ def test_console_and_voice_profile_share_navigation_and_theme(runtime, start, ac
             assert "APP_HEADER" not in page and "INITIAL_VIEW" not in page
             header = re.search(r'<header class="app-header">.*?</header>', page, re.S)[0]
             assert 'aria-label="HoloStark"' in header
+            assert ('id="prismDetail"' in page) == (path == "/")
+            assert ('src="/assets/prism.svg"' in page) == (path == "/")
             assert header.count('aria-current="page"') == 1
             assert f'id="{current}Nav" aria-current="page"' in header
             assert all(f'href="{url}"' in header for url in ("/#voice", "/#board", "/profile"))
@@ -105,6 +107,11 @@ def test_console_and_voice_profile_share_navigation_and_theme(runtime, start, ac
         assert headers[0] == headers[1]
         assert 'id="timer"' in page and 'id="wave"' in page
         assert client.get("/assets/theme.css").status_code == 200
+        for name in ("mark", "prism"):
+            asset = client.get(f"/assets/{name}.svg")
+            assert asset.status_code == 200
+            assert asset.headers["content-type"].startswith("image/svg+xml")
+            assert "<svg" in asset.text and "<script" not in asset.text
 
 
 def test_screen_belongs_to_the_console(runtime):

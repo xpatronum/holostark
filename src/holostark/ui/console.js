@@ -4,7 +4,7 @@ import {HoloStar} from "./display.js";
 
 const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=voice-token]").content;
-const pulse=reactor($("reactor"));
+const pulse=reactor($("reactor"),$("samples"));
 let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first;
 let switching, stopping=false, capabilities={};
 const settings=["source","asr","text","speech"];
@@ -117,6 +117,7 @@ function update() {
   const connected=ws?.readyState===WebSocket.OPEN;
   $("linkDot").classList.toggle("on",connected);
   $("linkState").textContent=connected?"На связи":ws?"Подключение":"Нет связи";
+  $("hud").dataset.state=playing?"speaking":busy?"thinking":mic?.ready?"listening":"idle";
   $("name").textContent=playing?"Говорю":pending||replying?"Думаю…":
     mic?(mic.ready?"Слушаю":"Подключаю микрофон…"):"Готов к работе";
   $("guide").hidden=!!mic?.ready;
@@ -128,7 +129,7 @@ function update() {
   $("listen").classList.toggle("recording",!!mic);
   $("listen").querySelector("span").textContent=mic?"Выключить микрофон":
     !hasMic?"Микрофон недоступен":info.profile.ready?"Включить микрофон":"Настроить микрофон";
-  $("listen").querySelector("use").setAttribute("href",mic?"#stop":"#mic");
+  $("listen").querySelector("use").setAttribute("href",mic?"#mic-off":"#mic");
   $("listen").disabled=!mic&&(!hasMic||pending||!!switching);
   $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
   $("warm").disabled=warming;
@@ -143,7 +144,9 @@ function update() {
   $("screenMic").setAttribute("aria-label",micLabel);
   $("screenMic").querySelector("span").textContent=micLabel;
   $("screenCompose").querySelector("button").disabled=!info||!$("screenQuestion").value.trim()||pending||!!switching;
-  $("compose").querySelector("button").disabled=!info||!$("question").value.trim()||pending||!!switching;
+  $("sendQuestion").disabled=!info||!$("question").value.trim()||pending||!!switching;
+  $("more").disabled=!info||pending||!!switching;
+  $("chartIdea").hidden=!capabilities.python;
   for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
     (!hasMic&&["source","asr"].includes(key));
   $("clear").disabled=!info;
@@ -166,17 +169,37 @@ function bubble(role,text) {
   row.className="msg "+role;
   row.textContent=text;
   $("messages").append(row);
-  while($("messages").childElementCount>60)$("messages").firstChild.remove();
+  while($("messages").childElementCount>60){
+    const oldest=$("messages").firstChild;
+    display?.detach(oldest);
+    oldest.remove();
+  }
   scroll(); return row;
+}
+function replyBubble(){
+  const row=bubble("assistant streaming","");
+  const byline=document.createElement("div"), stamp=document.createElement("time");
+  byline.className="byline";
+  byline.textContent="Джарвис";
+  stamp.textContent=new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
+  byline.append(stamp);
+  const body=document.createElement("div");
+  body.className="message-text";
+  row.append(byline,body);
+  scroll();
+  return {row,body};
 }
 function stopReply(){
   player.stop();replying=pending=false;
-  response?.classList.remove("streaming");
-  if(response&&!response.textContent)response.remove();
+  response?.row.classList.remove("streaming");
+  if(response&&!response.body.textContent){
+    display?.detach(response.row);
+    response.row.remove();
+  }
   response=null;update();
 }
 function interrupt(){
-  if(replying&&$("text").value==="hermes"&&response?.classList.contains("streaming"))remoteStop("checking");
+  if(replying&&$("text").value==="hermes"&&response?.row.classList.contains("streaming"))remoteStop("checking");
   rejecting=true; stopReply();
 }
 function cancel(){
@@ -187,7 +210,9 @@ function cancel(){
 function micOff(){
   const session=mic;mic=null;
   session?.close?.();
-  $("level").textContent="ВХОД  — дБ";update();
+  $("level").textContent="ВХОД  — дБ";
+  $("similarity").textContent="СХОДСТВО  —";
+  update();
 }
 function mute(){
   if(mic && ws?.readyState===1)send({type:"mute"});
@@ -199,7 +224,7 @@ function handle(e){
   if(e.type==="turn"){
     rejecting=false;stopReply();notice();replying=true;first=null;
     $("timing").textContent="Жду ответ…";update();
-    bubble("user",e.text);response=bubble("assistant streaming","");
+    bubble("user",e.text);response=replyBubble();
   } else if(e.type==="cancelled"){mic?.followUp(e.follow_up_seconds??0);rejecting=false;stopReply();$("timing").textContent=""}
   else if(e.type==="error"){stopReply();notice(e.message);$("timing").textContent=""}
   else if(e.type==="notice")notice(e.message);
@@ -238,13 +263,13 @@ function handle(e){
     } else if(e.type==="delta"){
       if(first===null){first=e.ms;$("timing").textContent="Текст · "+seconds(first)}
       const bottom=$("thread").scrollHeight-$("thread").clientHeight-$("thread").scrollTop<70;
-      response.textContent+=e.text;
+      response.body.textContent+=e.text;
       if(bottom)scroll();
     } else if(e.type==="text_done"){
-      response.classList.remove("streaming");
+      response.row.classList.remove("streaming");
       if(display){
         const bottom=$("thread").scrollHeight-$("thread").clientHeight-$("thread").scrollTop<70;
-        display.attach(response);
+        display.attach(response.row,response.body.textContent);
         if(bottom)scroll();
       }
       if(!player.rate&&$("notice").hidden&&$("speech").value!=="off")$("timing").textContent+="   /   Синтез речи…";
@@ -278,6 +303,9 @@ function connect() {
       if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
       const event=JSON.parse(data);
       if(event.type==="ready"){capabilities=event.capabilities||{};resolve();update();return}
+      if(event.type==="turn"||event.type==="navigate"){
+        for(const id of ["prismDetail","prompts"])if($(id).open)$(id).close();
+      }
       if(event.type==="navigate"){
         pending=false;
         if(event.view==="backlog")interrupt();
@@ -327,7 +355,16 @@ $("question").onkeydown=e=>{
 $("question").oninput=e=>{
   e.target.style.height="auto";e.target.style.height=e.target.scrollHeight+"px";update();
 };
-for(const b of document.querySelectorAll(".ideas button")) b.onclick=()=>ask(b.textContent);
+$("reactorButton").onclick=()=>$("prismDetail").showModal();
+$("more").onclick=()=>{
+  $("prompts").append($("examples"));
+  $("prompts").showModal();
+};
+$("prompts").onclose=()=>$("intro").append($("examples"));
+for(const b of document.querySelectorAll(".ideas button")) b.onclick=()=>{
+  if($("prompts").open)$("prompts").close();
+  ask(b.textContent);
+};
 $("interrupt").onclick=cancel;
 $("screenStop").onclick=cancel;
 $("screenMic").onclick=()=>$("listen").click();
@@ -354,6 +391,7 @@ $("clear").onclick=()=>{
   mic?.followUp(0);
   interrupt();
   if(ws?.readyState===1)send({type:"reset"});
+  for(const row of $("messages").children)display?.detach(row);
   $("messages").replaceChildren();$("intro").hidden=false;
   $("timing").textContent="";notice();update();
   display?.reset();

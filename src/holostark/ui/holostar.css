@@ -89,9 +89,9 @@ button.primary:hover:not(:disabled) {background:#fff;color:#111}
 #mapPanel.expanded {position:fixed;inset:10px;z-index:8;box-shadow:0 0 0 20px #101215}
 .expanded #map {height:calc(100% - 51px)}
 #core,.node {position:absolute;transform:translate(-50%,-50%)}
-#core {left:50%;top:50%;color:#e4fffb;font:650 clamp(10px,calc(var(--radius)*.16),32px)/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:.12em;text-shadow:0 0 14px #64ffef}
+#core {left:50%;top:50%;height:auto;filter:drop-shadow(0 0 19px var(--accent-panel))}
 .node {flex-direction:column;gap:4px;color:var(--tone);max-width:24%}
-.node svg.icon {width:42px;height:42px;padding:9px;border:1px solid currentColor;border-radius:50%;background:#151f27}
+.node svg.icon {width:42px;height:42px;padding:9px;border:1px solid currentColor;border-radius:50%;background:var(--surface)}
 .node:after {content:"";width:10px;height:10px;border-radius:50%;background:var(--tone);border:2px solid var(--signal-bg);position:absolute;left:calc(50% + 7px);top:28px}
 .node span {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 11px var(--mono);letter-spacing:.04em;padding:2px 5px;background:var(--signal-bg)}
 #pager {position:absolute;bottom:6px;left:50%;transform:translateX(-50%);display:flex;align-items:center;background:#161c22;border-radius:var(--button-radius);font:12px var(--mono)}

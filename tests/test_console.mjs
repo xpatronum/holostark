@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {reactor} from '../src/holostark/ui/reactor.js';
 const ui=fileURLToPath(new URL("../src/holostark/ui/", import.meta.url));
 const html=readFileSync(ui+"index.html","utf8").replace("APP_HEADER",readFileSync(ui+"header.html","utf8"));
 let current=0, tick, socket, now=1_000_000;
@@ -11,16 +12,17 @@ class Element {
     this.id=id;this.value='';this.dataset={};this.options=[];
     this.classList={add(){},remove(){},toggle(){},contains:()=>false};
     this.lastChild={};this.nodes=new Map();this.hidden=false;
-    this.textContent='';this.style={};
+    this.textContent='';this.style={};this.children=[];
   }
-  getContext(){return {}}
+  showModal(){this.open=true}
+  close(){this.open=false;this.onclose?.()}
   add(option){this.options.push(option); if(this.options.length===1)this.value=option.value}
   querySelector(key){if(!this.nodes.has(key))this.nodes.set(key,new Element(key)); return this.nodes.get(key)}
   setAttribute(k,v){this[k]=v}
   removeAttribute(k){delete this[k]}
-  append(child){this.firstChild??=child}
+  append(...children){this.firstChild??=children[0];this.children.push(...children)}
   remove(){}
-  replaceChildren(){this.firstChild=null}
+  replaceChildren(){this.firstChild=null;this.children=[]}
   click(){return this.onclick()}
 }
 class Socket {
@@ -54,6 +56,45 @@ async function boot(overrides={}){
   await import(pathToFileURL(ui+'console.js').href+'?holo='+(++current));
   assert.equal($('linkState').textContent,'На связи');
 }
+test('Prism clamps the live signal and clears the meter when audio stops',t=>{
+  const image=new Element('reactor'), samples=new Element('samples');
+  const style=new Map();
+  image.style={setProperty:style.set.bind(style),removeProperty:style.delete.bind(style)};
+  const media={matches:true};
+  t.mock.method(globalThis,'matchMedia',()=>media);
+  let decay;
+  t.mock.method(globalThis,'setTimeout',callback=>{decay=callback});
+  const pulse=reactor(image,samples);
+  pulse(1);
+  assert.equal(style.size,0);
+  media.matches=false;
+  pulse(NaN);
+  assert.equal(samples.d,undefined);
+  pulse(2);
+  assert.equal(style.get('--pulse'),'1.00');
+  assert.match(samples.d,/v24$/);
+  decay();
+  assert.equal(style.size,0);
+  assert.equal(samples.d,undefined);
+});
+test('voice turns dismiss overlays and keep the draft separate from streamed text',async()=>{
+  await boot();
+  $('question').value='my draft';
+  for(const [button,dialog] of [['reactorButton','prismDetail'],['more','prompts']]){
+    $(button).click();
+    assert.equal($(dialog).open,true);
+    socket.incoming({type:'turn',text:'Question'});
+    assert.equal($(dialog).open,false);
+    socket.incoming({type:'delta',text:'<tag>',ms:20});
+    socket.incoming({type:'delta',text:' answer'});
+    socket.incoming({type:'text_done'});
+    socket.incoming({type:'done'});
+    const [byline,body]=$('messages').children.at(-1).children;
+    assert.equal(byline.className,'byline');
+    assert.equal(body.textContent,'<tag> answer');
+    assert.equal($('question').value,'my draft');
+  }
+});
 async function listen(seconds=null){
   await $('listen').click();
   assert.deepEqual(socket.sent.at(-1),{type:'mic',source:'windows'});

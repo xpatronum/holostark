@@ -115,7 +115,7 @@ class _PythonTool:
                     self.source = query.source or (self.source if "previous" in query.code else "")
                     report = ScreenReport({"kind": "python", "source": self.source,
                                            "figure": self.previous.model_dump(exclude_none=True)})
-                    text = "График передан на экран. " + text
+                    text = "График передан в интерфейс. " + text
                 success = bool(text)
                 text = text or "Нет вывода. Используй print или присвой график переменной fig."
         except ValidationError:

@@ -21,13 +21,21 @@
   <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
   <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+  <symbol id="cross" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  <symbol id="mic-off" viewBox="0 0 24 24"><path d="M9 5a3 3 0 0 1 6 0v5m-6-1v3a3 3 0 0 0 5 2m-9-4v2a7 7 0 0 0 12 5m2-4v-3m-7 9v3M3 3l18 18"/></symbol>
 </svg>
 APP_HEADER
 <main class="wrap" id="desk">
   <div class="workspace">
     <section class="hud" data-state="idle" id="hud" aria-labelledby="name">
-      <div class="hudlabels mono"><span>ГОЛОС</span><span id="signature">WESPEAKER</span></div>
-      <div class="reactor"><canvas id="reactor" aria-hidden="true"></canvas></div>
+      <div class="hudlabels mono">J.A.R.V.I.S.</div>
+      <button id="reactorButton" type="button" aria-label="Рассмотреть реактор Призма"
+              aria-haspopup="dialog" aria-controls="prismDetail" title="Рассмотреть реактор">
+        <img id="reactor" src="/assets/prism.svg" alt="">
+        <svg aria-hidden="true"><use href="#expand"/></svg>
+      </button>
       <div class="controls">
         <div class="voice-state">
           <h1 id="name">Готов к работе</h1>
@@ -39,7 +47,11 @@ APP_HEADER
         </div>
         <button id="listen" class="primary" disabled><svg><use href="#mic"/></svg><span>Включить микрофон</span></button>
       </div>
-      <div class="meters mono"><span id="level">ВХОД &nbsp; — дБ</span><span id="similarity">СХОДСТВО &nbsp; —</span></div>
+      <div class="meters mono">
+        <span id="level">ВХОД &nbsp; — дБ</span>
+        <svg id="levels" viewBox="0 0 156 28" aria-hidden="true"><path id="samples"/></svg>
+        <span id="similarity">СХОДСТВО &nbsp; —</span>
+      </div>
     </section>
     <section class="chat" aria-labelledby="title">
       <div class="chathead">
@@ -52,9 +64,10 @@ APP_HEADER
           <div class="who mono"><span class="beacon"></span>J.A.R.V.I.S.</div>
           <h3>Чем могу помочь, сэр?</h3>
           <p>Задайте вопрос голосом или напишите сообщение.</p>
-          <div class="ideas">
+          <div class="ideas" id="examples">
             <button>Расскажи о своих возможностях<svg><use href="#arrow"/></svg></button>
             <button id="boardIdea" hidden>Покажи сводку по статусам на доске<svg><use href="#arrow"/></svg></button>
+            <button id="chartIdea" hidden>Построй график функции y = sin(x) от 0 до 2π<svg><use href="#arrow"/></svg></button>
           </div>
         </div>
         <div id="messages" role="log" aria-live="polite"></div>
@@ -63,12 +76,26 @@ APP_HEADER
       <p id="remote-stop" role="status" hidden></p>
       <p id="notice" role="status" hidden></p>
       <form id="compose">
+        <button id="more" type="button" aria-label="Примеры запросов" title="Примеры запросов" aria-haspopup="dialog"><svg><use href="#plus"/></svg></button>
         <textarea id="question" rows="1" maxlength="1600" placeholder="Напишите Джарвису…" aria-label="Сообщение Джарвису"></textarea>
-        <button class="send" aria-label="Отправить сообщение" disabled><svg><use href="#send"/></svg></button>
+        <button id="sendQuestion" class="send" aria-label="Отправить сообщение" disabled><svg><use href="#send"/></svg></button>
       </form>
-      <div class="hint" id="privacy"></div>
     </section>
   </div>
+  <dialog id="prismDetail" aria-labelledby="prismTitle">
+    <form method="dialog" class="dialogHead">
+      <h2 id="prismTitle"><span class="mono">HS / 02</span> Призма</h2>
+      <button aria-label="Закрыть" autofocus><svg><use href="#cross"/></svg></button>
+    </form>
+    <img src="/assets/prism.svg" alt="Реактор с треугольным ядром и медными обмотками">
+    <p>У Джарвиса есть сердце</p>
+  </dialog>
+  <dialog id="prompts" aria-labelledby="promptsTitle">
+    <form method="dialog" class="dialogHead">
+      <h2 id="promptsTitle">Примеры запросов</h2>
+      <button aria-label="Закрыть" autofocus><svg><use href="#cross"/></svg></button>
+    </form>
+  </dialog>
   <dialog id="backlog" aria-labelledby="draftTitle">
     <form id="draft">
       <h2 id="draftTitle">Задача в HoloStark</h2>
@@ -90,8 +117,10 @@ APP_HEADER
     <label><svg><use href="#chip"/></svg><span>Ассистент</span><select id="text"></select><svg><use href="#chevron"/></svg></label>
     <label><svg><use href="#voice"/></svg><span>Озвучка</span><select id="speech"></select><svg><use href="#chevron"/></svg></label>
   </section>
-  <footer><a id="screenLink" href="#board"><svg><use href="#icon-monitor"/></svg>Вывести на экран</a>
-    <a href="/profile" id="profile">Голосовой профиль ↗</a></footer>
+  <footer>
+    <span class="hint" id="privacy"></span>
+    <a href="/profile" id="profile">Голосовой профиль ↗</a>
+  </footer>
 </main>
 <template id="starTemplate">WORKSPACE_TEMPLATE</template>
 <section id="display" aria-label="Экран Джарвиса" hidden>
