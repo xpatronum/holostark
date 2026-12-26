@@ -6,12 +6,11 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.holostark.hub.api.schemas import Identifier, NextSteps
+from src.holostark.hub.api.schemas import Count, DiscoveryCounts, Identifier, NextSteps
 from src.holostark.hub.storing.executions import list_executions, save_execution
 from src.holostark.hub.storing.projects import Catalogue
 from src.holostark.hub.storing.rethink import r
 
-Count = Annotated[int, Field(strict=True, ge=0, le=10**12)]
 Timestamp = Annotated[int, Field(strict=True, gt=0, le=8640000000000000)]
 
 
@@ -36,6 +35,7 @@ class Execution(StrictModel):
     started_ms: Timestamp
     updated_ms: Timestamp
     schedule: Schedule | None = None
+    discovery: DiscoveryCounts | None = None
     verified: bool = False
     input_tokens: Count | None = None
     output_tokens: Count | None = None

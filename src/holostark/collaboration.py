@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .board import HoloStarReader
 from .errors import ProviderError
+from .hub.api.schemas import DiscoveryCounts
 from .workspace import ChannelName, Key, Message, NewTask, ProjectName, State
 
 
@@ -23,6 +24,7 @@ class Execution(Record):
     mode: str
     reasons: list[str] = Field(default_factory=list)
     tool_calls: int | None = None
+    discovery: DiscoveryCounts | None = None
     outcomes: dict[str, int | list[int]] | None = None
 
 

@@ -9,6 +9,25 @@ EventID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 ReferenceID = Annotated[int, Field(strict=True, ge=10000, lt=10**11)]
 
 
+Count = Annotated[int, Field(strict=True, ge=0, le=10**12)]
+
+
+class DiscoveryCounts(BaseModel):
+    """Only aggregate counts cross the boundary from a discovery worker."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    discovered: Count
+    pages: Count | None = None
+    duplicates: Count | None = None
+    excluded: Count | None = None
+    recent: Count | None = None
+    remaining: Count | None = None
+    from_queue: Count | None = None
+    reviewed: Count | None = None
+    eligible: Count | None = None
+    queued: Count | None = None
+
+
 class NextStep(BaseModel):
     """Bounded numeric references for scheduled jobs."""
 

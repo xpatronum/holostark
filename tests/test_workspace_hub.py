@@ -97,6 +97,22 @@ def test_native_hub(hub):
     assert len(recent) == 1 and recent[0]["state"] == "done"
     assert client.get("/api/workspace", params={"run": "demo"}).json()["cards"][0]["agent"] == "research"
     assert client.post("/api/status", json={}, headers={"origin": "http://invalid.local"}).status_code == 403
+    counts = {"discovered": 8, "recent": 3, "eligible": 0}
+    item = {
+        **identity,
+        "mode": "live",
+        "state": "done",
+        "execution_id": "scan",
+        "started_ms": 1,
+        "updated_ms": 2,
+        "discovery": counts,
+    }
+    assert client.post("/api/executions", json=item).is_success
+    saved = client.get("/api/executions", params={"run": "demo"}).json()["items"]
+    assert next(row for row in saved if row["execution_id"] == "scan")["discovery"] == counts
+    item["discovery"]["query"] = "private content"
+    rejected = client.post("/api/executions", json=item)
+    assert rejected.status_code == 422 and "private content" not in rejected.text
     assert client.get("/").status_code == 404
 
 
@@ -124,7 +140,7 @@ def test_real_codex_delegation(hub):
                 [
                     {
                         "role": "user",
-                        "content": "Запусти ровно одного агента Codex инструментом manage_agents. Поручи ему посчитать 17 умножить на 19. "
+                        "content": "Запусти ровно одного агента Codex инструментом manage_agents. Поручи ему посчитать 17 умножить на 19 и записать результат цифрами. "
                         "Не вычисляй сам, не используй интернет. Дождись его отчёта через wait.",
                     }
                 ]
@@ -133,15 +149,17 @@ def test_real_codex_delegation(hub):
             assert sum(isinstance(e, SubagentStarted) for e in events) == 1
             [job] = workers.jobs.values()
             await job.task
-            assert job.state == "done" and "323" in job.history[-1]["content"]
-            return job.key
+            assert job.state == "done"
+            answer = job.history[-1]["content"]
+            assert "323" in answer or "триста двадцать три" in answer.casefold()
+            return job.key, answer
         finally:
             await workers.close()
             await assistant.close()
 
-    key = asyncio.run(verify())
+    key, answer = asyncio.run(verify())
     rows = client.get("/api/posts", params={"run": "research", "agent": key}).json()
-    assert "323" in str(rows)
+    assert [row["text"] for row in rows if row["kind"] == "report"] == [answer]
     assert client.get("/api/board?run=research").json()["cards"][0]["state"] == "done"
 
 

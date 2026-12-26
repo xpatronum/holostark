@@ -69,7 +69,7 @@ In another terminal, launch the console and open **Экран → Проекты
 uv run --extra board holostark run --no-mic --config configs/agents.example.yaml
 ```
 
-Remove `--no-mic` for voice input. Try “Джарвис, запусти двух агентов и сравни SQLite и DuckDB для аналитики”. Existing users can copy the `board` and `delegation` sections into `configs/console.local.yaml`. See [external Codex hooks](docs/agents.md#observe-external-codex-subagents), [private monitors](docs/workspace.md#monitor-settings-and-private-replies), [web search](docs/holostark.md#web-search-and-board-access) and [the direct RethinkDB adapter](docs/workspace.md#local-rethinkdb).
+Remove `--no-mic` for voice input. Try “Джарвис, запусти двух агентов и сравни SQLite и DuckDB для аналитики”. Existing users can copy the `board` and `delegation` sections into `configs/console.local.yaml`. See [paged discovery and review queues](docs/agents.md#paged-discovery-and-review-queues), [external Codex hooks](docs/agents.md#observe-external-codex-subagents), [private monitors](docs/workspace.md#monitor-settings-and-private-replies), [web search](docs/holostark.md#web-search-and-board-access) and [the direct RethinkDB adapter](docs/workspace.md#local-rethinkdb).
 
 ## Choose features
 

@@ -73,3 +73,42 @@ To test delivery and lifecycle in a disposable database, run the following again
 ```sh
 HOLOSTARK_TEST_DB_PORT=28015 uv run --extra board --group dev python -m pytest -q tests/test_workspace_hub.py tests/test_delegation.py
 ```
+
+## Paged discovery and review queues
+
+A local worker can use [the discovery module](../src/holostark/discovery.py) independently of a model or the workspace server. Implement `PageSource.page(query, index)` for the provider. Page indices start at zero. Return ordered integer IDs and a flag indicating whether a next page is available. The adapter owns URL validation, request timeouts, rate limits and authorization.
+
+```python
+from src.holostark.discovery import PagedSearch, ReviewSelection, SearchPage
+
+
+class ExampleSource:
+    def page(self, query, index):
+        pages = ((1, 2), (2, 3))
+        return SearchPage(pages[index], index + 1 < len(pages))
+
+
+results = PagedSearch(max_pages=3, max_results=100).collect(ExampleSource(), ["demo"])
+review = ReviewSelection.select(results.ids, excluded={1}, recent={2}, limit=10)
+assert review.ids == (3,)
+```
+
+Search alternates between queries at each depth and stops a query after a repeated page. `duplicates` counts overlapping results before review. Exclusions take precedence over recent reviews. `remaining` counts items outside the review budget. Preserve those IDs for a later scan by leaving them out of the review cache.
+
+Use an owner-only directory and a single worker lock for each queue. Call `MatchQueue(path).update(matches, discard=resolved)` after ranking. Only IDs are stored. On the next pass, read the oldest entries with `select(limit)`, reconcile with durable receipts and check the current item, permissions and relevance again. Pass only freshly reviewed IDs to `dispatch(reviewed, attempt, limit)`. The callback must return one of three outcomes.
+
+| Outcome | Meaning |
+| --- | --- |
+| `CONFIRMED` | A receipt was verified and saved. Remove the ID and count it towards the batch limit. |
+| `SKIP` | The entry no longer needs action. Remove it without consuming the limit. |
+| `HOLD` | End the pass immediately. Keep the ID pending reconciliation. |
+
+For external writes, the adapter must persist a reservation before each attempt and a verified receipt before returning `CONFIRMED`. Keep uncertain entries out of future dispatch until reconciliation. An atomic queue file alone cannot guarantee exactly-once delivery.
+
+An execution can include an optional `discovery` object. The **Запуски** view displays aggregate counts, including zeroes. Omit unknown metrics. The API rejects arbitrary fields, negative values and free text in this object.
+
+```json
+{"discovery":{"pages":2,"discovered":3,"duplicates":1,"excluded":1,"recent":1,"reviewed":1,"eligible":1,"queued":1,"remaining":0}}
+```
+
+Keep provider configuration, customer data, queries, queue files and receipt IDs outside the public checkout. See the [synthetic tests](../tests/test_discovery.py) for retries, cancellation and repeated pages.
