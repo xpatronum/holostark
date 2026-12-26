@@ -76,9 +76,24 @@ For each turn, `Conversation` builds a fresh snapshot of the system instruction,
 
 ### Spoken progress
 
-With speech enabled, a web or board lookup can trigger one short spoken cue. Slow turns with no answer or lookup after three seconds get “Секунду.” instead. The cue uses a local phrase from [the console YAML](../configs/codex.example.yaml). It stays out of the transcript, screen and model history. Text streams independently. An answer that arrives before the first cue audio cancels the cue. Interrupting the turn stops both streams.
+With speech enabled, Codex can write one short introduction in the same turn as the answer. The console picks a style and asks for a separate, marked `commentary` message before any tool runs. It sends the introduction to the speech provider and keeps it out of the transcript, screen and subsequent conversation history. A bare wake word still gets a local acknowledgement from `wake_reply` or `repeat_wake_reply`.
 
-Set `speech.web_reply`, `speech.board_reply` or `speech.waiting_reply` to `null` to disable that cue. `waiting_delay` and `cue_timeout` are in seconds. At startup, the native console prepares the three configured cues in memory for local Drama 3 only. Set `speech.preload_cues: false` to skip this background work. Other speech providers synthesize on demand.
+The [default settings](../configs/codex.example.yaml) use relative weights. A draw of `silence` skips the request for an introduction. The other styles guide the wording. A weight of 25 out of 100 for `joke` means the model gets that prompt on a quarter of draws. It can still skip the introduction for simple or sensitive questions.
+
+```yaml
+speech:
+  model_cues: {silence: 40, neutral: 15, detail: 20, joke: 25}
+  waiting_delay: 4.5
+  # Override any of neutral, detail or joke with a style instruction.
+  cue_prompts:
+    detail: "Коротко назови, какие данные стоит сверить."
+```
+
+Playback starts when a tool starts or when `waiting_delay` seconds have passed since the request, whichever comes first. Missing, invalid or repeated introductions stay silent. A ready answer cancels a cue that has not produced audio yet. Interrupting the turn stops both streams. `cue_timeout` limits synthesis of the optional introduction in seconds.
+
+Set `model_cues: null` to disable generated introductions. Other harnesses are quiet by default. Older configurations with explicit `web_reply`, `board_reply` or `waiting_reply` keys and no `model_cues` keep using only their configured phrases. Remove those three keys to switch to the new defaults. If both are configured, a compatible harness uses the model settings exclusively.
+
+At startup the console warms local Drama 3 with the fixed wake acknowledgements in model mode and any explicitly configured phrases. Set `preload_cues: false` to skip this step. Generated introductions are never cached.
 
 ### Agent runtimes
 
@@ -138,7 +153,7 @@ A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The r
 
 - **Speech** (`"speech"`) implements [`ISpeechProvider`](../src/tts/mask.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. Voice Lab uses `IVoiceEngine` for synthesis jobs and reference comparisons.
 - **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
-- **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for speech and ends a successful turn with one `TurnCompleted`. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
+- **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for the answer and ends a successful turn with one `TurnCompleted`. A harness with a separate user-facing commentary channel can set `supports_voice_cues = True`. When `request.cue_prompt` is present, emit at most one `VoiceCue` before tools or answer text. Never forward reasoning or tool output as a cue. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
 - **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../src/asr/mask.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. After speaker verification in the console the worker calls `start_verified()` for the initial address or `start_follow_up()` inside the conversation window. Both default to `start()`. Wake-aware plugins can retry a missed name locally in the first case and skip keyword detection in the second. The server enforces the [window and speaker checks](live-voice.md#continue-without-repeating-the-name).
 - **Wake word** (`"wake"`) implements [`IWakeDetector`](../src/asr/mask.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server uses the first registered detector and owns one instance per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser cannot select a detector or assert a match.
 

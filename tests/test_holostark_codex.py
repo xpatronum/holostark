@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from src.harness.codex import CodexHarness
-from src.harness.mask import ScreenReport
+from src.harness.mask import ScreenReport, VoiceCue
 from src.harness.mask import AgentRequest, ApprovalRequired, TextDelta, ToolCompleted, ToolStarted, TurnCompleted
 from src.holostark.board import Workspace
 from src.holostark.errors import ProviderError
@@ -57,6 +57,10 @@ assert cfg["model"] == "test-model"
 assert cfg["config"]["mcp_servers"]["foreign"]["enabled"] is False
 assert "Кратко." in cfg["developerInstructions"] and "Вопрос?" not in cfg["developerInstructions"]
 mode = os.getenv("FAKE_MODE")
+if mode in ("voice", "tools"):
+    assert "VOICE: " in cfg["developerInstructions"] and "ирони" in cfg["developerInstructions"]
+else:
+    assert "VOICE: " not in cfg["developerInstructions"]
 web = "live" if mode == "tools" else "disabled"
 assert cfg["config"]["web_search"] == web and 'web_search="'+web+'"' in sys.argv
 if mode == "python":
@@ -109,9 +113,16 @@ else:
             send(id=992, method="item/tool/call", params={"threadId":"t1", "tool":"read_board",
                  "arguments":{"view":"agents"}})
             assert json.loads(input())["result"]["success"]
+    # Some app-server events carry the phase only on completion or only on start.
+    notify("item/started", item={"id": "early", "type": "agentMessage"})
+    notify("item/agentMessage/delta", itemId="early", delta="unclassified")
+    notify("item/completed", item={"id":"early", "type":"agentMessage", "phase":"commentary", "text":"status"})
     notify("item/started", item={"id": "a", "type": "agentMessage", "phase": "commentary"})
     notify("item/agentMessage/delta", itemId="a", delta="commentary")
     notify("item/reasoning/textDelta", itemId="r", delta="reasoning")
+    notify("item/completed", item={"type":"agentMessage", "id":"a", "text":"tool data"})
+    for i, text in enumerate(["VOICE: Перепись обязательств.", "VOICE: Дубль."]):
+        notify("item/completed", item={"type":"agentMessage", "id":str(i), "phase":"commentary", "text":text})
     notify("item/completed", item={"type": "commandExecution", "text": "tool data"})
     notify("item/started", item={"id": "b", "type": "agentMessage", "phase": "final_answer"})
     notify("item/agentMessage/delta", threadId="other", itemId="b", delta="unrelated")
@@ -152,6 +163,16 @@ async def test_stream(cli, monkeypatch, mode, expected):
     events = [event async for event in CodexHarness().stream(AgentRequest(MESSAGES))]
     assert isinstance(events[-1], TurnCompleted)
     assert events[:-1] == [TextDelta(text) for text in expected]
+    assert_reaped(cli)
+
+
+@pytest.mark.anyio
+async def test_voice_cue_is_one_distinct_event_on_the_same_turn(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "voice")
+    request = AgentRequest(MESSAGES, cue_prompt="Добавь иронии.")
+    events = [event async for event in CodexHarness().stream(request)]
+    assert events[:-1] == [VoiceCue("Перепись обязательств."), TextDelta("Привет"), TextDelta("!")]
+    assert isinstance(events[-1], TurnCompleted)
     assert_reaped(cli)
 
 
@@ -210,7 +231,9 @@ async def test_search_and_read_only_board_events(cli, monkeypatch, mode):
     monkeypatch.setenv("FAKE_MODE", mode)
     board = Board(offline=mode == "outage")
     harness = CodexHarness(web_search="live" if mode == "tools" else "disabled", board=board)
-    events = [event async for event in harness.stream(AgentRequest(MESSAGES))]
+    request = AgentRequest(MESSAGES, cue_prompt="Добавь иронии." if mode == "tools" else None)
+    events = [event async for event in harness.stream(request)]
+    assert not any(isinstance(event, VoiceCue) for event in events)
     assert [event.tool for event in events if isinstance(event, ToolStarted)] == (
         ["web", "board", "board"] if mode == "tools" else ["board"]
     )

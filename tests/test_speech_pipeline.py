@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from src.harness.direct import DirectHarness
-from src.harness.mask import IAgentHarness, TextDelta, ToolStarted, TurnCompleted
+from src.harness.mask import IAgentHarness, TextDelta, ToolStarted, TurnCompleted, VoiceCue
 from src.holostark.config import SpeechSettings
 from src.holostark.conversation import Conversation, Phrases
 
@@ -84,7 +84,8 @@ class CueVoice:
 def test_one_local_cue_precedes_answer_and_never_enters_history(tool, expected):
     async def check():
         out, voice, lookup = Output(), CueVoice(), Lookup(tool)
-        settings = SpeechSettings(web_reply="Сейчас поищу.", waiting_delay=.01, queue_size=1)
+        settings = SpeechSettings(web_reply="Сейчас поищу.", board_reply="Проверю доску.",
+                                  waiting_reply="Секунду.", waiting_delay=.01, queue_size=1)
         chat = Conversation(out, lookup, voice, lambda _: None, speech_settings=settings)
         await chat.ask("Проверь.")
         await asyncio.wait_for(voice.playing.wait(), 1)
@@ -146,13 +147,117 @@ def test_optional_cue_never_blocks_a_ready_answer(mode):
 def test_interrupt_during_audible_cue_closes_both_streams():
     async def check():
         out, voice, lookup = Output(), SlowVoice(True), Lookup()
-        chat = Conversation(out, lookup, voice, lambda _: None)
+        settings = SpeechSettings(web_reply="Ищу.")
+        chat = Conversation(out, lookup, voice, lambda _: None, speech_settings=settings)
         await chat.ask("Проверь.")
         await asyncio.wait_for(voice.waiting.wait(), 1)
         await asyncio.wait_for(chat.cancel(), 1)
         assert voice.closed and lookup.cancelled == 1
         assert out.events == ["turn", "activity", "audio", "pcm", "cancelled"]
         assert not chat.history
+        await chat.close()
+
+    asyncio.run(check())
+
+
+class ContextualLookup(IAgentHarness):
+    supports_voice_cues = True
+
+    def __init__(self, *, cue="Пора пересчитать агентов.", tool="board", wait=False):
+        self.requests = []
+        self.cue = cue
+        self.tool = tool
+        self.wait = wait
+        self.release = asyncio.Event()
+
+    async def stream(self, request):
+        self.requests.append(request)
+        if self.cue is not None:
+            yield VoiceCue(self.cue)
+            yield VoiceCue("Повтор.")
+        if self.tool:
+            yield ToolStarted(self.tool)
+        if self.wait:
+            await self.release.wait()
+        await asyncio.sleep(0)
+        yield TextDelta("Готово.")
+        yield TurnCompleted()
+
+
+@pytest.mark.parametrize("tool", ["web", "board", "python", "agents", None])
+def test_one_request_for_contextual_voice_and_answer(tool):
+    async def check():
+        lookup, voice = ContextualLookup(tool=tool, wait=True), CueVoice()
+        settings = SpeechSettings(model_cues={"joke": 1}, cue_prompts={"joke": "Пошути."},
+                                  waiting_delay=60 if tool else .01)
+        chat = Conversation(Output(), lookup, voice, lambda _: None, speech_settings=settings)
+        await chat.ask("Проверь доску.")
+        await asyncio.wait_for(voice.playing.wait(), 1)
+        assert voice.phrases == [lookup.cue] and not chat.history
+        lookup.release.set()
+        await asyncio.wait_for(chat.task, 1)
+        assert [req.cue_prompt for req in lookup.requests] == ["Пошути."]
+        assert voice.phrases == [lookup.cue, "Готово."]
+        assert [m["content"] for m in chat.history] == ["Проверь доску.", "Готово."]
+        await chat.ask("И ещё раз.")
+        await asyncio.wait_for(chat.task, 1)
+        assert lookup.cue not in str(lookup.requests[-1].messages)
+        assert voice.phrases == [lookup.cue, "Готово.", "Готово."]
+        await chat.reset()
+        voice.playing.clear()
+        lookup.release.clear()
+        await chat.ask("Новая беседа.")
+        await asyncio.wait_for(voice.playing.wait(), 1)
+        assert voice.phrases[-1] == lookup.cue
+        await chat.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("cue", [None, "Что проверить?", "Ищу.\nТекст", "Сайт example.org", "а" * 73,
+                                  "Приватное: 123", "два слова " * 5, "Данные <tool>"])
+def test_ignore_invalid_or_missing_progress_without_falling_back_to_canned_speech(cue):
+    async def check():
+        lookup, voice = ContextualLookup(cue=cue), CueVoice()
+        settings = SpeechSettings(model_cues={"detail": 1}, board_reply="Заглушка.")
+        chat = Conversation(Output(), lookup, voice, lambda _: None, speech_settings=settings)
+        await chat.ask("Проверь.")
+        await chat.task
+        assert lookup.requests[0].cue_prompt == settings.cue_prompts.detail
+        assert voice.phrases == ["Готово."]
+        await chat.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("mode", ["fast", "off", "silent", "local", "unsupported"])
+def test_contextual_cue_boundaries(mode):
+    async def check():
+        lookup, voice = ContextualLookup(tool=None if mode == "fast" else "board"), CueVoice()
+        lookup.supports_voice_cues = mode != "unsupported"
+        weights = {"silence": 1} if mode == "silent" else {"neutral": 1}
+        settings = SpeechSettings(model_cues=None if mode == "local" else weights, board_reply="Доска.")
+        chat = Conversation(Output(), lookup, None if mode == "off" else voice, lambda _: None,
+                            speech_settings=settings)
+        await chat.ask("Вопрос.")
+        await chat.task
+        assert lookup.requests[0].cue_prompt == (settings.cue_prompts.neutral if mode == "fast" else None)
+        expected = ["Доска."] if mode in ("local", "unsupported") else []
+        assert voice.phrases == (expected + ["Готово."] if mode != "off" else [])
+        await chat.close()
+
+    asyncio.run(check())
+
+
+def test_interruption_closes_contextual_cue():
+    async def check():
+        lookup, voice, output = ContextualLookup(wait=True), SlowVoice(True), Output()
+        settings = SpeechSettings(model_cues={"joke": 1})
+        chat = Conversation(output, lookup, voice, lambda _: None, speech_settings=settings)
+        await chat.ask("Проверь.")
+        await asyncio.wait_for(voice.waiting.wait(), 1)
+        await asyncio.wait_for(chat.cancel(), 1)
+        assert voice.closed and not chat.history and output.events[-1] == "cancelled"
         await chat.close()
 
     asyncio.run(check())

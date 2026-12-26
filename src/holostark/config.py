@@ -141,19 +141,51 @@ class Anthropic(Model):
     type: Literal["anthropic"]
 
 
+CuePrompt = Annotated[str, Field(max_length=300)]
+CueStyle = Literal["silence", "neutral", "detail", "joke"]
+CueWeight = Annotated[int, Field(ge=0, le=100)]
+
+
+class CuePrompts(Settings):
+    neutral: CuePrompt = "Коротко отреагируй на тему запроса, без шаблонных фраз."
+    detail: CuePrompt = "Назови одну конкретную деталь запроса, которую стоит проверить."
+    joke: CuePrompt = "Добавь лёгкую сухую иронию по теме, без насмешек над пользователем."
+
+
 class SpeechSettings(Settings):
     wake_reply: str = Field(default="Слушаю, сэр.", max_length=100)
     repeat_wake_reply: str = Field(default="Слушаю.", max_length=100)
-    web_reply: str | None = Field(default="Секунду, поищу.", max_length=100)
-    board_reply: str | None = Field(default="Проверю доску.", max_length=100)
-    waiting_reply: str | None = Field(default="Секунду.", max_length=100)
-    waiting_delay: float = Field(default=3, gt=0, le=60)
+    model_cues: dict[CueStyle, CueWeight] | None = Field(
+        default_factory=lambda: {"silence": 40, "neutral": 15, "detail": 20, "joke": 25}
+    )
+    cue_prompts: CuePrompts = Field(default_factory=CuePrompts)
+    web_reply: str | None = Field(default=None, max_length=100)
+    board_reply: str | None = Field(default=None, max_length=100)
+    waiting_reply: str | None = Field(default=None, max_length=100)
+    waiting_delay: float = Field(default=4.5, gt=0, le=60)
     preload_cues: bool = True
     cue_timeout: float = Field(default=2, gt=0, le=10)
     queue_size: int = Field(default=24, ge=1, le=128)
     first_timeout: float = Field(default=30, gt=0, le=150)
     chunk_timeout: float = Field(default=10, gt=0, le=90)
     drain_timeout: float = Field(default=120, gt=0, le=600)
+
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_local_cues(cls, data):
+        # Older configs can explicitly disable an individual cue with null.
+        if isinstance(data, dict) and "model_cues" not in data and data.keys() & {
+            "web_reply", "board_reply", "waiting_reply"
+        }:
+            return {**data, "model_cues": None}
+        return data
+
+    @field_validator("model_cues")
+    @classmethod
+    def check_model_weights(cls, weights):
+        if weights is not None and not any(weights.values()):
+            raise ValueError("give at least one voice style or silence a positive weight")
+        return weights
 
 
 ControlId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}$")]

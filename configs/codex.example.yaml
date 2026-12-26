@@ -3,12 +3,11 @@ history_turns: 6
 speech:
   wake_reply: "Слушаю, сэр."
   repeat_wake_reply: "Слушаю."
-  # Set an individual cue to null to disable it.
-  web_reply: "Секунду, поищу."
-  board_reply: "Проверю доску."
-  waiting_reply: "Секунду."
-  waiting_delay: 3
-  preload_cues: true  # Local Drama 3 only
+  # Relative weights for a short introduction on the same Codex turn.
+  # Set model_cues to null to skip introductions.
+  model_cues: {silence: 40, neutral: 15, detail: 20, joke: 25}
+  waiting_delay: 4.5
+  preload_cues: true  # Warm local Drama 3 with wake acknowledgements
   cue_timeout: 2
   queue_size: 24
   first_timeout: 30

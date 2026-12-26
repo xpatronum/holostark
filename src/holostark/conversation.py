@@ -8,12 +8,12 @@ import logging
 
 from src.harness.mask import (
     AgentRequest, ApprovalRequired, IAgentHarness, StopStatus, SubagentStarted, TextDelta,
-    ToolCompleted, ToolStarted, TurnCompleted,
+    ToolCompleted, ToolStarted, TurnCompleted, VoiceCue,
     ScreenCard, ScreenReport,
 )
 from src.tts.mask import ISpeechProvider
 from .config import SpeechSettings
-from .speech import Phrases as Phrases, SpeechPipeline
+from .speech import Phrases as Phrases, SpeechPipeline, VoiceCues
 from .errors import ProviderError
 from .mask import IDisplay, IEventSink, IOutput
 
@@ -24,7 +24,7 @@ SYSTEM = (
     "собеседника, по умолчанию по-русски. Начинай с короткой законченной фразы. "
     "Обычно достаточно одного-трёх предложений. Пиши для произнесения вслух. "
     "Не используй разметку и служебные теги. Не выдумывай результаты действий. "
-    "Обращение «сэр» и сообщения о ходе работы произносит сама консоль. "
+    "Обращение «сэр» произносит сама консоль. "
     "В ответе обойдись без обращений, обещаний поискать и комментариев о прерывании. "
     "Сразу отвечай на последний вопрос."
 )
@@ -81,6 +81,7 @@ class Conversation:
         self.socket, self.harness, self.speech = socket, harness, speech
         self.window = DialogueWindow(follow_up_seconds)
         self._speech_settings = speech_settings or SpeechSettings()
+        self._cues = VoiceCues()
         self._opened = False
         self._pipeline: SpeechPipeline | None = None
         self.history = deque(maxlen=history_turns * 2)
@@ -125,6 +126,7 @@ class Conversation:
             await self._cancel(True)
             self.history.clear()
             self.harness.reset()
+            self._cues = VoiceCues()
             self._opened = False
 
     async def close(self):
@@ -173,8 +175,7 @@ class Conversation:
         if acknowledge:
             yield settings.wake_reply if first else settings.repeat_wake_reply
             return
-        if voice:
-            voice.wait_for_answer()
+        cue_prompt = voice.wait_for_answer(supports_voice_cues=self.harness.supports_voice_cues) if voice else None
         instructions = SYSTEM
         if self.display and await self.display.begin(user["content"]):
             instructions += (
@@ -182,7 +183,7 @@ class Conversation:
                 "Если нужно, раздели его на строки. Не проси открыть окно. Для показа не нужны дополнительные действия."
             )
         messages = [{"role": "system", "content": instructions}, *self.history, user]
-        request = AgentRequest([m.copy() for m in messages])
+        request = AgentRequest([m.copy() for m in messages], cue_prompt=cue_prompt)
         completed = False
         try:
             async with aclosing(self.harness.stream(request)) as stream:
@@ -191,6 +192,9 @@ class Conversation:
                         raise ProviderError("Провайдер прислал данные после завершения ответа.")
                     if isinstance(event, TurnCompleted):
                         completed = True
+                    elif isinstance(event, VoiceCue):
+                        if voice:
+                            voice.model_cue(event.text)
                     elif isinstance(event, TextDelta):
                         if event.text:
                             yield event.text
@@ -203,8 +207,8 @@ class Conversation:
                         activity = {"type": "activity", "stage": stage}
                         if isinstance(event, ToolStarted) and event.tool in ("web", "board", "python", "agents"):
                             activity["tool"] = event.tool
-                            if voice and event.tool in ("web", "board"):
-                                voice.cue(settings.web_reply if event.tool == "web" else settings.board_reply)
+                            if voice:
+                                voice.tool_started(event.tool)
                         if isinstance(event, SubagentStarted) and event.run:
                             activity.update(run=event.run, title=event.title)
                         await self.socket.send_json(activity)
@@ -228,7 +232,8 @@ class Conversation:
         parts = []
         self.milestone("inspect")
         voice = self._pipeline = (
-            SpeechPipeline(self.socket, self.speech, self._speech_settings, start) if self.speech else None
+            SpeechPipeline(self.socket, self.speech, self._speech_settings, start, self._cues)
+            if self.speech else None
         )
         try:
             async with asyncio.timeout(150):

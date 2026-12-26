@@ -1,4 +1,4 @@
-"""Typed events for a single turn. Only TextDelta is eligible for speech."""
+"""Typed events for a single turn. Only TextDelta contributes to the answer."""
 import abc
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -11,6 +11,7 @@ class AgentRequest:
     """A fresh snapshot with system instructions, completed exchanges and the new query."""
 
     messages: list[dict[str, str]]
+    cue_prompt: str | None = None
 
 
 class AgentEvent:
@@ -19,6 +20,13 @@ class AgentEvent:
 
 @dataclass(frozen=True)
 class TextDelta(AgentEvent):
+    text: str
+
+
+@dataclass(frozen=True)
+class VoiceCue(AgentEvent):
+    """One optional, user-facing spoken line outside the answer and history."""
+
     text: str
 
 
@@ -83,6 +91,8 @@ class StopStatus(StrEnum):
 
 class IAgentHarness(abc.ABC):
     """One harness per connection. Release per-turn resources when the stream closes."""
+
+    supports_voice_cues: ClassVar[bool] = False
 
     @abc.abstractmethod
     def stream(self, request: AgentRequest) -> AsyncIterator[AgentEvent]:

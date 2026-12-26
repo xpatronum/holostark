@@ -84,6 +84,16 @@ def test_console_speech_lifetime(local, monkeypatch, mode):
         close.assert_not_called()
 
 
+def test_model_cues_warm_only_fixed_wake_acknowledgements():
+    registry = Mock()
+    registry.default_speech.return_value = "drama3"
+    provider = Mock(spec=ISpeechProvider)
+    registry.create.return_value = provider
+    settings = SpeechSettings(wake_reply="Ready.", repeat_wake_reply="Listening.")
+    asyncio.run(_prepare_cues(registry, settings))
+    provider.prepare.assert_awaited_once_with(("Ready.", "Listening."))
+
+
 @pytest.mark.parametrize("speech,enabled", [("off", True), ("drama3", False), ("drama3", True)])
 def test_preload_only_for_available_speech(speech, enabled):
     registry = Mock()
