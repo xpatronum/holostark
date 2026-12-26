@@ -1,4 +1,5 @@
 """Exercise the actual console and harness factories with offline endpoints."""
+import asyncio
 import json
 import re
 from contextlib import contextmanager
@@ -234,3 +235,78 @@ def test_failing_activity_sink_keeps_reply_private_and_complete(monkeypatch, cap
         events = turn(ws, "start")
         assert events[-1] == {"type": "done"}
         assert "private information" not in str(events) + caplog.text
+
+
+@pytest.mark.parametrize("protocol", ["openai_compatible", "anthropic"])
+def test_secondary_model_receives_only_current_request(monkeypatch, tmp_path, protocol):
+    path = tmp_path / "voice.yaml"
+    path.write_text(f"""speech:
+  model_cues: {{detail: 1}}
+  cue_provider:
+    mode: parallel
+    llm:
+      type: {protocol}
+      base_url: http://cue.invalid/v1
+      model: cue-model
+      api_key: ${{CUE_KEY}}
+      max_tokens: 40
+""")
+    monkeypatch.setenv("HOLOSTARK_CONFIG", str(path))
+    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+    monkeypatch.setenv("CUE_KEY", "cue-secret")
+    spoken, queries, prompts = [], [], []
+
+    async def serve(self, request):
+        body = json.loads(request.content)
+        queries.append([m["content"] for m in body["messages"] if m["role"] == "user"])
+        assert "previous" not in str(body) and "answer" not in str(body)
+        assert body["model"] == "cue-model" and body["max_tokens"] == 40
+        if protocol == "openai_compatible":
+            assert request.url.path == "/v1/chat/completions"
+            assert request.headers["authorization"] == "Bearer cue-secret"
+            data = 'data: {"choices":[{"delta":{"content":"VOICE: Checking totals."}}]}\n\ndata: [DONE]\n\n'
+        else:
+            assert request.url.path == "/v1/messages"
+            assert request.headers["x-api-key"] == "cue-secret"
+            data = ('data: {"type":"content_block_delta","delta":{"type":"text_delta",'
+                    '"text":"VOICE: Checking totals."}}\n\ndata: {"type":"message_stop"}\n\n')
+        return httpx.Response(200, text=data)
+
+    played = asyncio.Event()
+
+    class Agent(IAgentHarness):
+        supports_voice_cues = True
+
+        async def stream(self, request):
+            prompts.append(request.cue_prompt)
+            if request.messages[-1]["content"] == "current":
+                yield ToolStarted("board")
+                await asyncio.wait_for(played.wait(), 2)
+            yield TextDelta("answer.")
+            yield TurnCompleted()
+
+    class Voice(ISpeechProvider):
+        sample_rate = 16000
+
+        async def stream(self, text):
+            spoken.append(text)
+            yield b"\x00\x01"
+            played.set()
+
+    registry = Registry()
+    registry.add("harness", "test", "Main", Agent)
+    registry.add("speech", "test", "Speech", Voice)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", serve)
+    with TestClient(create_app(native=False, providers=registry), base_url=BASE) as client:
+        status = client.get("/api/status").text
+        assert all(value not in status for value in ("cue.invalid", "cue-model", "cue-secret"))
+        with connection(client, "test") as ws:
+            turn(ws, "previous")
+            ws.send_json(dict(type="provider", kind="speech", key="test"))
+            assert ws.receive_json()["type"] == "provider"
+            events = turn(ws, "current")
+            assert "Checking totals." not in str(events)
+            assert [e.get("cue", False) for e in events if e["type"] == "audio"] == [True, False]
+    assert queries == [["current"]]
+    assert prompts == [None, None]
+    assert spoken == ["Checking totals.", "answer."]

@@ -2,12 +2,12 @@
 import asyncio
 from contextlib import aclosing
 import logging
-import random
 import re
 import time
 
 from src.tts.mask import ISpeechProvider
 from .config import SpeechSettings
+from .cues import CuePlan, VoiceCues
 from .errors import ProviderError
 from .mask import IOutput
 
@@ -56,27 +56,6 @@ class Phrases:
                 yield phrase
 
 
-class VoiceCues:
-    """Choose a style per turn and remember only the last audible cue in this dialogue."""
-
-    def __init__(self):
-        self.last: str | None = None
-
-    def prompt(self, settings: SpeechSettings) -> str | None:
-        weights = settings.model_cues
-        if not weights:
-            return None
-        style = random.choices(list(weights), weights=list(weights.values()))[0]
-        return None if style == "silence" else getattr(settings.cue_prompts, style)
-
-    def accepts(self, text: str) -> bool:
-        # A plain spoken line only. Reject links, markup, numbers and multi-line content.
-        return (isinstance(text, str) and 1 <= len(text) <= 72 and text[0].isalpha()
-                and len(text.split()) <= 7 and text != self.last
-                and all(c.isalpha() or c in " ,.!…—-’'" for c in text)
-                and not re.search(r"\w\.\w", text))
-
-
 class SpeechPipeline:
     """The producer never waits for synthesis. Stop the voice if it falls behind."""
 
@@ -87,8 +66,10 @@ class SpeechPipeline:
         self.settings = settings
         self.start = start
         self._cues = cues
-        self._contextual = False
-        self._expect_cue = False
+        self._plan = CuePlan()
+        self._generation: asyncio.Task | None = None
+        self._tool_started = False
+        self._received = False
         self._pending: str | None = None
         self.phrases = Phrases()
         # One reserved slot for the terminator, even if the phrase budget is used up.
@@ -100,22 +81,39 @@ class SpeechPipeline:
         self._cue_audible = False
         self.worker = asyncio.create_task(self._play())
 
-    def wait_for_answer(self, *, supports_voice_cues: bool) -> str | None:
-        self._contextual = supports_voice_cues and self.settings.model_cues is not None
-        if self._contextual:
-            prompt = self._cues.prompt(self.settings)
-            self._expect_cue = prompt is not None
-            return prompt
-        if self.settings.waiting_reply:
+    def wait_for_answer(self, query: str) -> str | None:
+        try:
+            self._plan = self._cues.plan(query)
+        except Exception as exc:
+            log.debug("Voice cue provider unavailable (%s)", type(exc).__name__)
+            return None
+        if self._plan.generate:
+            self._generation = asyncio.create_task(self._generate_cue(self._plan.generate))
+        elif self._plan.use_fixed and self.settings.waiting_reply:
             self._schedule(self.settings.waiting_reply)
-        return None
+        return self._plan.prompt
+
+    async def _generate_cue(self, generate):
+        try:
+            text = await generate()
+            if text and not self._answering:
+                self._accept(text)
+        except Exception as exc:
+            # Missing or slow optional models must never fail the main turn.
+            log.debug("Voice introduction unavailable (%s)", type(exc).__name__)
 
     def model_cue(self, text: str):
-        if not self._expect_cue or self._answering:
+        if self._plan.prompt and not self._answering and not self._tool_started and not self._received:
+            self._received = True
+            self._accept(text)
+
+    def _accept(self, text: str):
+        if not self._cues.accepts(text):
             return
-        self._expect_cue = False
-        if self._cues.accepts(text):
-            self._pending = text
+        self._pending = text
+        if self._tool_started:
+            self._cue_once(text)
+        else:
             self._schedule(text)
 
     def _schedule(self, text: str):
@@ -123,8 +121,8 @@ class SpeechPipeline:
         self._timer = asyncio.get_running_loop().call_later(delay, self._cue_once, text)
 
     def tool_started(self, tool: str):
-        self._expect_cue = False
-        if self._contextual:
+        self._tool_started = True
+        if not self._plan.use_fixed:
             self._cue_once(self._pending)
         elif tool in ("web", "board"):
             self._cue_once(self.settings.web_reply if tool == "web" else self.settings.board_reply)
@@ -144,16 +142,22 @@ class SpeechPipeline:
             # An optional cue must not disable synthesis of the actual answer.
             log.debug("Speech cue unavailable (%s)", type(exc).__name__)
 
-    def cancel(self):
+    def _stop_waiting(self):
         if self._timer:
             self._timer.cancel()
+        if self._generation and not self._generation.done() and not self._generation.cancelling():
+            self._generation.cancel()
+
+    def cancel(self):
+        self._answering = True
+        self._stop_waiting()
         for task in (self.worker, self._cue):
             if task and not task.done() and not task.cancelling():
                 task.cancel()
 
     async def close(self):
         self.cancel()
-        await asyncio.gather(*(t for t in (self.worker, self._cue) if t), return_exceptions=True)
+        await asyncio.gather(*(t for t in (self.worker, self._cue, self._generation) if t), return_exceptions=True)
 
     async def _fail(self, message: str):
         if not self.failed:
@@ -165,8 +169,7 @@ class SpeechPipeline:
             return
         if not self._answering and (delta.strip() or final):
             self._answering = True
-            if self._timer:
-                self._timer.cancel()
+            self._stop_waiting()
             if self._cue and not self._cue_audible:
                 self._cue.cancel()
         for phrase in self.phrases.push(delta, final):
