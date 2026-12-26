@@ -71,7 +71,7 @@ class Registry(IRegistry):
         return provider
 
 
-def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardReader | None) -> None:
+def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardReader | None, workers=None) -> None:
     from src.harness.codex import CodexHarness
     from src.harness.hermes import HermesHarness
     from src.llm.anthropic import AnthropicProvider
@@ -83,7 +83,7 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
 
         runner = DockerPython(harness.python.timeout) if harness.python else None
         factory = partial(CodexHarness, model=harness.model, effort=harness.effort,
-                          web_search=harness.web_search, board=board, python=runner)
+                          web_search=harness.web_search, board=board, python=runner, workers=workers)
         registry.add("harness", "codex", "Codex CLI", factory)
         return
     endpoint = harness if isinstance(harness, Hermes) else config.llm
@@ -100,7 +100,7 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
         registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(provider(**options)))
 
 
-def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None) -> Registry:
+def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None, workers=None) -> Registry:
     """Composition root. Factories run only when the user selects a provider."""
     from src.asr.live_gigaam import GigaAM
     from src.asr.wakeword import AudioCppWakeDetector
@@ -110,7 +110,7 @@ def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader |
     config = config or load_config()
     if board is None and isinstance(config.board, BoardSettings):
         board = HoloStarReader(config.board.port, socket=config.board.socket)
-    _register_harness(registry, config, board)
+    _register_harness(registry, config, board, workers)
     # Separate clients share only pre-rendered cues within this console process.
     registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", partial(Drama3Provider, clips={}))
     registry.add("asr", "gigaam", "GigaAM v4", GigaAM)

@@ -5,6 +5,18 @@ const date = new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",hour:"
 const metrics = {found:"Найдено",checked:"Проверено",sent:"Отправлено",pending:"Ждут решения",
   uncertain:"Без подтверждения",replies:"Ответов",completed:"Завершено"};
 
+const discoveryLabels = {
+  pages:"Страниц", discovered:"В выдаче", duplicates:"Повторов", excluded:"Исключено",
+  recent:"Уже проверено", from_queue:"Из очереди", reviewed:"Оценено", eligible:"Подходят",
+  remaining:"Ещё не проверено", queued:"В очереди"
+};
+
+export function discoverySummary(counts) {
+  return Object.entries(discoveryLabels)
+    .filter(([key])=>Number.isSafeInteger(counts[key]) && counts[key]>=0)
+    .map(([key,label])=>label+" "+counts[key]).join(" · ");
+}
+
 function node(tag,value="") {
   const part = document.createElement(tag);
   part.textContent = value;
@@ -48,6 +60,7 @@ function execution(item,agents,badge) {
   const info = [item.mode,Math.max(0,Math.round((item.updated_ms-item.started_ms)/1000))+" с"];
   if (item.tool_calls!=null) info.push("Вызовов инструментов "+item.tool_calls);
   part.append(node("small",info.join(" · ")));
+  if (item.discovery) part.append(node("p",discoverySummary(item.discovery)));
   if (item.outcomes) {
     const rows = Object.entries(item.outcomes).map(([key,value])=>
       (metrics[key] || key)+" "+(Array.isArray(value) ? value.length : value));

@@ -1,0 +1,21 @@
+# See docs/agents.md. Start holostark-workspace before the console.
+harness:
+  type: codex
+  web_search: live
+
+board:
+  type: workspace
+  interactive: true
+  backlog: true
+
+delegation:
+  run: jarvis
+  limit: 3
+  timeout: 120
+  codex:
+    type: codex
+    web_search: live
+  # hermes:
+  #   type: hermes
+  #   base_url: http://127.0.0.1:8642/v1
+  #   api_key: "${HERMES_API_KEY}"

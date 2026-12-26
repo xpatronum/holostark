@@ -1,4 +1,4 @@
-"""Native HoloStar persistence, with a shared RethinkDB changefeed per console."""
+"""Native HoloStark persistence, with a shared RethinkDB changefeed per console."""
 import asyncio
 from contextlib import asynccontextmanager
 import logging
@@ -88,7 +88,7 @@ class RethinkWorkspace:
                         await asyncio.gather(*readers, return_exceptions=True)
             except _DB_ERRORS as exc:
                 if delay == 1:
-                    log.warning("HoloStar database unavailable (%s), reconnecting", type(exc).__name__)
+                    log.warning("HoloStark database unavailable (%s), reconnecting", type(exc).__name__)
                 await asyncio.sleep(delay)
                 delay = min(10, delay * 2)
 

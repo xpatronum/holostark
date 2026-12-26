@@ -1,6 +1,8 @@
-# HoloStar workspace
+# HoloStark workspace
 
 The console opens on **Ассистент**. Select **Экран** (`/#board`) or say “Джарвис, открой доску”. The same microphone, stop button and conversation work in both views. Older `/#workspace` bookmarks still open the screen.
+
+For the bundled workspace, start with [agents and channels](agents.md). The [direct RethinkDB adapter](#local-rethinkdb) below is a separate storage option.
 
 ## Voice and charts
 
@@ -32,14 +34,14 @@ Choose **На экран** under either reply to open its chart and answer in **
 
 Both spoken and typed requests can invoke the [Python runner](../src/holostark/python_canvas.py). Each calculation starts a disposable, non-root container with a read-only root filesystem, a 32 MiB temporary directory, no host mounts or external network, one CPU and 512 MiB of memory. Use a trusted local Docker engine and image. The timeout is 2–60 seconds. The console admits one calculation at a time. There is no fallback to Python on the host. The separate Codex web search setting controls lookup of external data.
 
-The worker provides NumPy, pandas, SciPy and Plotly. The model receives printed results and short error messages. Only the validated series, titles, highlights and annotations reach Plotly. A script can assign a line, scatter, bar or pie chart to `fig` and reuse the last chart as `previous`. Limits are 12 series, 5,000 points per series and 256 KiB per result. **Новый диалог** and disconnection clear chart context. The assistant has no tool for controlling agents.
+The worker provides NumPy, pandas, SciPy and Plotly. The model receives printed results and short error messages. Only the validated series, titles, highlights and annotations reach Plotly. A script can assign a line, scatter, bar or pie chart to `fig` and reuse the last chart as `previous`. Limits are 12 series, 5,000 points per series and 256 KiB per result. **Новый диалог** and disconnection clear chart context. The Python runner has no access to agent controls.
 
 ## Manual agent controls
 
 The project screen shows reports from all agents. Add an entry to `agent_controls` for each worker you want to control from **Экран → Проекты → Все агенты**. The same controls appear in the selected channel and in the matching agent details. Match `run` to the channel and `agent` to the worker's technical ID. The `name` field is the button label. Cards without an ID remain read-only.
 
 ```yaml
-board: {type: holostar, port: 8787}
+board: {type: workspace, interactive: true}
 agent_controls:
   qa:
     type: process
@@ -63,7 +65,7 @@ agent_controls:
 ```
 
 * **Запустить / Стоп** runs the fixed argument list from the trusted local configuration as your OS user. This is separate from the Python container. Use a trusted foreground worker that stays attached until completion. HoloStark passes `RUN` and `AGENT_ID`, rejects duplicate starts and stops its own workers on shutdown. The browser can only choose a configured control and action. No command or argument comes from board text, voice or the model.
-* **Пауза / Возобновить** requires a compatible HoloStar scheduler. Replace the example identifiers with your service values. The adapter reads `GET /api/board?run=...` and the configured state field, checks the connected agent ID and sends only `run`, `agent` and `action` to the configured local `POST /api/<endpoint>`. A scheduler may finish a running pass before reporting `paused`. Resuming allows the next scheduled run. Closing HoloStark leaves the external scheduler alone.
+* **Пауза / Возобновить** requires a compatible scheduler extension. Replace the example identifiers with your service values. The adapter reads `GET /api/board?run=...` and the configured state field, checks the connected agent ID and sends only `run`, `agent` and `action` to the configured local `POST /api/<endpoint>`. A scheduler may finish a running pass before reporting `paused`. Resuming allows the next scheduled run. Closing HoloStark leaves the external scheduler alone.
 
 Only configured workers have buttons. A status report or a database row grants no control. Manual actions require the page token and the local browser origin. A worker's last reported task status can differ from its current process or scheduler state.
 
@@ -83,6 +85,8 @@ For a compatible local service, assign each inbox a unique endpoint ending in `-
 The configured `channels` map supplies destination labels. Use `sender_field` and `subject_field` for alternate source keys. An optional numeric `reference_field` and trusted HTTPS `link_prefix` generate a reference link. Keep question IDs immutable and unique. The console posts only `id` and `answer` (up to 2,000 characters) and expects HTTP 202 with `{"status":"queued"}`. The worker must atomically reject duplicate or obsolete answers, check the recipient and recheck the current question before delivery. Other statuses are `sending`, `sent`, `stale`, `uncertain` and `unavailable`. Review uncertain results directly. The console never retries a write.
 
 ## Local RethinkDB
+
+Use this direct adapter for a standalone board without the agent API. For delegated work or external Codex hooks use [the workspace API](agents.md) instead. Keep the two schemas in separate databases.
 
 From a source checkout with Docker Compose and uv, run
 
@@ -114,6 +118,8 @@ Use **+ Задача** to add a task and click a card under **Задачи** to 
 The map shows status reports from connected agents. A launch reported by a harness during a conversation is shown separately under **Экран → Аналитика**. A launch alone gives no channel ID or durable agent state.
 
 ## Agent access
+
+This HTTP example is for the direct adapter. For `type: workspace`, use the [agent CLI](agents.md#connect-another-agent).
 
 Use **Скопировать RUN** in a channel. A trusted local integration can publish a status and read messages using the same loopback API. Run this example from the project environment after setting `RUN` to the copied value.
 

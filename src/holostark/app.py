@@ -102,7 +102,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         app.state.backlog = backlog
         if board and display_factory is HoloStar:
             app.state.display_factory = BacklogScreen if backlog else WorkspaceScreen
-        app.state.providers = providers or build_registry(config, board=board)
+        app.state.providers = providers or build_registry(config, board=board, workers=app.state.controls.workers)
         # Only server configuration can choose the detector. Create it on the mic worker.
         app.state.wake_factory = (partial(app.state.providers.create, "wake")
                                   if app.state.providers.describe().get("wake") else None)
@@ -234,7 +234,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     board=app.state.board is not None,
                     native_workspace=app.state.workspace is not None,
                     collaboration=app.state.collaboration is not None,
-                    agent_controls=bool(app.state.controls.targets),
+                    agent_controls=bool(app.state.controls.targets or app.state.controls.workers),
                     backlog=app.state.backlog is not None,
                     shortcuts=app.state.display_factory.shortcuts if app.state.display_factory else {},
                     reply=(OUTPUT / "response.wav").is_file())

@@ -48,7 +48,11 @@ class Speech(ISpeechProvider):
 
 
 @pytest.fixture
-def runtime(monkeypatch):
+def runtime(monkeypatch, tmp_path):
+    # Local workspace shortcuts must not change the default display in this fixture.
+    config = tmp_path / "display.yaml"
+    config.write_text("{}")
+    monkeypatch.setenv("HOLOSTARK_CONFIG", str(config))
     monkeypatch.setenv("HOLOSTARK_MIC", "off")
     registry, agent, speech = Registry(), Assistant(), Speech()
     registry.add("harness", "test", "Test", lambda: agent)

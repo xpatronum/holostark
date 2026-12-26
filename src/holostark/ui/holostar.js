@@ -117,7 +117,16 @@ export class ProjectBoard {
     if (collaboration) this.feed.onIdle = () => {
       if (this.tab === "messages" && this.run) this.messages();
     };
-    if (controls) this.controls = new AgentControls($,this.feed);
+    if (controls) {
+      this.controls = new AgentControls($,this.feed);
+      this.controls.followup = item => this.delegate(item);
+      this.feed.request("/delegations",null,AbortSignal.timeout(6000)).then(config=>{
+        if (!config.providers?.length) return;
+        this.delegation = config;
+        $("newAgent").hidden = false;
+        $("newAgent").onclick = () => this.delegate();
+      }).catch(()=>{ $("newAgent").hidden = true; });
+    }
     this.map = new Orbit($,agent => this.details(agent));
     this.key = native ? "holostar.native.favorites" : "holostar.favorites";
     try { this.favorites = new Set(JSON.parse(localStorage.getItem(this.key) || "[]")); } catch {}
@@ -437,6 +446,30 @@ export class ProjectBoard {
     group.append(input);
     this.$("fields").append(group);
     return input;
+  }
+
+  delegate(item) {
+    let title, provider;
+    const fields = this.modal(item ? "Продолжить работу" : "Новое поручение", async () => {
+      const text = body.value.trim();
+      if (!text || (!item && !title.value.trim())) throw Error("Заполните поля поручения.");
+      const path = item ? "/controls/"+encodeURIComponent(item.id)+"/message" : "/delegations";
+      const data = item ? {message:text} : {title:title.value.trim(),provider:provider.value,task:text};
+      const created = await this.feed.request(path,data,AbortSignal.timeout(15000));
+      this.controls.refresh();
+      return created.run;
+    },item?"Отправить":"Запустить");
+    if (item) fields.append(el("strong",item.name));
+    else {
+      title = this.field("Название работы","input",80);
+      title.required = true;
+      provider = this.field("Исполнитель","select");
+      for (const id of this.delegation.providers) provider.append(new Option(id==="codex"?"Codex":"Hermes",id));
+    }
+    const body = this.field(item?"Сообщение агенту":"Задание","textarea",4000);
+    body.required = true;
+    fields.append(el("small","Отчёт будет доступен в канале "+(item?.run || this.delegation.run)+"."));
+    (title || body).focus();
   }
 
   create(kind, project) {

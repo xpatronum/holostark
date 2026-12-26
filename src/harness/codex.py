@@ -13,8 +13,9 @@ from pydantic import ValidationError
 from src.holostark.analytics import BoardAnalytics
 from src.holostark.board import BoardQuery, IBoardReader
 from src.holostark.errors import ProviderError
+from src.holostark.delegation import DelegationTool
 from src.holostark.python_canvas import AnalysisRequest, Figure, IPythonRunner
-from .mask import (AgentEvent, AgentRequest, ApprovalRequired, IAgentHarness, ScreenReport, TextDelta,
+from .mask import (AgentEvent, AgentRequest, ApprovalRequired, IAgentHarness, ScreenReport, SubagentStarted, TextDelta,
                    ToolCompleted, ToolStarted, TurnCompleted)
 
 
@@ -35,7 +36,7 @@ class _BoardTool:
     spec = {
         "type": "function", "name": "read_board",
         "description": (
-            "Read HoloStar (RethinkDB) counts with overview. Use projects for names and IDs, tasks or agents for details. "
+            "Read HoloStark (RethinkDB) counts with overview. Use projects for names and IDs, tasks or agents for details. "
             "For details filter by project ID or leave empty for all. States include queued, working, "
             "blocked, stopped and done. Omit state or use an empty string for all. Offset starts at 0."
         ),
@@ -63,7 +64,7 @@ class _BoardTool:
         except ValidationError:
             text = "Неверный фильтр доски."
         except ProviderError:
-            text = "Доска HoloStar недоступна. Сообщи об этом пользователю."
+            text = "Доска HoloStark недоступна. Сообщи об этом пользователю."
         return {"success": success, "contentItems": [{"type": "inputText", "text": text}]}, report
 
 
@@ -126,10 +127,13 @@ class _PythonTool:
 
 
 class _Rpc:
-    def __init__(self, process, timeout, web_search, board, python=None):
+    def __init__(self, process, timeout, web_search, board, python=None, delegates=None):
         self.process = process
         self.web_search = web_search
         self.tools = {}
+        if delegates:
+            delegates.started = 0
+            self.tools["manage_agents"] = delegates
         if board:
             self.tools["read_board"] = _BoardTool(board)
         if python:
@@ -191,13 +195,15 @@ class _Rpc:
             )
         if "read_board" in self.tools:
             instructions.append(
-                "Вопросы о нашей доске HoloStar, проектах, агентах и задачах проверяй через read_board. "
+                "Вопросы о нашей доске HoloStark, проектах, агентах и задачах проверяй через read_board. "
                 "Доска доступна только для чтения. Не ищи сведения о ней в интернете. "
                 "Для статуса, статистики и графиков сначала используй overview по нужному проекту "
                 "или по всем проектам. Для агентов укажи metric=agents. Для имени проекта найди ID через projects. "
                 "Консоль сама покажет "
                 "графики рядом с проектами. Назови главные цифры вслух, различай статусы задач и агентов."
             )
+        if "manage_agents" in self.tools:
+            instructions.append(self.tools["manage_agents"].instructions())
         if "run_python" in self.tools:
             instructions.append(self.tools["run_python"].instructions())
         tools = {"dynamicTools": [tool.spec for tool in self.tools.values()]} if self.tools else {}
@@ -229,11 +235,13 @@ class _Rpc:
                 name = params.get("tool")
                 if not isinstance(name, str) or name not in self.tools or params.get("namespace") is not None:
                     raise ProviderError("Неизвестный инструмент Codex.")
-                yield ToolStarted("python" if name == "run_python" else "board")
+                yield ToolStarted({"run_python": "python", "manage_agents": "agents"}.get(name, "board"))
                 async with asyncio.timeout_at(self.deadline):
                     result, report = await self.tools[name].run(params)
                 await self._write({"id": event["id"], "result": result})
-                if report:
+                if report and name == "manage_agents":
+                    yield SubagentStarted(report["run"], report["name"])
+                elif report:
                     yield report
                 yield ToolCompleted()
                 continue
@@ -285,12 +293,13 @@ class CodexHarness(IAgentHarness):
 
     def __init__(self, *, model: str | None = None, effort: str | None = None, timeout: float = 90,
                  web_search: str = "disabled", board: IBoardReader | None = None,
-                 python: IPythonRunner | None = None):
+                 python: IPythonRunner | None = None, workers=None):
         if web_search not in {"disabled", "cached", "live"}:
             raise ValueError("Invalid web search mode")
         self.web_search = web_search
         self.board = board
         self.python = _PythonTool(python) if python else None
+        self.delegates = DelegationTool(workers) if workers else None
         self.binary = os.getenv("HOLOSTARK_CODEX_BIN") or "codex"
         self.model = model or os.getenv("HOLOSTARK_CODEX_MODEL") or None
         self.effort = effort or os.getenv("HOLOSTARK_CODEX_EFFORT") or "low"
@@ -298,9 +307,12 @@ class CodexHarness(IAgentHarness):
 
     def capabilities(self):
         return {"web_search": self.web_search, "read_board": self.board is not None,
+                **({"delegation": True} if self.delegates else {}),
                 **({"python": True} if self.python else {})}
 
     def reset(self) -> None:
+        if self.delegates:
+            self.delegates.owned.clear()
         if self.python:
             self.python = _PythonTool(self.python.runner)
 
@@ -315,7 +327,7 @@ class CodexHarness(IAgentHarness):
                     stderr=asyncio.subprocess.DEVNULL, limit=4 * 1024 * 1024,
                 )
                 try:
-                    rpc = _Rpc(process, self.timeout, self.web_search, self.board, self.python)
+                    rpc = _Rpc(process, self.timeout, self.web_search, self.board, self.python, self.delegates)
                     thread = await rpc.start(cwd, request.messages, self.model, self.effort)
                     async for event in rpc.answer(thread):
                         yield event

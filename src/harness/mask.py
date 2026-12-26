@@ -56,7 +56,10 @@ class ToolCompleted(Activity):
     stage = "tool_completed"
 
 
+@dataclass(frozen=True)
 class SubagentStarted(Activity):
+    run: str = ""
+    title: str = ""
     stage = "subagent_started"
 
 

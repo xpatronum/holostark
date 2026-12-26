@@ -15,3 +15,5 @@ services:
 
 volumes:
   board_data:
+    name: ${HOLOSTARK_RETHINKDB_VOLUME:-${COMPOSE_PROJECT_NAME}_board_data}
+    external: ${HOLOSTARK_RETHINKDB_EXTERNAL:-false}
