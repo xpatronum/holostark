@@ -42,7 +42,10 @@ log = logging.getLogger("uvicorn.error")
 
 
 async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
-    phrases = tuple(p for p in (settings.web_reply, settings.board_reply, settings.waiting_reply) if p)
+    # Keep local synthesis warm without guessing or caching a model-generated introduction.
+    wake = (settings.wake_reply, settings.repeat_wake_reply) if settings.model_cues else ()
+    fixed = (*wake, settings.web_reply, settings.board_reply, settings.waiting_reply)
+    phrases = tuple(dict.fromkeys(p for p in fixed if p))
     if not phrases:
         return
     try:

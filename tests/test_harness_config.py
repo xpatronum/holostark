@@ -42,6 +42,25 @@ def test_examples(monkeypatch, name, harness, model):
         assert first.provider.api_key == (None if name == "local-llm" else "private-value")
 
 
+def test_fresh_install_and_example_enable_the_same_contextual_speech(monkeypatch, tmp_path):
+    monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)
+    monkeypatch.setattr("src.holostark.config.ROOT", tmp_path)
+    defaults = load_config().speech
+    assert defaults == load_config(EXAMPLES / "codex.example.yaml").speech
+    assert defaults.model_cues == {"silence": 40, "neutral": 15, "detail": 20, "joke": 25}
+    assert defaults.web_reply is defaults.board_reply is defaults.waiting_reply is None
+    assert defaults.waiting_delay == 4.5
+
+
+def test_old_config_keeps_explicit_local_cues(tmp_path):
+    path = tmp_path / "console.yaml"
+    path.write_text('speech: {web_reply: "Search.", board_reply: null}')
+    settings = load_config(path).speech
+    assert settings.model_cues is None
+    assert settings.web_reply == "Search."
+    assert settings.board_reply is settings.waiting_reply is None
+
+
 def test_default_and_env(monkeypatch, tmp_path):
     monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)
     assert isinstance(build_registry().create("harness"), CodexHarness)
@@ -62,6 +81,10 @@ def test_default_and_env(monkeypatch, tmp_path):
     "harness: {type: codex}\nboard: {type: holostar, port: -1}",
     "harness: {type: codex}\nboard: {type: holostar, url: https://example.org}",
     "harness: {type: codex}\nspeech: {queue_size: 0}",
+    "speech: {model_cues: {joke: 0, silence: 0}}",
+    "speech: {model_cues: {unknown: 1}}",
+    "speech: {model_cues: {joke: -1}}",
+    "speech: {cue_prompts: {detail: ''}}",
     "harness: {type: codex}\nspeech: {chunk_timeout: .inf}",
     "harness: {type: codex}\nspeech: {first_timeout: -1}",
     "harness: {type: codex}\nspeech: {drain_timeout: 0}",

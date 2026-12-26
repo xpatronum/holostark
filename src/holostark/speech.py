@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import aclosing
 import logging
+import random
 import re
 import time
 
@@ -55,14 +56,40 @@ class Phrases:
                 yield phrase
 
 
+class VoiceCues:
+    """Choose a style per turn and remember only the last audible cue in this dialogue."""
+
+    def __init__(self):
+        self.last: str | None = None
+
+    def prompt(self, settings: SpeechSettings) -> str | None:
+        weights = settings.model_cues
+        if not weights:
+            return None
+        style = random.choices(list(weights), weights=list(weights.values()))[0]
+        return None if style == "silence" else getattr(settings.cue_prompts, style)
+
+    def accepts(self, text: str) -> bool:
+        # A plain spoken line only. Reject links, markup, numbers and multi-line content.
+        return (isinstance(text, str) and 1 <= len(text) <= 72 and text[0].isalpha()
+                and len(text.split()) <= 7 and text != self.last
+                and all(c.isalpha() or c in " ,.!…—-’'" for c in text)
+                and not re.search(r"\w\.\w", text))
+
+
 class SpeechPipeline:
     """The producer never waits for synthesis. Stop the voice if it falls behind."""
 
-    def __init__(self, output: IOutput, provider: ISpeechProvider, settings: SpeechSettings, start: float):
+    def __init__(self, output: IOutput, provider: ISpeechProvider, settings: SpeechSettings, start: float,
+                 cues: VoiceCues):
         self.output = output
         self.provider = provider
         self.settings = settings
         self.start = start
+        self._cues = cues
+        self._contextual = False
+        self._expect_cue = False
+        self._pending: str | None = None
         self.phrases = Phrases()
         # One reserved slot for the terminator, even if the phrase budget is used up.
         self.queue: asyncio.Queue[str | None] = asyncio.Queue(settings.queue_size + 1)
@@ -73,14 +100,37 @@ class SpeechPipeline:
         self._cue_audible = False
         self.worker = asyncio.create_task(self._play())
 
-    def wait_for_answer(self):
+    def wait_for_answer(self, *, supports_voice_cues: bool) -> str | None:
+        self._contextual = supports_voice_cues and self.settings.model_cues is not None
+        if self._contextual:
+            prompt = self._cues.prompt(self.settings)
+            self._expect_cue = prompt is not None
+            return prompt
         if self.settings.waiting_reply:
-            self._timer = asyncio.get_running_loop().call_later(
-                self.settings.waiting_delay, self.cue, self.settings.waiting_reply
-            )
+            self._schedule(self.settings.waiting_reply)
+        return None
 
-    def cue(self, phrase: str | None):
-        """Speak at most one local progress cue, never the tool's input or output."""
+    def model_cue(self, text: str):
+        if not self._expect_cue or self._answering:
+            return
+        self._expect_cue = False
+        if self._cues.accepts(text):
+            self._pending = text
+            self._schedule(text)
+
+    def _schedule(self, text: str):
+        delay = max(0, self.start + self.settings.waiting_delay - time.monotonic())
+        self._timer = asyncio.get_running_loop().call_later(delay, self._cue_once, text)
+
+    def tool_started(self, tool: str):
+        self._expect_cue = False
+        if self._contextual:
+            self._cue_once(self._pending)
+        elif tool in ("web", "board"):
+            self._cue_once(self.settings.web_reply if tool == "web" else self.settings.board_reply)
+
+    def _cue_once(self, phrase: str | None):
+        """Speak at most one progress cue, never the tool's input or output."""
         if self._timer:
             self._timer.cancel()
         if phrase and not self._answering and self._cue is None:
@@ -175,5 +225,7 @@ class SpeechPipeline:
                     elapsed = round((time.monotonic() - self.start) * 1000)
                     await self.output.send_json({"type": "audio", "rate": self.provider.sample_rate, "ms": elapsed})
                     self.started = True
-                first = False
                 await self.output.send_bytes(block)
+                if cue and first:
+                    self._cues.last = phrase
+                first = False
