@@ -13,7 +13,9 @@ from src.harness.mask import (
 )
 from src.tts.mask import ISpeechProvider
 from .config import SpeechSettings
-from .speech import Phrases as Phrases, SpeechPipeline, VoiceCues
+from .cues import IVoiceCueProvider, VoiceCues
+from .registry import build_voice_cue_provider
+from .speech import Phrases as Phrases, SpeechPipeline
 from .errors import ProviderError
 from .mask import IDisplay, IEventSink, IOutput
 
@@ -77,11 +79,13 @@ class DialogueWindow:
 class Conversation:
     def __init__(self, socket: IOutput, harness: IAgentHarness, speech: ISpeechProvider | None,
                  milestone: IEventSink, history_turns: int = 6, *, speech_settings: SpeechSettings | None = None,
-                 follow_up_seconds: int = 0):
+                 follow_up_seconds: int = 0, cue_provider: IVoiceCueProvider | None = None):
         self.socket, self.harness, self.speech = socket, harness, speech
         self.window = DialogueWindow(follow_up_seconds)
         self._speech_settings = speech_settings or SpeechSettings()
-        self._cues = VoiceCues()
+        if cue_provider is None:
+            cue_provider = build_voice_cue_provider(self._speech_settings, harness)
+        self._cues = VoiceCues(cue_provider, self._speech_settings)
         self._opened = False
         self._pipeline: SpeechPipeline | None = None
         self.history = deque(maxlen=history_turns * 2)
@@ -126,7 +130,7 @@ class Conversation:
             await self._cancel(True)
             self.history.clear()
             self.harness.reset()
-            self._cues = VoiceCues()
+            self._cues.last = None
             self._opened = False
 
     async def close(self):
@@ -175,7 +179,7 @@ class Conversation:
         if acknowledge:
             yield settings.wake_reply if first else settings.repeat_wake_reply
             return
-        cue_prompt = voice.wait_for_answer(supports_voice_cues=self.harness.supports_voice_cues) if voice else None
+        cue_prompt = voice.wait_for_answer(user["content"]) if voice else None
         instructions = SYSTEM
         if self.display and await self.display.begin(user["content"]):
             instructions += (

@@ -141,6 +141,23 @@ class Anthropic(Model):
     type: Literal["anthropic"]
 
 
+ModelSettings = Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")]
+
+
+class SameTurnCues(Settings):
+    mode: Literal["same_turn"] = "same_turn"
+
+
+class DisabledCues(Settings):
+    mode: Literal["disabled"]
+
+
+class ParallelCues(Settings):
+    mode: Literal["parallel"]
+    llm: ModelSettings
+    timeout: float = Field(default=3, gt=0, le=30)
+
+
 CuePrompt = Annotated[str, Field(max_length=300)]
 CueStyle = Literal["silence", "neutral", "detail", "joke"]
 CueWeight = Annotated[int, Field(ge=0, le=100)]
@@ -150,11 +167,19 @@ class CuePrompts(Settings):
     neutral: CuePrompt = "Коротко отреагируй на тему запроса, без шаблонных фраз."
     detail: CuePrompt = "Назови одну конкретную деталь запроса, которую стоит проверить."
     joke: CuePrompt = "Добавь лёгкую сухую иронию по теме, без насмешек над пользователем."
+    parallel: CuePrompt = (
+        "Ты пишешь вступление для Джарвиса, пока он только начинает работу. Результат ещё неизвестен. "
+        "Дай одну фразу до семи слов на языке собеседника без обращений, вопросов, обещаний и личных данных. "
+        "Не выполняй запрос, не сообщай факты и не отвечай на вопрос."
+    )
 
 
 class SpeechSettings(Settings):
     wake_reply: str = Field(default="Слушаю, сэр.", max_length=100)
     repeat_wake_reply: str = Field(default="Слушаю.", max_length=100)
+    cue_provider: Annotated[SameTurnCues | ParallelCues | DisabledCues, Field(discriminator="mode")] = Field(
+        default_factory=SameTurnCues
+    )
     model_cues: dict[CueStyle, CueWeight] | None = Field(
         default_factory=lambda: {"silence": 40, "neutral": 15, "detail": 20, "joke": 25}
     )
@@ -174,9 +199,8 @@ class SpeechSettings(Settings):
     @classmethod
     def preserve_local_cues(cls, data):
         # Older configs can explicitly disable an individual cue with null.
-        if isinstance(data, dict) and "model_cues" not in data and data.keys() & {
-            "web_reply", "board_reply", "waiting_reply"
-        }:
+        if (isinstance(data, dict) and not data.keys() & {"model_cues", "cue_provider"}
+                and data.keys() & {"web_reply", "board_reply", "waiting_reply"}):
             return {**data, "model_cues": None}
         return data
 
@@ -186,6 +210,12 @@ class SpeechSettings(Settings):
         if weights is not None and not any(weights.values()):
             raise ValueError("give at least one voice style or silence a positive weight")
         return weights
+
+    @model_validator(mode="after")
+    def check_parallel_cues(self):
+        if isinstance(self.cue_provider, ParallelCues) and self.model_cues is None:
+            raise ValueError("parallel voice cues require model_cues weights")
+        return self
 
 
 ControlId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}$")]
@@ -262,7 +292,7 @@ class ConsoleConfig(Settings):
         default_factory=lambda: Codex(type="codex")
     )
     microphone: MicrophoneSettings = Field(default_factory=MicrophoneSettings)
-    llm: Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")] | None = None
+    llm: ModelSettings | None = None
 
     @model_validator(mode="after")
     def check_pair(self):
