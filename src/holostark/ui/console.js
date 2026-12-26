@@ -154,6 +154,7 @@ function update() {
     "Codex получает текст и контекст."+
     (capabilities.web_search==="live"?" Веб-поиск включён.":capabilities.web_search==="cached"?" Поиск по индексу.":"")+
     (capabilities.read_board?" Статусы проектов доступны для чтения.":"")+
+    (capabilities.delegation?" Можно поручать задачи агентам.":"")+
     (capabilities.python?" Python в изолированной среде.":"")+" Команды Mac и ПК отключены.":
     $("text").value==="hermes"?
     "Hermes получает текст и контекст. Профиль шлюза может хранить историю и запускать инструменты.":
@@ -255,7 +256,9 @@ function handle(e){
     }
   } else if(!rejecting && replying){
     if(e.type==="activity"){
-      const tool=e.tool==="web"?"Ищу в интернете…":e.tool==="board"?"Читаю доску…":e.tool==="python"?"Считаю в Python…":"Запущен инструмент…";
+      const tool=({
+        web:"Ищу в интернете…", board:"Читаю доску…", python:"Считаю в Python…", agents:"Работаю с агентами…"
+      })[e.tool]||"Запущен инструмент…";
       $("timing").textContent=({
         tool_started:tool,tool_completed:"Инструмент завершил работу",
         subagent_started:"Запущен субагент…",approval_required:"Запрошено разрешение"

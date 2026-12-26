@@ -2,7 +2,7 @@
 
 HoloStark is a voice assistant with streaming text and speech. Type a message or speak into a microphone. The console displays the reply as it arrives, and [Drama 3](docs/drama3.md) starts speaking the first sentence through audio.cpp while the assistant writes the rest.
 
-[Voice console](http://127.0.0.1:8097/) · [Voice Lab](http://127.0.0.1:8095/) · [Voice profile](http://127.0.0.1:8097/profile) · [HoloStar](http://127.0.0.1:8097/#board)
+[Voice console](http://127.0.0.1:8097/) · [Voice Lab](http://127.0.0.1:8095/) · [Voice profile](http://127.0.0.1:8097/profile) · [Workspace](http://127.0.0.1:8097/#board)
 
 ## Start with the microphone
 
@@ -42,7 +42,7 @@ The web interface and voice enrollment prompts are currently in Russian. The Pri
 
 ## Show something on screen
 
-[HoloStar](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. A reported agent launch also appears on this screen. A launch is a record of an event. It does not establish whether that agent is still running.
+[Workspace](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. When the assistant delegates work, the screen opens the corresponding project channel.
 
 `uv run holostark run` includes the [screen](docs/holostark.md#native-screen). Use `--no-board` to disable it. The assistant and its display work without a database.
 
@@ -52,18 +52,24 @@ To plot a series from a spoken or typed request, enable the optional [Python con
 
 *The example uses test providers and synthetic GPU data.*
 
-### HoloStar workspace
+### Workspace and agents
 
 With a board configured, try “Джарвис, покажи сводку по статусам на доске”. Choose **На экран** on the status report to open **Экран → Рядом** with Plotly charts next to live projects. Switch to **Аналитика** or **Проекты** for a full-width view. Use [manual agent controls](docs/workspace.md#manual-agent-controls) to start, stop or pause configured workers from the project screen.
 
-For projects, agent status, a task board and channel discussions, start the optional [RethinkDB container](docker-compose.rethinkdb.yaml) and open the [workspace](http://127.0.0.1:8097/#board) in the same voice console.
+HoloStark includes the workspace API and agent CLI. To delegate research to Codex or Hermes from the same screen, follow the [agent guide](docs/agents.md). On macOS or Linux, start the database and workspace in one terminal.
 
 ```sh
 docker compose -f docker-compose.rethinkdb.yaml up -d --wait
-uv run --extra board holostark run --board --no-mic --config configs/rethinkdb.example.yaml
+uv run --extra board holostark-workspace
 ```
 
-Remove `--no-mic` for voice input. If you already have a console configuration, copy just the [board section](configs/rethinkdb.example.yaml) into `configs/console.local.yaml` and omit `--config`. The [workspace guide](docs/workspace.md) covers storage, agent updates, [monitor switches and private replies](docs/workspace.md#monitor-settings-and-private-replies), and connecting an existing HoloStar API over loopback or a private Unix socket. [Codex web search](docs/holostark.md#web-search-and-board-access) and [reviewed backlog submissions](docs/holostark.md#review-a-question-for-the-backlog) are independent settings.
+In another terminal, launch the console and open **Экран → Проекты → + Агент**.
+
+```sh
+uv run --extra board holostark run --no-mic --config configs/agents.example.yaml
+```
+
+Remove `--no-mic` for voice input. Try “Джарвис, запусти двух агентов и сравни SQLite и DuckDB для аналитики”. Existing users can copy the `board` and `delegation` sections into `configs/console.local.yaml`. See [external Codex hooks](docs/agents.md#observe-external-codex-subagents), [private monitors](docs/workspace.md#monitor-settings-and-private-replies), [web search](docs/holostark.md#web-search-and-board-access) and [the direct RethinkDB adapter](docs/workspace.md#local-rethinkdb).
 
 ## Choose features
 
@@ -129,7 +135,8 @@ The installer replaces the unit without starting or enabling it. Keep local sett
 | Agent harness | [IAgentHarness](src/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
 | Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Speech | [ISpeechProvider, IVoiceEngine](src/tts/mask.py) | Drama 3 PCM stream and Voice Lab |
-| Application | [IRegistry, IOutput, IEventSink, IDisplay](src/holostark/mask.py) | Factory registry, WebSocket, optional event export, HoloStar |
+| Agents | [IAgentRuntime, IAgentRegistry](src/holostark/agents.py) | Bounded jobs, local controls, workspace reports |
+| Application | [IRegistry, IOutput, IEventSink, IDisplay](src/holostark/mask.py) | Factory registry, WebSocket, optional event export, project screen |
 
 Use `HOLOSTARK_PLUGINS` to register a trusted Python module without editing the console or the dialogue loop. See the [provider example and protocol](docs/holostark.md). The web client selects registered IDs only.
 
@@ -137,7 +144,7 @@ The [Jarvis v2 detector](docs/live-voice.md#microphone-settings) listens for the
 
 ## Data flow
 
-The default microphone path runs locally. The selected assistant receives verified voice requests, including follow-ups while the conversation window is open, or explicitly typed messages together with the recent conversation. The Codex adapter disables shell commands. Web search and HoloStar reads are opt-in. When configured, search queries and requested board details can be sent to Codex. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
+The default microphone path runs locally. The selected assistant receives verified voice requests, including follow-ups while the conversation window is open, or explicitly typed messages together with the recent conversation. The Codex adapter disables shell commands. Web search and workspace reads are opt-in. When configured, search queries and requested board details can be sent to Codex. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. Selected speech providers receive answer phrases. Speaker verification is a convenience filter and can make mistakes.
 
 The console binds to loopback. Keep the ports private. Voice Lab stores synthesis jobs locally. Weights, references, profiles, credentials and generated audio are excluded from Git. Bring your own reference audio with permission to use it.
 

@@ -22,10 +22,9 @@ harness:
   # model: your-codex-model
   # effort: low
 
-# Optional read-only access through the local HoloStar API.
+# Optional read-only access through holostark-workspace (see docs/agents.md).
 # board:
-#   type: holostar
-#   port: 8787
+#   type: workspace
 #   backlog: true  # Optional manual submission after preview in the console
 
 # Defaults for "uv run holostark run". Save as configs/console.local.yaml to override.

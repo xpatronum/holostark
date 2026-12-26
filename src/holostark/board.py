@@ -1,4 +1,4 @@
-"""Local HoloStar API clients. Only the console can submit reviewed drafts."""
+"""Local HoloStark API clients. Only the console can submit reviewed drafts."""
 
 import asyncio
 import json
@@ -236,11 +236,11 @@ class HoloStarReader(HoloStarClient):
                     data = bytearray()
                     async for block in response.aiter_bytes():
                         if len(data) + len(block) > 4 * 1024 * 1024:
-                            raise ProviderError("Слишком большой ответ HoloStar.")
+                            raise ProviderError("Слишком большой ответ HoloStark.")
                         data.extend(block)
                     current = self._frame_type.model_validate_json(data)
             except (httpx.HTTPError, TimeoutError, ValidationError) as exc:
-                raise ProviderError("Нет связи с доской HoloStar. Проверьте API и RethinkDB.") from exc
+                raise ProviderError("Нет связи с доской HoloStark. Проверьте API и RethinkDB.") from exc
             current.events = sorted(current.events, key=lambda e: e.ts, reverse=True)[:250]
             self._frame = current
             # Keep technical agent IDs and timeline events out of the assistant's view.

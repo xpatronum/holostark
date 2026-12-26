@@ -387,7 +387,7 @@ export function inlineReport(message,report,show,onPresent) {
 
   if(report.kind!=="python"){
     title.textContent=(report.metric==="agents"?"Агенты":"Задачи")+" · "+report.title;
-    source.textContent="HoloStar · "+new Date(report.sampled_ms).toLocaleTimeString("ru-RU");
+    source.textContent="HoloStark · "+new Date(report.sampled_ms).toLocaleTimeString("ru-RU");
     boardPreview(report,graph,summary);
     return;
   }

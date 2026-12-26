@@ -24,6 +24,8 @@ dependencies = [
 
 [project.scripts]
 holostark = "src.holostark.launcher.cli:main"
+holostark-workspace = "src.holostark.hub.__main__:run"
+holostark-agent = "src.holostark.hub.cli:main"
 
 [project.optional-dependencies]
 board = ["rethinkdb==2.4.10.post1"]
@@ -53,7 +55,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.setuptools]
-packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "configs", "configs.tts"]
+packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "src.holostark.hub", "src.holostark.hub.api", "src.holostark.hub.storing", "configs", "configs.tts"]
 
 [tool.setuptools.package-data]
 "configs" = ["*.example.yaml"]

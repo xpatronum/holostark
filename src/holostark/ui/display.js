@@ -196,7 +196,7 @@ export class HoloStar {
         this.open("answer");
         break;
       case "activity":
-        if(this.live && event.stage==="subagent_started")this.agent();
+        if(this.live && event.stage==="subagent_started")this.agent(event);
         break;
       case "delta":
         if(!this.live)return;
@@ -226,16 +226,21 @@ export class HoloStar {
     }
   }
 
-  agent() {
+  agent(event={}) {
     const $=this.get, list=$("screenAgents");
     const row=document.createElement("li");
     const name=document.createElement("strong"), stamp=document.createElement("time");
-    name.textContent="Агент "+String(++this.count).padStart(2,"0");
+    this.count++;
+    name.textContent=event.title || "Агент "+String(this.count).padStart(2,"0");
     stamp.textContent=new Date().toLocaleTimeString("ru-RU");
     row.append(name,"Запуск подтверждён",stamp);
     list.prepend(row);
     if(list.childElementCount>50)list.lastElementChild.remove();
-    if(this.count===1)this.open("split");
+    if(this.projects && event.run){
+      history.replaceState(null,"","#board?run="+encodeURIComponent(event.run));
+      this.mode="projects";
+      this.route();
+    } else if(this.count===1)this.open("split");
     else this.render();
   }
 

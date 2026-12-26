@@ -2,7 +2,7 @@ import {AgentInbox} from "./inbox.js";
 
 // Process lifecycle and the last reported work status are independent.
 const labels = {
-  enabled:"По расписанию", running:"Работает", stopping:"Завершает проход", paused:"На паузе",
+  starting:"Запускается", enabled:"По расписанию", running:"Работает", stopping:"Завершает проход", paused:"На паузе",
   stopped:"Остановлен", failed:"Ошибка запуска или работы", done:"Завершён", unavailable:"Нет связи"
 };
 
@@ -95,7 +95,8 @@ export class AgentControls {
 
   render() {
     const list = this.get("agentControls");
-    const rows = this.items.filter(item=>!this.run || item.run===this.run);
+    const rows = this.items.filter(item=>(!this.run || item.run===this.run) &&
+      (item.type!=="delegate" || ["starting","running","stopping"].includes(item.state)));
     list.hidden = !["board","agents"].includes(this.tab) || !rows.length;
     if (!list.hidden) this.fill(list,rows);
     // Load private questions only in their channel, never in the global overview.
@@ -136,7 +137,9 @@ export class AgentControls {
     section.dataset.state = state;
     const info = element("div","");
     info.append(element("strong",item.name+" · "+labels[state]));
-    const hint = state==="stopping" ? "Новые запуски отключены. Текущий проход завершается." :
+    const hint = item.type==="delegate" ?
+      (item.synced ? item.provider+" · "+item.run : "Статус на доске не подтверждён") :
+      state==="stopping" ? "Новые запуски отключены. Текущий проход завершается." :
       state==="unavailable" ? "Управление недоступно" :
       item.options ? "Изменения применятся со следующего запуска." :
       monitor ? (item.enabled?.length ? item.enabled.join(" · ") : "Управление расписанием") :
@@ -162,9 +165,17 @@ export class AgentControls {
       link.onclick = () => { this.openInbox = item.id; };
       section.append(link);
     }
-    if (!["unavailable","stopping"].includes(state)) {
+    if (item.actions?.includes("send")) {
+      const follow = element("button","Продолжить");
+      follow.type = "button";
+      follow.disabled = !this.online || this.busy.has(item.id);
+      follow.onclick = () => this.followup(item);
+      section.append(follow);
+    }
+    if (!["unavailable","stopping","starting"].includes(state) &&
+        (!item.actions || item.actions.includes(state==="running"?"stop":"start"))) {
       const active = state==="running" || state==="enabled";
-      const label = active ? (monitor?"Пауза":"Стоп") : (monitor?"Возобновить":"Запустить");
+      const label = active ? (monitor?"Пауза":"Стоп") : (monitor?"Возобновить":item.type==="delegate"?"Повторить":"Запустить");
       const button = element("button",this.busy.has(item.id)?"Подождите…":label);
       button.type = "button";
       button.disabled = this.busy.has(item.id);

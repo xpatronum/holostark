@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request
 
+from .agents import Assignment, Followup, IAgentRuntime, build_workers
 from .board import HoloStarClient
 from .config import (
     AgentSettings,
@@ -189,8 +190,9 @@ class ProcessControl:
         self.child = None
 
 
-class AgentControls:
+class AgentControls(IAgentRuntime):
     def __init__(self, config: ConsoleConfig):
+        self.workers = build_workers(config)
         self.targets: dict[str, IAgentControl] = {}
         self.locks = {}
         if config.board:
@@ -224,7 +226,45 @@ class AgentControls:
         return {"id": key, "name": config.name, "type": config.type,
                 "run": config.run, "agent": config.agent, **status}
 
+    async def list(self):
+        rows = await asyncio.gather(*(self.describe(key) for key in self.targets))
+        if self.workers:
+            rows.extend(await self.workers.list())
+        return rows
+
+    def _delegate(self, key=None):
+        if not self.workers or (key is not None and key not in self.workers.jobs):
+            raise HTTPException(404)
+        return self.workers
+
+    async def status(self, key):
+        if key in self.targets:
+            return await self.describe(key)
+        return await self._delegate(key).status(key)
+
+    async def spawn(self, assignment):
+        return await self._delegate().spawn(assignment)
+
+    async def send(self, key, message):
+        return await self._delegate(key).send(key, message)
+
+    async def _switch(self, key, action):
+        if key not in self.targets:
+            runtime = self._delegate(key)
+            return await (runtime.stop(key) if action == "stop" else runtime.resume(key))
+        async with self.lock(key):
+            await self.targets[key].apply(action)
+            return await self.describe(key)
+
+    async def stop(self, key):
+        return await self._switch(key, "stop")
+
+    async def resume(self, key):
+        return await self._switch(key, "start")
+
     async def close(self):
+        if self.workers:
+            await self.workers.close()
         await asyncio.gather(*(target.close() for target in self.targets.values()))
 
 
@@ -235,21 +275,37 @@ def install_controls(app: FastAPI, token: str):
                 request.method == "POST" and not request.headers.get("origin")):
             raise HTTPException(403)
         controls = app.state.controls
-        if not controls.targets:
+        if not controls.targets and not controls.workers:
             raise HTTPException(404)
         return controls
 
     @app.get("/api/workspace/controls")
     async def list_controls(request: Request):
-        controls = require_console(request)
-        return await asyncio.gather(*(controls.describe(key) for key in controls.targets))
+        return await require_console(request).list()
+
+    @app.get("/api/workspace/controls/{key}")
+    async def control_status(key: str, request: Request):
+        return await require_console(request).status(key)
+
+    @app.get("/api/workspace/delegations")
+    async def delegation_settings(request: Request):
+        runtime = require_console(request).workers
+        if not runtime:
+            return {"providers":[]}
+        return {"providers":list(runtime.factories),"run":runtime.policy.run,"limit":runtime.policy.limit}
+
+    @app.post("/api/workspace/delegations",status_code=201)
+    async def spawn(body: Assignment, request: Request):
+        return await require_console(request).spawn(body)
+
+    @app.post("/api/workspace/controls/{key}/message")
+    async def message(key: str, body: Followup, request: Request):
+        return await require_console(request).send(key,body)
 
     @app.post("/api/workspace/controls/{key}")
     async def switch(key: str, body: Switch, request: Request):
         controls = require_console(request)
-        async with controls.lock(key):
-            await controls.targets[key].apply(body.action)
-            return await controls.describe(key)
+        return await (controls.stop(key) if body.action == "stop" else controls.resume(key))
 
     @app.post("/api/workspace/controls/{key}/settings")
     async def change_option(key: str, body: Option, request: Request):

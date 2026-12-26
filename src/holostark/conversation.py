@@ -201,10 +201,12 @@ class Conversation:
                         stage = type(event).stage
                         self.milestone(stage)
                         activity = {"type": "activity", "stage": stage}
-                        if isinstance(event, ToolStarted) and event.tool in ("web", "board", "python"):
+                        if isinstance(event, ToolStarted) and event.tool in ("web", "board", "python", "agents"):
                             activity["tool"] = event.tool
-                            if voice and event.tool != "python":
+                            if voice and event.tool in ("web", "board"):
                                 voice.cue(settings.web_reply if event.tool == "web" else settings.board_reply)
+                        if isinstance(event, SubagentStarted) and event.run:
+                            activity.update(run=event.run, title=event.title)
                         await self.socket.send_json(activity)
                         if isinstance(event, ApprovalRequired):
                             raise ProviderError("Ассистент запросил разрешение. Подтверждение не отправлено.")
