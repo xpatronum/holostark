@@ -230,3 +230,37 @@ dialog:has(.agent-archive) {width:min(680px,93%)}
 .report-table table {border-collapse:collapse;width:100%;font-size:13px}
 .report-table :is(td,th) {padding:6px 10px;text-align:left;border-bottom:1px solid var(--rule)}
 .report-table td {font-variant-numeric:tabular-nums}
+
+/* Read-only agent observations share the existing board palette. */
+#agentMonitors {margin:0 0 16px;display:grid;gap:7px;min-width:0}
+#agentMonitors details {border:1px solid var(--rule);border-radius:var(--panel-radius);background:var(--surface);min-width:0;overflow-wrap:anywhere}
+#agentMonitors summary {cursor:pointer;list-style:none;padding:11px 15px;display:grid;grid-template-columns:12px auto auto 1fr auto;align-items:center;gap:12px;font-size:13px}
+#agentMonitors summary:focus-visible {outline-offset:-3px;border-radius:var(--panel-radius)}
+#agentMonitors summary span {white-space:normal}
+#agentMonitors summary::-webkit-details-marker {display:none}
+#agentMonitors summary::before {content:"";width:6px;height:6px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(-45deg)}
+#agentMonitors details[open] summary::before {transform:rotate(45deg)}
+#agentMonitors .watch-summary {color:var(--text);min-width:0}
+#agentMonitors .watch-state {font-weight:550;color:var(--danger)}
+#agentMonitors [data-level="ok"] .watch-state {color:var(--green)}
+#agentMonitors :is([data-level="owner"],[data-level="warning"],[data-level="stale"]) .watch-state {color:var(--amber)}
+#agentMonitors .watch-info {padding:0 16px 14px 39px;font-size:13px;color:var(--text)}
+#agentMonitors ul {padding-left:17px;margin:9px 0}
+#agentMonitors li::marker {color:var(--amber)}
+#agentMonitors [data-level="error"]::marker {color:var(--danger)}
+#agentMonitors dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:12px;margin:12px 0 0;padding-top:12px;border-top:1px solid var(--rule)}
+#agentMonitors dt {color:var(--soft);font-size:12px}
+#agentMonitors dd {margin:1px 0 0;color:var(--bright);font-size:15px;font-variant-numeric:tabular-nums}
+@media (max-width:680px) {
+  #agentMonitors summary {grid-template-columns:10px 1fr auto;gap:7px 10px}
+  #agentMonitors .watch-summary {grid-column:2 / -1}
+  #agentMonitors time {grid-column:2 / -1}
+  #agentMonitors .watch-info {padding-left:35px}
+}
+@media (max-width:510px) {
+  #agentMonitors .watch-info {padding-left:15px}
+  #agentMonitors dl {grid-template-columns:1fr;gap:8px}
+  #agentMonitors dl div {display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+  #agentMonitors dt {flex-shrink:0;max-width:56%}
+  #agentMonitors dd {text-align:right;font-size:13px}
+}

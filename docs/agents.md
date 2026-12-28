@@ -68,6 +68,55 @@ Use the specific contract in `require` for domain operations. The registry check
 
 Expose only explicitly chosen actions through validated routes. Never resolve a browser-supplied method name. [Native agent tests](../tests/test_native_agents.py) exercise registration, cancellation and type checks.
 
+## Monitor a worker or an external result
+
+A trusted [IMonitor](../src/holostark/hub/monitoring.py) provides one read-only observation. Use it for an agent, an existing queue, a backup or another process. Monitoring grants no control over the worker. The workspace never imports an adapter from a URL parameter.
+
+For a new integration, save this module as `local_checks.py` on the workspace's Python path. This example reports the age of an existing local backup. It reads only the file metadata.
+
+```python
+from pathlib import Path
+from time import time_ns
+
+from src.holostark.hub.extension import DefaultExtension
+from src.holostark.hub.monitoring import Finding, Metric, Observation
+
+
+class Backup:
+    def observe(self) -> Observation:
+        path = Path.home() / "data" / "latest.backup"
+        age = (time_ns() - path.stat().st_mtime_ns) // 1_000_000_000
+        issues = []
+        if age > 3600:
+            issues.append(Finding(code="overdue", level="warning", title="Backup is overdue"))
+        return Observation(
+            summary="Local backup",
+            metrics=[Metric(key="age", label="Age in seconds", value=age)],
+            findings=issues,
+        )
+
+
+class Workspace(DefaultExtension):
+    def register_monitors(self, registry, agents):
+        registry.register("storage", "backups", "Backup", Backup())
+
+
+workspace_extension = Workspace()
+```
+
+Start the workspace with `HOLOSTARK_HUB_EXTENSION=local_checks`. For an existing extension, keep the current setting and add the `register_monitors(registry, agents)` function to that module. To reuse a worker, pass `agents.require("indexer", IAgent).agent` into your adapter. The reader calls only its synchronous `observe()` method. Add a registration for each distinct pair of run and agent IDs.
+
+```sh
+holostark-agent monitors
+holostark-agent monitors --run storage --agent backups
+```
+
+The [workspace route](../src/holostark/hub/api/serve.py) accepts `GET /api/monitors` over the private socket. Optional filters are `run` and `agent`. It stays available if the database goes offline. The interactive console uses its existing authenticated connection. With `board.interactive: true`, open the board or the agents tab and expand a row to inspect metrics and findings. The browser checks the selected scope every 30 seconds while visible. The hub caches observations in memory and writes no samples or probe errors to the database. Keep durable outcomes in the existing result and report APIs.
+
+Use `owner` only for a necessary decision, `warning` for degraded operation and `error` for failures. All text is visible to workspace readers. Return aggregate values and fixed descriptions. Exclude credentials, messages, file paths and exception details. For an existing snapshot, supply its original `observed_ms` in Unix milliseconds. For a live measurement, omit the field.
+
+`MonitorPolicy` defaults to a 30-second cache, two seconds per read and a five-minute freshness limit. Clients see `timeout`, `unavailable`, `invalid` or `stale` when applicable. Late results are discarded. Concurrent readers share one call per source, with up to 24 registered sources in each workspace process. Blocking reads run on separate threads. Set explicit timeouts in your adapter because a Python thread can outlive a request. Opening the dashboard never starts a scheduler, submits work or retries an uncertain delivery.
+
 ## Observe external Codex subagents
 
 For Codex sessions outside the voice console, merge these two entries into the existing `hooks` object in `~/.codex/hooks.json`. Use the absolute path to this checkout and preserve unrelated hooks. The script runs with a standard library Python 3 interpreter.
