@@ -55,7 +55,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.setuptools]
-packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "src.holostark.hub", "src.holostark.hub.api", "src.holostark.hub.storing", "configs", "configs.tts"]
+packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "src.holostark.sdk", "src.holostark.hub", "src.holostark.hub.api", "src.holostark.hub.storing", "configs", "configs.tts"]
 
 [tool.setuptools.package-data]
 "configs" = ["*.example.yaml"]
