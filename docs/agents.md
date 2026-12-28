@@ -45,6 +45,29 @@ uv run --extra board holostark-agent update analyst done 'Comparison complete' -
 
 The client posts to `/api/status`. The workspace updates the card and retains up to 250 events per card. RethinkDB changefeeds notify the workspace. The browser reads the board through the local console. Agents need no database credentials. For an assigned queue task, claim it before work and finish or release it separately. Use `holostark-agent --help` for task, discussion and report commands.
 
+## Native Python agents
+
+A persistent worker implements [IAgent](../src/holostark/agent.py). Extend the contract with typed domain methods in the worker package. A trusted workspace extension can register an instance at startup. Importing the package, reading status and resuming a worker must leave scheduling to its owner.
+
+```python
+from src.holostark.agent import AgentRegistry, IAgent
+from src.holostark.hub.extension import agents
+from my_workers import Indexer
+
+
+def register_agents(registry: AgentRegistry) -> None:
+    registry.register("indexer", Indexer())
+
+
+async def indexer_state():
+    host = agents().require("indexer", IAgent)
+    return await host.status()
+```
+
+Use the specific contract in `require` for domain operations. The registry checks the instance before returning its host. Use `await host.change(...)` for short control changes. The host serializes them even when a caller disconnects. Keep long operations outside this lock so that pause remains available. The worker must enforce exclusive execution across processes. A scheduler can call `agent.run()` directly or use `await host.run()` in an event loop. A successful pass can have zero deliveries.
+
+Expose only explicitly chosen actions through validated routes. Never resolve a browser-supplied method name. [Native agent tests](../tests/test_native_agents.py) exercise registration, cancellation and type checks.
+
 ## Observe external Codex subagents
 
 For Codex sessions outside the voice console, merge these two entries into the existing `hooks` object in `~/.codex/hooks.json`. Use the absolute path to this checkout and preserve unrelated hooks. The script runs with a standard library Python 3 interpreter.

@@ -16,7 +16,7 @@ from src.holostark.hub.storing.projects import Selection, Workspace
 from src.holostark.hub.storing.rethink import DB_ERRORS, RethinkStore
 
 from ..cli import ERRORS, HookOutbox
-from ..extension import plugin
+from ..extension import agents, plugin
 
 HEADERS = {
     "Cache-Control": "no-store",
@@ -112,6 +112,8 @@ def create_app(store: RethinkStore) -> FastAPI:
         detail = (field + " · " if field else "") + error["msg"].removeprefix("Value error, ")
         return JSONResponse({"detail": detail}, status_code=422)
 
+    # Resolve trusted instances once, before concurrent requests can access their controls.
+    agents()
     routers = [
         tasks.router(store),
         posts.router(store),

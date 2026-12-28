@@ -7,6 +7,8 @@ from typing import Protocol
 
 from fastapi import APIRouter
 
+from ..agent import AgentRegistry
+
 
 class IWorkspaceExtension(Protocol):
     projects: dict[str, str]
@@ -40,3 +42,13 @@ class DefaultExtension:
 def plugin() -> IWorkspaceExtension:
     module = os.getenv("HOLOSTARK_HUB_EXTENSION")
     return import_module(module) if module else DefaultExtension()
+
+
+@cache
+def agents() -> AgentRegistry:
+    """The trusted workspace extension can supply long-lived Python agents."""
+    registry = AgentRegistry()
+    register = getattr(plugin(), "register_agents", None)
+    if register is not None:
+        register(registry)
+    return registry
