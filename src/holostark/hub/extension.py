@@ -8,6 +8,7 @@ from typing import Protocol
 from fastapi import APIRouter
 
 from ..agent import AgentRegistry
+from .monitoring import MonitorRegistry
 
 
 class IWorkspaceExtension(Protocol):
@@ -40,8 +41,13 @@ class DefaultExtension:
 
 @cache
 def plugin() -> IWorkspaceExtension:
-    module = os.getenv("HOLOSTARK_HUB_EXTENSION")
-    return import_module(module) if module else DefaultExtension()
+    name = os.getenv("HOLOSTARK_HUB_EXTENSION")
+    if not name:
+        return DefaultExtension()
+    module = import_module(name)
+    # Existing extensions export module functions. A small adapter can inherit
+    # the standard workspace behavior and export just one configured instance.
+    return getattr(module, "workspace_extension", module)
 
 
 @cache
@@ -51,4 +57,13 @@ def agents() -> AgentRegistry:
     register = getattr(plugin(), "register_agents", None)
     if register is not None:
         register(registry)
+    return registry
+
+
+def monitors() -> MonitorRegistry:
+    """Bind the workspace's trusted sources once per app, without probing them."""
+    registry = MonitorRegistry()
+    register = getattr(plugin(), "register_monitors", None)
+    if register is not None:
+        register(registry, agents())
     return registry

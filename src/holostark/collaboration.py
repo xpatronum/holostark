@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .board import HoloStarReader
 from .errors import ProviderError
 from .hub.api.schemas import DiscoveryCounts
+from .hub.monitoring import MAX_SOURCES, MonitorReport
 from .workspace import ChannelName, Key, Message, NewTask, ProjectName, State
 
 
@@ -91,6 +92,13 @@ class HoloStarCollaboration:
             return items
         except (TypeError, ValueError) as exc:
             raise ProviderError("Не удалось подтвердить данные канала.") from exc
+
+    async def monitors(self, run: str | None):
+        rows = await self.reader.request_json("monitors", params={"run": run} if run else {}, expected=list)
+        items = self._parse(rows, MonitorReport, run)
+        if len(items) > MAX_SOURCES or len({(item.run, item.agent) for item in items}) != len(items):
+            raise ProviderError("Не удалось подтвердить список наблюдений.")
+        return items
 
     async def messages(self, run: str):
         rows = await self.reader.request_json("messages", params={"run": run, "limit": 100}, expected=list)
