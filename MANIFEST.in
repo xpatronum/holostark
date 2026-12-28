@@ -1,3 +1,4 @@
 include docker-compose.rethinkdb.yaml
 include docs/agents.md docs/workspace.md docs/holostark.md docs/drama3.md docs/live-voice.md
+include docs/agents.ru.md docs/images/agent-board.png docs/images/agent-wizard.png
 include sandbox/Dockerfile sandbox/worker.py

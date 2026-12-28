@@ -7,6 +7,9 @@ board:
   type: workspace
   interactive: true
   backlog: true
+  # Optional. Give the console manual controls for trusted Python agents.
+  # Relative to this file. Restart the console to load new bindings.
+  # agent_directory: ../agents
 
 delegation:
   run: jarvis

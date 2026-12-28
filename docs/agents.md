@@ -1,8 +1,116 @@
 # Agents in HoloStark
 
-The voice console, projects, tasks and reports share [one screen](http://127.0.0.1:8097/#board). HoloStark ships the [workspace API](../src/holostark/hub/api/serve.py) and [agent CLI](../src/holostark/hub/cli.py). The API runs separately so workers can report while the voice console is restarting. It listens on a private Unix socket. The only browser port is 8097.
+[По-русски](agents.ru.md) · [First agent](#your-first-agent) · [Telegram](#monitor-telegram-channels) · [Shared workspace](#start-a-workspace) · [Native IAgent](#native-python-agents) · [Health checks](#monitor-a-worker-or-an-external-result)
+
+## Your first agent
+
+From a HoloStark checkout on macOS or Linux, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run one command. The first launch installs the Python dependencies. Both examples work without Docker, voice models, a provider login or a bot token.
+
+```sh
+uv run --locked holostark-agent board
+```
+
+1. Open [All agents](http://127.0.0.1:8097/#board?tab=agents) and click **+ Свой агент**. If port 8097 is busy, add `--port 8098` and open the URL printed in your terminal.
+2. Choose **Python** or **Telegram**. Set the ID to `news` and keep `demo` as the project channel. Click **Создать агента**. The card appears immediately. Creating a folder or opening the page never runs the agent.
+3. Click **Запустить**. The Telegram demo sees two posts in the allowed channel and finds one match. **Пауза** prevents the next pass and lets active work finish. **Снять с паузы** permits a future pass. Click **Запустить** for an immediate check.
+
+![One Telegram demo and one paused Python agent on the local board](images/agent-board.png)
+
+*The screenshot uses synthetic inputs. The card shows the last result and the current pause state separately.*
+
+### Start from the terminal
+
+The CLI and the form use the same templates. In a fresh checkout, the following commands create a Python worker and run it once.
+
+```sh
+uv run --locked holostark-agent new hello
+uv run --locked holostark-agent run hello
+```
+
+Expect `demo / hello · done · Hello from hello`. Edit `agents/hello/agent.py` and rerun the second command. For example, count pending files in a folder beside the agent.
+
+```python
+from src.holostark.sdk import LocalAgent
+
+
+class Agent(LocalAgent):
+    def check(self) -> str:
+        self.progress("Checking the inbox")
+        files = (self.directory / "inbox").glob("*.json")
+        return f"Files waiting · {sum(1 for path in files if path.is_file())}"
+```
+
+[LocalAgent](../src/holostark/sdk/runtime.py) implements [IAgent](../src/holostark/agent.py). Write one bounded `check()` and return a public summary of 1–500 characters. Put a provider adapter in `client.py` beside `agent.py` and import it with `from .client import Client`. Keep module imports side-effect free. Set timeouts on external calls and use provider-specific deduplication for writes. Raise `AgentError` with a safe instruction for the operator. Other exceptions expose only their type.
+
+| What you want to do | Where to start |
+| --- | --- |
+| Call an API, read files or poll a feed | `LocalAgent.check()`, as above |
+| Bring your own service and scheduler | [Implement the four IAgent methods](#native-python-agents) |
+| Display metrics without scheduling work | [Register an IMonitor](#monitor-a-worker-or-an-external-result) |
+| Show progress from a script in any language | [Publish a status](#connect-another-agent) |
+| Give a research task to Codex or Hermes | [Assign work](#assign-work) |
+
+### Files and lifecycle
+
+The folder name is the agent ID. `agent.json` holds the channel (`run`) and display title. The pair `run` and ID identifies a card. Give each agent its own directory. The local board discovers new manifests while open and retains the latest 16 events per agent. Restart after changing an existing binding. The CLI uses `./agents` by default. Override it with `HOLOSTARK_AGENTS_DIR` or `--directory PATH` on each command. The checkout ignores `/agents/`.
+
+```sh
+uv run --locked holostark-agent list
+uv run --locked holostark-agent status hello
+uv run --locked holostark-agent pause hello
+uv run --locked holostark-agent resume hello
+uv run --locked holostark-agent run hello --every 60
+```
+
+`--every 60` keeps the terminal open, waiting 60 seconds between passes. Pause from the board or another terminal. Ctrl+C ends the loop. A failed check exits for inspection. Single runs exit with `0` for success, `1` for a failed check and `2` for a busy or paused worker or invalid command. A file lock excludes overlapping passes across processes. A pause survives restarts.
+
+**Only load trusted agent directories.** A Python worker runs with your OS permissions. The board launches a fixed child process with a limited environment. It never accepts a shell command, import path or bot token from the browser. Terminal runs inherit the terminal environment. `--publish` controls delivery to the shared workspace. Even without that flag a custom agent runs its code and can call real services.
+
+## Monitor Telegram channels
+
+Create this agent once, via the form or CLI.
+
+```sh
+uv run --locked holostark-agent new news --template telegram --run demo
+uv run --locked holostark-agent run news
+```
+
+The default `sample` mode makes no network requests and leaves the live cursor alone. To read real posts, use a dedicated bot and [add it to the channels](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get) you administer. The [Bot API getUpdates method](https://core.telegram.org/bots/api#getupdates) consumes one bot-wide queue. Use a single poller with no webhook. The channel list filters incoming updates. It cannot grant access to other channels or retrieve their history.
+
+1. Paste the token into the empty `agents/news/bot.token` file on your machine. Keep its permissions at `0600`. Never put the token in source, the JSON settings or a chat.
+2. Replace `agents/news/channels.json` with your settings. Use actual channel usernames or negative numeric IDs as strings. Each post must belong to a listed channel. Matching is case-insensitive on text and captions. Any one keyword is enough. An empty keyword list matches all allowed posts.
+
+```json
+{
+  "mode": "live",
+  "channels": ["@your_channel", "-1001234567890"],
+  "keywords": ["python", "release"],
+  "timeout_seconds": 5
+}
+```
+
+3. Run `uv run --locked holostark-agent run news` once or add `--every 60` for monitoring. Each pass makes one bounded request for up to 100 updates. The optional poll timeout is 1–30 seconds. On a webhook conflict the worker reports a failure and leaves your webhook alone.
+
+The [reader](../src/holostark/sdk/telegram.py) counts new channel posts only. It never sends messages. It atomically saves the next offset and matching chat/message IDs for the latest nonempty batch in `.telegram.json` inside the agent directory. The board receives aggregate counts. No post text, token or chat identifiers are published. Reading and acknowledging updates affects the entire bot, including updates outside your filter.
+
+## Connect local agents to an existing workspace
+
+For a personal dashboard use `holostark-agent board`. For shared history, start the [workspace](#start-a-workspace) and use `uv run --locked holostark-agent run news --publish`. Use the same `HOLOSTARK_SOCKET` as the workspace. The outbox queues events during disconnections and retries them without running the check again.
+
+To grant manual control as well, add `agent_directory` to the existing `board` in your trusted console YAML. Paths resolve relative to the YAML file. For example, in `configs/console.local.yaml` use the following settings.
+
+```yaml
+board:
+  type: workspace
+  interactive: true
+  agent_directory: ../agents
+```
+
+Restart the console to register those workers. Their **Запустить** buttons publish to the configured socket. Only the local dashboard offers folder creation. The shared workspace accepts up to 24 combined local and configured controls. Existing process and monitor controls keep their own settings. A published status alone grants no permission to run code.
 
 ## Start a workspace
+
+The [workspace API](../src/holostark/hub/api/serve.py) listens on a private Unix socket so workers can report while the console restarts. The [agent CLI](../src/holostark/hub/cli.py) uses the same socket.
 
 On macOS or Linux, install Docker Compose, uv and a signed-in Codex CLI. Run these commands from the HoloStark checkout in one terminal.
 

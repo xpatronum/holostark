@@ -129,12 +129,26 @@ The installer replaces the unit without starting or enabling it. Keep local sett
 
 ## Extend the pipeline
 
+### Build your first agent
+
+On macOS or Linux, start the [local agent board](docs/agents.md#your-first-agent) with [uv](https://docs.astral.sh/uv/getting-started/installation/). The two starter agents work offline after installation. You can try them without a model, Docker or credentials.
+
+```sh
+uv run --locked holostark-agent board
+```
+
+Open [All agents](http://127.0.0.1:8097/#board?tab=agents), choose **+ Свой агент** and select Python or Telegram. Give it an ID and click **Создать агента → Запустить**. To add your own API, edit `check()` in `agents/<id>/agent.py`. [Краткая инструкция на русском](docs/agents.ru.md) · [Telegram setup](docs/agents.md#monitor-telegram-channels)
+
+### Interfaces
+
 | Layer | Interface | Included implementation |
 |---|---|---|
 | Recognition and speaker matching | [IRecognitionProvider, ISpeakerProfile](src/asr/mask.py) | GigaAM v4, WeSpeaker |
 | Agent harness | [IAgentHarness](src/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
 | Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Speech | [ISpeechProvider, IVoiceEngine](src/tts/mask.py) | Drama 3 PCM stream and Voice Lab |
+| Python workers | [IAgent](src/holostark/agent.py), [LocalAgent](src/holostark/sdk/runtime.py) | One-pass workers, persistent pause, Telegram channel reader |
+| Read-only health | [IMonitor](src/holostark/hub/monitoring.py) | Bounded observations, metrics and findings |
 | Agents | [IAgentRuntime, IAgentRegistry](src/holostark/agents.py) | Bounded jobs, local controls, workspace reports |
 | Application | [IRegistry, IOutput, IEventSink, IDisplay](src/holostark/mask.py) | Factory registry, WebSocket, optional event export, project screen |
 
