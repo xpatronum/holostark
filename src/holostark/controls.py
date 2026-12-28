@@ -2,10 +2,13 @@
 import asyncio
 import os
 import signal
+import sys
 from contextlib import suppress
+from pathlib import Path
 from typing import Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import Field
 
 from .agents import Assignment, Followup, IAgentRuntime, build_workers
 from .board import HoloStarClient
@@ -14,16 +17,18 @@ from .config import (
     BoardSettings,
     ConsoleConfig,
     ControlId,
+    LocalBoardSettings,
     MonitorSettings,
     ProcessSettings,
     Settings,
 )
 from .errors import Conflict, ProviderError
 from .inbox import Question, Reply
+from .sdk.catalog import MAX_AGENTS, AgentSpec, create, discover
 
 
 class Switch(Settings):
-    action: Literal["start", "stop"]
+    action: Literal["start", "stop", "pause", "resume"]
 
 
 class IAgentControl(Protocol):
@@ -135,8 +140,9 @@ class HoloStarMonitor(HoloStarClient):
 class ProcessControl:
     """Own one foreground command, with no browser-supplied arguments or shell."""
 
-    def __init__(self, config: ProcessSettings):
+    def __init__(self, config: ProcessSettings, *, socket: str | None = None):
         self.config = config
+        self.socket = socket
         self.child = None
 
     async def status(self):
@@ -154,6 +160,8 @@ class ProcessControl:
             return
         env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR", "SystemRoot") if key in os.environ}
         env.update(RUN=self.config.run, AGENT_ID=self.config.agent)
+        if self.socket:
+            env["HOLOSTARK_SOCKET"] = self.socket
         try:
             self.child = await asyncio.create_subprocess_exec(
                 *self.config.command, stdin=asyncio.subprocess.DEVNULL,
@@ -190,10 +198,66 @@ class ProcessControl:
         self.child = None
 
 
+class LocalSettings(AgentSettings):
+    type: Literal["local"] = "local"
+
+
+class NewLocalAgent(Settings):
+    name: ControlId
+    run: ControlId
+    title: str = Field(max_length=80)
+    template: Literal["basic", "telegram"]
+
+
+class LocalControl:
+    """A trusted manifest contributes one fixed command and a persistent pause switch."""
+
+    def __init__(self, spec: AgentSpec, socket: str | None):
+        self.spec = spec
+        self.config = LocalSettings(run=spec.run, agent=spec.agent, name=spec.title)
+        command = [sys.executable, "-I", "-B", "-m", "src.holostark.hub.cli", "run",
+                   spec.agent, "--directory", str(spec.directory.parent)]
+        if socket:
+            command.append("--publish")
+        self.process = ProcessControl(ProcessSettings(
+            type="process", run=spec.run, agent=spec.agent, name=spec.title, command=command
+        ), socket=socket)
+
+    async def status(self):
+        try:
+            state = (await asyncio.to_thread(self.spec.status)).value
+        except OSError as exc:
+            raise ProviderError("Не удалось прочитать состояние агента.") from exc
+        process = (await self.process.status())["state"]
+        if process == "running" and state == "enabled":
+            state = "starting"
+        return {"state": state, "failed": process == "failed"}
+
+    async def apply(self, action):
+        state = (await self.status())["state"]
+        try:
+            if action == "start" and state == "enabled":
+                await self.process.apply("start")
+            elif action == "pause" and state in ("enabled", "running", "starting"):
+                await asyncio.to_thread(self.spec.pause)
+            elif action == "resume" and state == "paused":
+                await asyncio.to_thread(self.spec.resume)
+            else:
+                raise Conflict("Состояние локального агента изменилось.")
+        except OSError as exc:
+            raise ProviderError("Не удалось изменить состояние агента.") from exc
+
+    async def close(self):
+        await self.process.close()
+
+
 class AgentControls(IAgentRuntime):
     def __init__(self, config: ConsoleConfig):
         self.workers = build_workers(config)
         self.targets: dict[str, IAgentControl] = {}
+        self.local_agents: dict[str, AgentSpec] = {}
+        self.create_lock = asyncio.Lock()
+        self.directory = Path(config.board.agent_directory) if isinstance(config.board, LocalBoardSettings) else None
         self.locks = {}
         if config.board:
             for key, item in config.agent_controls.items():
@@ -202,6 +266,58 @@ class AgentControls(IAgentRuntime):
                 elif isinstance(config.board, BoardSettings):
                     self.targets[key] = HoloStarMonitor(item, config.board.port, socket=config.board.socket)
                 self.locks[key] = asyncio.Lock()
+        board = config.board
+        if isinstance(board, (LocalBoardSettings, BoardSettings)) and board.agent_directory:
+            catalog = discover(Path(board.agent_directory))
+            if len(self.targets) + len(catalog) > MAX_AGENTS:
+                raise ValueError(f"Configure at most {MAX_AGENTS} agent controls")
+            for spec in catalog.values():
+                if self._duplicate(spec):
+                    raise ValueError("Duplicate local agent control")
+                self._attach(spec, board.socket if isinstance(board, BoardSettings) else None)
+
+    def _attach(self, spec: AgentSpec, socket: str | None = None):
+        self.targets[spec.agent] = LocalControl(spec, socket)
+        self.locks[spec.agent] = asyncio.Lock()
+        self.local_agents[spec.agent] = spec
+
+    def _duplicate(self, spec: AgentSpec) -> bool:
+        return spec.agent in self.targets or any(
+            item.run == spec.run and (item.agent == spec.agent or item.name == spec.title)
+            for item in (target.config for target in self.targets.values())
+        )
+
+    async def create_local(self, body: NewLocalAgent):
+        if self.directory is None:
+            raise HTTPException(404)
+
+        async with self.create_lock:
+            if len(self.targets) >= MAX_AGENTS:
+                raise Conflict("В одном каталоге доступно до 24 агентов.")
+            try:
+                spec = AgentSpec(self.directory / body.name, body.run, body.title)
+                if self._duplicate(spec):
+                    raise Conflict("ID или название уже занято. Выберите другое.")
+                await asyncio.to_thread(create, self.directory, body.name, body.run, body.title, body.template)
+            except (OSError, ValueError) as exc:
+                raise Conflict("Проверьте имя и права на папку агента. Существующие файлы сохранены.") from exc
+            self._attach(spec)
+            return await self.describe(body.name)
+
+    async def _discover_new(self):
+        # A local dashboard can stay open while a developer runs "new" in another
+        # terminal. Do not change any existing binding or shared workspace grants.
+        if self.directory is None or len(self.targets) >= MAX_AGENTS:
+            return
+        async with self.create_lock:
+            try:
+                catalog = await asyncio.to_thread(discover, self.directory)
+            except (OSError, ValueError):
+                # An incomplete edit must not disable controls for the other agents.
+                return
+            for spec in catalog.values():
+                if len(self.targets) < MAX_AGENTS and not self._duplicate(spec):
+                    self._attach(spec)
 
     def monitor(self, key: str) -> HoloStarMonitor:
         target = self.targets.get(key)
@@ -227,6 +343,7 @@ class AgentControls(IAgentRuntime):
                 "run": config.run, "agent": config.agent, **status}
 
     async def list(self):
+        await self._discover_new()
         rows = await asyncio.gather(*(self.describe(key) for key in self.targets))
         if self.workers:
             rows.extend(await self.workers.list())
@@ -249,6 +366,8 @@ class AgentControls(IAgentRuntime):
         return await self._delegate(key).send(key, message)
 
     async def _switch(self, key, action):
+        if action in ("pause", "resume") and not isinstance(self.targets.get(key), LocalControl):
+            raise HTTPException(404)
         if key not in self.targets:
             runtime = self._delegate(key)
             return await (runtime.stop(key) if action == "stop" else runtime.resume(key))
@@ -275,13 +394,17 @@ def install_controls(app: FastAPI, token: str):
                 request.method == "POST" and not request.headers.get("origin")):
             raise HTTPException(403)
         controls = app.state.controls
-        if not controls.targets and not controls.workers:
+        if not controls.targets and not controls.workers and controls.directory is None:
             raise HTTPException(404)
         return controls
 
     @app.get("/api/workspace/controls")
     async def list_controls(request: Request):
         return await require_console(request).list()
+
+    @app.post("/api/workspace/local-agents", status_code=201)
+    async def create_local(body: NewLocalAgent, request: Request):
+        return await require_console(request).create_local(body)
 
     @app.get("/api/workspace/controls/{key}")
     async def control_status(key: str, request: Request):
@@ -305,7 +428,7 @@ def install_controls(app: FastAPI, token: str):
     @app.post("/api/workspace/controls/{key}")
     async def switch(key: str, body: Switch, request: Request):
         controls = require_console(request)
-        return await (controls.stop(key) if body.action == "stop" else controls.resume(key))
+        return await controls._switch(key, body.action)
 
     @app.post("/api/workspace/controls/{key}/settings")
     async def change_option(key: str, body: Option, request: Request):

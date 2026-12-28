@@ -25,7 +25,7 @@ from src.holostark.collaboration import HoloStarCollaboration
 from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
-from src.holostark.config import Codex, RethinkSettings, SpeechSettings, load_config
+from src.holostark.config import Codex, ConsoleConfig, LocalBoardSettings, RethinkSettings, SpeechSettings, load_config
 from src.holostark.workspace import WorkspaceBacklog, WorkspaceReader, install_workspace
 from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
@@ -64,7 +64,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                events: Callable[[], IEventSink] = VoiceEvents,
                profile_factory: Callable[[Path], ISpeakerProfile] | None = None,
                display_factory: type[IDisplay] | None = HoloStar,
-               start_on_display: bool = False):
+               start_on_display: bool = False, console_config: ConsoleConfig | None = None):
     token = secrets.token_urlsafe(32)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     busy = asyncio.Lock()
@@ -73,7 +73,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
 
     @asynccontextmanager
     async def lifespan(app):
-        config = load_config()
+        config = console_config or load_config()
         if display_factory is None:
             config = config.model_copy(update={"board": None})
             if isinstance(config.harness, Codex):
@@ -82,7 +82,11 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         store = None
         app.state.collaboration = None
         board = backlog = None
-        if isinstance(config.board, RethinkSettings):
+        app.state.controls = AgentControls(config)
+        if isinstance(config.board, LocalBoardSettings):
+            from src.holostark.local_board import LocalBoard
+            board = LocalBoard(app.state.controls.local_agents)
+        elif isinstance(config.board, RethinkSettings):
             try:
                 from src.holostark.rethink import RethinkWorkspace
             except ModuleNotFoundError as exc:
@@ -99,7 +103,6 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                 app.state.collaboration = HoloStarCollaboration(board)
             if config.board.backlog:
                 backlog = HoloStarBacklog(config.board.port, board, socket=config.board.socket)
-        app.state.controls = AgentControls(config)
         app.state.workspace = store
         app.state.board = board
         app.state.backlog = backlog
@@ -237,7 +240,9 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     board=app.state.board is not None,
                     native_workspace=app.state.workspace is not None,
                     collaboration=app.state.collaboration is not None,
-                    agent_controls=bool(app.state.controls.targets or app.state.controls.workers),
+                    agent_controls=bool(app.state.controls.targets or app.state.controls.workers
+                                        or app.state.controls.directory is not None),
+                    local_agents=app.state.controls.directory is not None,
                     agent_monitors=app.state.collaboration is not None,
                     backlog=app.state.backlog is not None,
                     shortcuts=app.state.display_factory.shortcuts if app.state.display_factory else {},
@@ -249,7 +254,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             return Response(status_code=404)
         if request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
-        if timeline and isinstance(app.state.board, HoloStarReader):
+        if timeline and app.state.workspace is None:
             return await app.state.board.screen()
         return await app.state.board.snapshot()
 

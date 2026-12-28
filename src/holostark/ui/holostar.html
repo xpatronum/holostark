@@ -58,6 +58,7 @@
           <button id="newProject" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Проект</button>
           <button id="newChannel" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Канал</button>
           <button id="newAgent" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Агент</button>
+          <button id="newLocal" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Свой агент</button>
           <button id="newTask" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Задача</button>
         </div>
       </div>
@@ -70,8 +71,17 @@
       <div class="context">
         <button id="copy" hidden>Скопировать RUN</button>
         <span id="readonly" hidden>Только чтение</span>
+        <span id="localHint" hidden>Локальные агенты · Python</span>
       </div>
       <div id="agentControls" role="region" aria-label="Управление агентами" aria-live="polite" hidden></div>
+      <section id="firstAgent" class="panel" hidden>
+        <div>
+          <h2>Подключите первого агента</h2>
+          <p>Выберите готовый пример или начните со своего кода. Оба шаблона работают без ключей.</p>
+        </div>
+        <button id="startPython"><strong>Свой код на Python</strong><small>Добавьте логику в метод check() в файле agent.py</small></button>
+        <button id="startTelegram"><strong>Каналы Telegram</strong><small>Найдите посты по ключевым словам на тестовых данных</small></button>
+      </section>
       <section id="agentMonitors" aria-label="Состояние агентов" hidden></section>
       <div id="agentInboxes"></div>
       <div id="board">
