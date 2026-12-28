@@ -1,6 +1,5 @@
 import {showArchive} from "./archive.js";
 import {AgentControls} from "./controls.js";
-import {MonitorPanel} from "./monitors.js";
 import {Orbit} from "./orbit.js";
 
 const states = new Map([
@@ -106,7 +105,7 @@ export class ProjectBoard {
   drafts = new Map();
   data = {projects:[],cards:[],tasks:[],events:[]};
 
-  constructor(get, token, native, controls, collaboration) {
+  constructor(get, token, native, controls, collaboration, MonitorPanel) {
     this.host = get("holostar");
     this.native = native;
     this.collaboration = collaboration;
@@ -118,7 +117,7 @@ export class ProjectBoard {
     if (collaboration) this.feed.onIdle = () => {
       if (this.tab === "messages" && this.run) this.messages();
     };
-    if (collaboration) this.monitors = new MonitorPanel($("agentMonitors"),this.feed);
+    if (collaboration && MonitorPanel) this.monitors = new MonitorPanel($("agentMonitors"),this.feed);
     if (controls) {
       this.controls = new AgentControls($,this.feed);
       this.controls.followup = item => this.delegate(item);

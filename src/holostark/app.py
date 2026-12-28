@@ -238,6 +238,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     native_workspace=app.state.workspace is not None,
                     collaboration=app.state.collaboration is not None,
                     agent_controls=bool(app.state.controls.targets or app.state.controls.workers),
+                    agent_monitors=app.state.collaboration is not None,
                     backlog=app.state.backlog is not None,
                     shortcuts=app.state.display_factory.shortcuts if app.state.display_factory else {},
                     reply=(OUTPUT / "response.wav").is_file())

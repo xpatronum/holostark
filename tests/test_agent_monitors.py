@@ -377,6 +377,7 @@ def test_console_requires_token_and_refuses_other_channels_or_private_payloads(
         page = client.get("/").text
         token = re.search('name="voice-token" content="([^"]+)', page)[1]
         assert 'id="agentMonitors"' in page
+        assert client.get("/api/status").json()["agent_monitors"] is True
         assert client.get("/assets/monitors.js").status_code == 200
         assert client.get(url).status_code == 403
         headers = {"x-voice-token": token}
