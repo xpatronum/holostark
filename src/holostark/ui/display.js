@@ -1,5 +1,7 @@
+import {bind, label, locale, onLanguageChange, t} from "./i18n.js";
 import {Backlog} from "./workspace.js";
 import {Analytics,PythonChart,inlineReport} from "./analytics.js";
+import {renderAnswer} from "./answer.js";
 
 // One dialogue connection, two independently resizable views.
 export class HoloStar {
@@ -12,6 +14,7 @@ export class HoloStar {
     window.addEventListener("hashchange",()=>this.route());
     get("showPython").onclick=()=>this.showChart(true);
     get("showSummary").onclick=()=>this.showChart(false);
+    onLanguageChange(()=>this.renderTitle());
     this.reset();
     this.route();
   }
@@ -143,10 +146,10 @@ export class HoloStar {
 
   // Called on text_done. No streaming update can overwrite the card or its controls.
   attach(message,text=message.textContent) {
-    const answer={title:"Ответ",text,report:this.answer?.report};
+    const answer={heading:["Ответ","Reply"],text,report:this.answer?.report};
     const show=document.createElement("button");
     show.className="present";
-    show.textContent="На экран";
+    label(show,"На экран","Show on screen");
     if(answer.report){
       const release=inlineReport(message,answer.report,show,stats=>this.present(answer,stats));
       if(release)this.inline.set(message,release);
@@ -175,7 +178,7 @@ export class HoloStar {
         this.live=true;
         this.count=0;
         this.get("screenAgents").replaceChildren();
-        this.answer={title:"Ответ Джарвиса",text:""};
+        this.answer={heading:["Ответ Джарвиса","Jarvis’s reply"],text:""};
         this.result=this.answer;
         this.bindReport();
         this.render();
@@ -201,11 +204,8 @@ export class HoloStar {
       case "delta":
         if(!this.live)return;
         this.answer.text+=event.text;
-        if(this.result===this.answer){
-          const output=this.get("screenText");
-          if(!output.firstChild)output.append(document.createTextNode(""));
-          output.firstChild.appendData(event.text);
-        }
+        if(this.result===this.answer&&!this.get("display").hidden)
+          renderAnswer(this.get("screenText"),this.answer.text,true);
         break;
       case "text_done":
         this.last=this.answer;
@@ -231,9 +231,11 @@ export class HoloStar {
     const row=document.createElement("li");
     const name=document.createElement("strong"), stamp=document.createElement("time");
     this.count++;
-    name.textContent=event.title || "Агент "+String(this.count).padStart(2,"0");
-    stamp.textContent=new Date().toLocaleTimeString("ru-RU");
-    row.append(name,"Запуск подтверждён",stamp);
+    const now=new Date(), id=String(this.count).padStart(2,"0");
+    if(event.title)name.textContent=event.title;
+    else label(name,"Агент "+id,"Agent "+id);
+    bind(stamp,()=>now.toLocaleTimeString(locale(),{hourCycle:"h23"}));
+    row.append(name,label(document.createElement("span"),"Запуск подтверждён","Run confirmed"),stamp);
     list.prepend(row);
     if(list.childElementCount>50)list.lastElementChild.remove();
     if(this.projects && event.run){
@@ -244,6 +246,11 @@ export class HoloStar {
     else this.render();
   }
 
+  renderTitle() {
+    const {heading,title}=this.result||{};
+    renderAnswer(this.get("screenTitle"),heading?t(...heading):title||"");
+  }
+
   render() {
     const $=this.get;
     $("screenEmpty").hidden=!!this.result||!!this.analytics||!!this.count||!!this.chartVisible;
@@ -252,17 +259,17 @@ export class HoloStar {
     $("badge").hidden=!this.count;
     $("badge").textContent=this.count;
     $("screenResult").hidden=!this.result;
-    $("screenTitle").textContent=this.result?.title||"";
+    this.renderTitle();
     const text=this.result?.text||"";
     const lines=text.trim().split(/\n+/);
     if(!this.live && lines.length>1 && lines.length<=50 && lines.every((line,i)=>line.startsWith((i+1)+". "))){
       const list=document.createElement("ol");
       for(const line of lines){
         const item=document.createElement("li");
-        item.textContent=line.slice(line.indexOf(" ")+1);
+        renderAnswer(item,line.slice(line.indexOf(" ")+1));
         list.append(item);
       }
       $("screenText").replaceChildren(list);
-    }else $("screenText").textContent=text;
+    }else renderAnswer($("screenText"),text,this.live&&this.result===this.answer);
   }
 }

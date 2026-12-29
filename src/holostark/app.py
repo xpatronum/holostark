@@ -215,7 +215,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             from importlib.resources import files
             return FileResponse(files("plotly").joinpath("package_data", name), media_type="text/javascript")
         if name in {"console.js", "console.css", "theme.css", "reactor.js", "prism.svg", "mark.svg", "capture.js",
-                    "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css", "analytics.js",
+                    "display.js", "display.css", "answer.js", "i18n.js", "system-messages.js",
+                    "workspace.js", "holostar.js", "holostar.css", "analytics.js",
                     "orbit.js", "controls.js", "inbox.js", "archive.js"}:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():

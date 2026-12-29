@@ -77,6 +77,33 @@ test('Prism clamps the live signal and clears the meter when audio stops',t=>{
   assert.equal(style.size,0);
   assert.equal(samples.d,undefined);
 });
+test('switching languages preserves the live microphone, socket, draft and streamed reply',async()=>{
+  await boot();
+  const {setLanguage}=await import('../src/holostark/ui/i18n.js');
+  const connection=socket;
+  await listen();
+  const sent=socket.sent.length;
+  try {
+    $('question').value='Мой текст';
+    setLanguage('en');
+    assert.equal($('name').textContent,'Listening');
+    assert.equal($('linkState').textContent,'Connected');
+    assert.equal($('mic-status').hidden,false);
+    assert.equal($('listen').querySelector('span').textContent,'Turn off microphone');
+    socket.incoming({type:'turn',text:'Исходный вопрос'});
+    socket.incoming({type:'delta',text:'Ответ ',ms:30});
+    setLanguage('ru');
+    socket.incoming({type:'delta',text:'агента',ms:60});
+    const [user,reply]=$('messages').children;
+    assert.equal(user.textContent,'Исходный вопрос');
+    assert.equal(reply.children[1].textContent,'Ответ агента');
+    assert.equal($('question').value,'Мой текст');
+    assert.equal($('linkState').textContent,'На связи');
+    assert.equal($('mic-status').hidden,false);
+    assert.equal(socket,connection);
+    assert.equal(socket.sent.length,sent);
+  } finally {setLanguage('ru');socket.close()}
+});
 test('voice turns dismiss overlays and keep the draft separate from streamed text',async()=>{
   await boot();
   $('question').value='my draft';
@@ -94,6 +121,32 @@ test('voice turns dismiss overlays and keep the draft separate from streamed tex
     assert.equal(body.textContent,'<tag> answer');
     assert.equal($('question').value,'my draft');
   }
+});
+test('answer formatting survives split markers and leaves user text literal',async()=>{
+  await boot();
+  const title='Поиск • 120 запросов';
+  const note='Средняя задержка 12 мс | Максимум 24 мс';
+  const text='**'+title+'<br><sup>'+note+'</sup>**';
+  socket.incoming({type:'turn',text});
+  const [user,reply]=$('messages').children;
+  assert.equal(user.textContent,text);
+  const body=reply.children[1];
+  for(const char of text)socket.incoming({type:'delta',text:char,ms:20});
+  function check(node){
+    const [bold]=node.children;
+    assert.equal(bold.id,'strong');
+    const [heading,br,caption]=bold.children;
+    assert.equal(heading,title);
+    assert.equal(br.id,'br');
+    assert.equal(caption.id,'small');
+    assert.equal(caption.className,'answer-note');
+    assert.deepEqual(caption.children,[note]);
+  }
+  check(body);
+  socket.incoming({type:'text_done'});
+  socket.incoming({type:'done'});
+  check(body);
+  check($('screenText'));
 });
 async function listen(seconds=null){
   await $('listen').click();

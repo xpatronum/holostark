@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="voice-token" content="VOICE_TOKEN"><title>HoloStark · Профиль голоса</title>
+  <meta name="voice-token" content="VOICE_TOKEN"><title data-en="HoloStark · Voice profile">HoloStark · Профиль голоса</title>
   <link rel="icon" href="/assets/mark.svg">
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/live.css">
@@ -12,61 +12,61 @@
 APP_HEADER
 <main class="wrap">
   <div class="page-title">
-    <h1>Профиль голоса</h1>
-    <span id="status" role="status">Загрузка</span>
+    <h1 data-en="Voice profile">Профиль голоса</h1>
+    <span id="status" role="status" data-en="Loading">Загрузка</span>
   </div>
   <div class="layout">
     <section class="capture">
       <div class="panel-head">
-        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>Микрофон</h2>
+        <h2 data-en="Microphone"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>Микрофон</h2>
         <span class="mono" id="timer">16 кГц</span>
       </div>
       <div class="panel-body">
-        <select id="source" aria-label="Источник микрофона" hidden></select>
+        <select id="source" aria-label="Источник микрофона" data-en-aria-label="Microphone source" hidden></select>
         <p id="device" class="hint"></p>
         <div id="monitor">
-          <canvas id="wave" aria-label="Уровень звука после обработки"></canvas>
+          <canvas id="wave" aria-label="Уровень звука после обработки" data-en-aria-label="Processed audio level"></canvas>
           <div class="levels"><span id="level">Вход · —</span><strong id="vad">Ожидание</strong><span id="render">Фон · —</span></div>
         </div>
-        <div class="cue"><span class="caption" id="label">Подготовка</span><div id="prompt"></div></div>
+        <div class="cue"><span class="caption" id="label" data-en="Preparing">Подготовка</span><div id="prompt"></div></div>
         <div class="actions">
-          <button class="primary" id="start" disabled>Записать фразу</button>
-          <button id="stop" disabled>Стоп</button>
+          <button class="primary" id="start" disabled data-en="Record a phrase">Записать фразу</button>
+          <button id="stop" disabled data-en="Stop">Стоп</button>
         </div>
-        <p id="message" role="status">Подключаю модели…</p>
+        <p id="message" role="status" data-en="Connecting to models…">Подключаю модели…</p>
         <div id="partial" hidden></div>
         <div class="line sample-controls">
-          <label><input id="reply" type="checkbox" checked> Тестовый ответ Drama 3</label>
-          <button class="link" id="sample" disabled>Послушать ответ</button>
+          <label data-en="Drama 3 test reply"><input id="reply" type="checkbox" checked> Тестовый ответ Drama 3</label>
+          <button class="link" id="sample" disabled data-en="Play reply">Послушать ответ</button>
         </div>
       </div>
     </section>
     <aside>
       <section>
         <div class="panel-head">
-          <h2><svg aria-hidden="true"><use href="#icon-user"/></svg>Мой профиль</h2>
+          <h2 data-en="My profile"><svg aria-hidden="true"><use href="#icon-user"/></svg>Мой профиль</h2>
           <span id="count" class="mono"></span>
         </div>
         <div class="panel-body">
           <div class="steps" id="steps"></div>
           <p id="guide"></p>
           <div class="line profile-actions">
-            <button class="link" id="add" hidden>Добавить фразу</button>
-            <button class="link danger" id="reset" disabled>Удалить профиль</button>
+            <button class="link" id="add" hidden data-en="Add a phrase">Добавить фразу</button>
+            <button class="link danger" id="reset" disabled data-en="Delete profile">Удалить профиль</button>
           </div>
         </div>
       </section>
       <section>
         <div class="panel-head">
-          <h2><svg aria-hidden="true"><use href="#icon-wave"/></svg>Сходство</h2>
+          <h2 data-en="Similarity"><svg aria-hidden="true"><use href="#icon-wave"/></svg>Сходство</h2>
           <strong id="score">—</strong>
         </div>
         <div class="panel-body">
           <div class="scale"><div id="fill"></div><i id="cut"></i></div>
-          <div class="line threshold"><label for="threshold"><span id="thresholdMode">Порог</span> <output id="value"></output></label><button class="link" id="auto" disabled>Авто</button></div>
+          <div class="line threshold"><label for="threshold"><span id="thresholdMode" data-en="Threshold">Порог</span> <output id="value"></output></label><button class="link" id="auto" disabled data-en="Auto">Авто</button></div>
           <input type="range" min="0.20" max="0.90" step="0.001" value="0.4" id="threshold" disabled>
-          <p class="hint">В режиме «Авто» для коротких фраз и продолжения диалога порог ниже. Ползунок задаёт один порог для всех фраз. Чем он выше, тем строже проверка.</p>
-          <button id="noise" disabled>Проверить фон · 20 с</button>
+          <p class="hint" data-en="Auto lowers the threshold for short phrases and follow-ups. Use the slider to set one threshold for all phrases. Higher values require a closer match.">В режиме «Авто» для коротких фраз и продолжения диалога порог ниже. Ползунок задаёт один порог для всех фраз. Чем он выше, тем строже проверка.</p>
+          <button id="noise" disabled data-en="Test background noise · 20 s">Проверить фон · 20 с</button>
           <p id="noiseResult" class="hint"></p>
         </div>
       </section>
@@ -74,14 +74,14 @@ APP_HEADER
   </div>
   <section class="history">
     <div class="panel-head">
-      <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 3 8M3 5v6h6m3-4v5l3 2"/></svg>Последние фразы</h2>
-      <button class="link" id="clear">Очистить</button>
+      <h2 data-en="Recent phrases"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 3 8M3 5v6h6m3-4v5l3 2"/></svg>Последние фразы</h2>
+      <button class="link" id="clear" data-en="Clear">Очистить</button>
     </div>
-    <div class="panel-body" id="list"><p class="hint">Здесь появятся результаты проверки. Текст отклонённых фраз скрыт.</p></div>
+    <div class="panel-body" id="list"><p class="hint" data-en="Voice checks appear here. Rejected phrases stay hidden.">Здесь появятся результаты проверки. Текст отклонённых фраз скрыт.</p></div>
   </section>
   <footer>
-    <p>Звук обрабатывается локально. Сохраняются только числовой профиль и порог. Микрофон работает до остановки, ответа или конца таймера.</p>
-    <a href="/#voice">К ассистенту →</a>
+    <p data-en="Audio is processed locally. Only the numeric profile and threshold are saved. The microphone turns off when you stop it, get a reply or run out of time.">Звук обрабатывается локально. Сохраняются только числовой профиль и порог. Микрофон работает до остановки, ответа или конца таймера.</p>
+    <a href="/#voice" data-en="Back to assistant →">К ассистенту →</a>
   </footer>
 </main>
 </body>

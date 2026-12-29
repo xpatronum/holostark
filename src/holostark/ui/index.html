@@ -31,21 +31,21 @@ APP_HEADER
   <div class="workspace">
     <section class="hud" data-state="idle" id="hud" aria-labelledby="name">
       <div class="hudlabels mono">J.A.R.V.I.S.</div>
-      <button id="reactorButton" type="button" aria-label="Рассмотреть реактор Призма"
-              aria-haspopup="dialog" aria-controls="prismDetail" title="Рассмотреть реактор">
+      <button id="reactorButton" type="button" aria-label="Рассмотреть реактор Призма" data-en-aria-label="Inspect the Prism reactor"
+              aria-haspopup="dialog" aria-controls="prismDetail" title="Рассмотреть реактор" data-en-title="Inspect reactor">
         <img id="reactor" src="/assets/prism.svg" alt="">
         <svg aria-hidden="true"><use href="#expand"/></svg>
       </button>
       <div class="controls">
         <div class="voice-state">
-          <h1 id="name">Готов к работе</h1>
-          <p id="guide">Начните фразу со слова «Джарвис»</p>
+          <h1 id="name" data-en="Ready">Готов к работе</h1>
+          <p id="guide" data-en="Start by saying “Jarvis”">Начните фразу со слова «Джарвис»</p>
           <p id="mic-status" hidden>
             <span id="mic-mode" role="status"></span>
             <span id="mic-timer" role="timer" hidden></span>
           </p>
         </div>
-        <button id="listen" class="primary" disabled><svg><use href="#mic"/></svg><span>Включить микрофон</span></button>
+        <button id="listen" class="primary" disabled><svg><use href="#mic"/></svg><span data-en="Turn on microphone">Включить микрофон</span></button>
       </div>
       <div class="meters mono">
         <span id="level">ВХОД &nbsp; — дБ</span>
@@ -55,89 +55,94 @@ APP_HEADER
     </section>
     <section class="chat" aria-labelledby="title">
       <div class="chathead">
-        <h2 id="title">Диалог</h2>
-        <button id="defer" hidden title="Прервать ответ и проверить задачу перед отправкой">В бэклог</button>
-        <button id="clear" title="Очистить диалог и сбросить контекст"><svg><use href="#reset"/></svg>Новый диалог</button>
+        <h2 id="title" data-en="Chat">Диалог</h2>
+        <button id="defer" hidden title="Прервать ответ и проверить задачу перед отправкой" data-en-title="Stop the reply and review the task before submitting" data-en="Add to backlog">В бэклог</button>
+        <button id="clear" title="Очистить диалог и сбросить контекст" data-en-title="Clear chat and reset context" data-en="New chat"><svg><use href="#reset"/></svg>Новый диалог</button>
       </div>
       <div id="thread">
         <div id="intro">
           <div class="who mono"><span class="beacon"></span>J.A.R.V.I.S.</div>
-          <h3>Чем могу помочь, сэр?</h3>
-          <p>Задайте вопрос голосом или напишите сообщение.</p>
+          <h3 data-en="How can I help, sir?">Чем могу помочь, сэр?</h3>
+          <p data-en="Ask a question out loud or type a message.">Задайте вопрос голосом или напишите сообщение.</p>
           <div class="ideas" id="examples">
-            <button>Расскажи о своих возможностях<svg><use href="#arrow"/></svg></button>
-            <button id="boardIdea" hidden>Покажи сводку по статусам на доске<svg><use href="#arrow"/></svg></button>
-            <button id="chartIdea" hidden>Построй график функции y = sin(x) от 0 до 2π<svg><use href="#arrow"/></svg></button>
+            <button data-en="What can you do?">Расскажи о своих возможностях<svg><use href="#arrow"/></svg></button>
+            <button id="boardIdea" hidden data-en="Summarize the board by status">Покажи сводку по статусам на доске<svg><use href="#arrow"/></svg></button>
+            <button id="chartIdea" hidden data-en="Plot y = sin(x) from 0 to 2π">Построй график функции y = sin(x) от 0 до 2π<svg><use href="#arrow"/></svg></button>
           </div>
         </div>
         <div id="messages" role="log" aria-live="polite"></div>
       </div>
-      <div id="activity"><span id="timing"></span><button type="button" id="warm" title="Синтезировать тестовую фразу без воспроизведения"><svg><use href="#icon-wave"/></svg>Прогреть голос</button><button id="interrupt" hidden><svg><use href="#stop"/></svg>Прервать</button></div>
+      <div id="activity">
+        <span id="timing"></span>
+        <button type="button" id="warm" data-en="Warm up voice" title="Синтезировать тестовую фразу без воспроизведения"
+                data-en-title="Synthesize a test phrase without playing it"><svg><use href="#icon-wave"/></svg>Прогреть голос</button>
+        <button id="interrupt" hidden data-en="Interrupt"><svg><use href="#stop"/></svg>Прервать</button>
+      </div>
       <p id="remote-stop" role="status" hidden></p>
       <p id="notice" role="status" hidden></p>
       <form id="compose">
-        <button id="more" type="button" aria-label="Примеры запросов" title="Примеры запросов" aria-haspopup="dialog"><svg><use href="#plus"/></svg></button>
-        <textarea id="question" rows="1" maxlength="1600" placeholder="Напишите Джарвису…" aria-label="Сообщение Джарвису"></textarea>
-        <button id="sendQuestion" class="send" aria-label="Отправить сообщение" disabled><svg><use href="#send"/></svg></button>
+        <button id="more" type="button" aria-label="Примеры запросов" data-en-aria-label="Example prompts" title="Примеры запросов" data-en-title="Example prompts" aria-haspopup="dialog"><svg><use href="#plus"/></svg></button>
+        <textarea id="question" rows="1" maxlength="1600" placeholder="Напишите Джарвису…" data-en-placeholder="Message Jarvis…" aria-label="Сообщение Джарвису" data-en-aria-label="Message Jarvis"></textarea>
+        <button id="sendQuestion" class="send" aria-label="Отправить сообщение" data-en-aria-label="Send message" disabled><svg><use href="#send"/></svg></button>
       </form>
     </section>
   </div>
   <dialog id="prismDetail" aria-labelledby="prismTitle">
     <form method="dialog" class="dialogHead">
-      <h2 id="prismTitle"><span class="mono">HS / 02</span> Призма</h2>
-      <button aria-label="Закрыть" autofocus><svg><use href="#cross"/></svg></button>
+      <h2 id="prismTitle" data-en="Prism"><span class="mono">HS / 02</span> Призма</h2>
+      <button aria-label="Закрыть" data-en-aria-label="Close" autofocus><svg><use href="#cross"/></svg></button>
     </form>
-    <img src="/assets/prism.svg" alt="Реактор с треугольным ядром и медными обмотками">
-    <p>У Джарвиса есть сердце</p>
+    <img src="/assets/prism.svg" alt="Реактор с треугольным ядром и медными обмотками" data-en-alt="Reactor with a triangular core and copper coils">
+    <p data-en="Jarvis has a heart">У Джарвиса есть сердце</p>
   </dialog>
   <dialog id="prompts" aria-labelledby="promptsTitle">
     <form method="dialog" class="dialogHead">
-      <h2 id="promptsTitle">Примеры запросов</h2>
-      <button aria-label="Закрыть" autofocus><svg><use href="#cross"/></svg></button>
+      <h2 id="promptsTitle" data-en="Example prompts">Примеры запросов</h2>
+      <button aria-label="Закрыть" data-en-aria-label="Close" autofocus><svg><use href="#cross"/></svg></button>
     </form>
   </dialog>
   <dialog id="backlog" aria-labelledby="draftTitle">
     <form id="draft">
-      <h2 id="draftTitle">Задача в HoloStark</h2>
-      <label for="destination">Проект и канал</label>
+      <h2 id="draftTitle" data-en="HoloStark task">Задача в HoloStark</h2>
+      <label for="destination" data-en="Project and channel">Проект и канал</label>
       <select id="destination" required></select>
-      <label for="draftText">Что сделать</label>
+      <label for="draftText" data-en="Task description">Что сделать</label>
       <textarea id="draftText" rows="4" maxlength="1600" required></textarea>
       <p id="draftStatus" role="status"></p>
       <div>
-        <button type="button" id="draftClose">Отмена</button>
-        <button class="primary" id="draftSubmit" disabled>В очередь</button>
+        <button type="button" id="draftClose" data-en="Cancel">Отмена</button>
+        <button class="primary" id="draftSubmit" disabled data-en="Queue task">В очередь</button>
       </div>
     </form>
   </dialog>
-  <section class="modules" aria-label="Настройки провайдеров">
-    <label><svg><use href="#mic"/></svg><span>Источник</span>
+  <section class="modules" aria-label="Настройки провайдеров" data-en-aria-label="Provider settings">
+    <label><svg><use href="#mic"/></svg><span data-en="Audio source">Источник</span>
       <strong id="sourceName" hidden></strong><select id="source" hidden></select><svg><use href="#chevron"/></svg></label>
-    <label><svg><use href="#icon-wave"/></svg><span>Распознавание</span><select id="asr"></select><svg><use href="#chevron"/></svg></label>
-    <label><svg><use href="#chip"/></svg><span>Ассистент</span><select id="text"></select><svg><use href="#chevron"/></svg></label>
-    <label><svg><use href="#voice"/></svg><span>Озвучка</span><select id="speech"></select><svg><use href="#chevron"/></svg></label>
+    <label><svg><use href="#icon-wave"/></svg><span data-en="Speech recognition">Распознавание</span><select id="asr"></select><svg><use href="#chevron"/></svg></label>
+    <label><svg><use href="#chip"/></svg><span data-en="Assistant">Ассистент</span><select id="text"></select><svg><use href="#chevron"/></svg></label>
+    <label><svg><use href="#voice"/></svg><span data-en="Voice output">Озвучка</span><select id="speech"></select><svg><use href="#chevron"/></svg></label>
   </section>
   <footer>
     <span class="hint" id="privacy"></span>
-    <a href="/profile" id="profile">Голосовой профиль ↗</a>
+    <a href="/profile" id="profile" data-en="Voice profile ↗">Голосовой профиль ↗</a>
   </footer>
 </main>
 <template id="starTemplate">WORKSPACE_TEMPLATE</template>
-<section id="display" aria-label="Экран Джарвиса" hidden>
+<section id="display" aria-label="Экран Джарвиса" data-en-aria-label="Jarvis display" hidden>
   <div id="screenBar">
-    <div id="modes" role="group" aria-label="Вид экрана" hidden>
-      <button id="analyticsView"><svg><use href="#chip"/></svg>Аналитика</button>
-      <button id="splitView"><svg><use href="#split"/></svg>Рядом</button>
-      <button id="projectsView"><svg><use href="#network"/></svg>Проекты</button>
+    <div id="modes" role="group" aria-label="Вид экрана" data-en-aria-label="Display layout" hidden>
+      <button id="analyticsView" data-en="Analytics"><svg><use href="#chip"/></svg>Аналитика</button>
+      <button id="splitView" data-en="Split"><svg><use href="#split"/></svg>Рядом</button>
+      <button id="projectsView" data-en="Projects"><svg><use href="#network"/></svg>Проекты</button>
     </div>
     <div id="screenActions">
       <span id="screenInfo" role="status"></span>
-      <button id="screenMic" disabled><svg><use href="#mic"/></svg><span>Микрофон</span></button>
-      <button id="screenStop" hidden><svg><use href="#stop"/></svg>Стоп</button>
+      <button id="screenMic" disabled><svg><use href="#mic"/></svg><span data-en="Microphone">Микрофон</span></button>
+      <button id="screenStop" hidden data-en="Stop"><svg><use href="#stop"/></svg>Стоп</button>
     </div>
   </div>
   <div id="canvases">
-    <section id="insights" aria-label="Аналитика и ответы">
+    <section id="insights" aria-label="Аналитика и ответы" data-en-aria-label="Analytics and replies">
       <div id="insightBody">
         <article id="screenResult" tabindex="0" hidden>
           <h3 id="screenTitle"></h3>
@@ -145,52 +150,52 @@ APP_HEADER
         </article>
         <div id="screenEmpty">
           <strong>J.A.R.V.I.S.</strong>
-          <h3>Что вывести на экран?</h3>
-          <p>Выберите «На экран» в диалоге или попросите Джарвиса вывести ответ.</p>
+          <h3 data-en="What should I show?">Что вывести на экран?</h3>
+          <p data-en="Select “Show on screen” in chat or ask Jarvis to display a reply.">Выберите «На экран» в диалоге или попросите Джарвиса вывести ответ.</p>
         </div>
         <section id="launches" hidden>
-          <h3>Запуски в диалоге <span id="agentCount"></span></h3>
+          <h3 data-en="Runs in this chat">Запуски в диалоге <span id="agentCount"></span></h3>
           <ol id="screenAgents"></ol>
         </section>
         <div id="reportSwitch" class="chartControls" hidden>
-          <div role="group" aria-label="Отчёт">
-            <button id="showPython">График</button>
-            <button id="showSummary">Сводка доски</button>
+          <div role="group" aria-label="Отчёт" data-en-aria-label="Report">
+            <button id="showPython" data-en="Chart">График</button>
+            <button id="showSummary" data-en="Board summary">Сводка доски</button>
           </div>
         </div>
         <article id="pythonChart" hidden>
           <h3 id="pythonTitle"></h3>
           <div id="pythonPlot" class="plot"></div>
-          <p id="pythonError" role="alert" hidden>Не удалось показать график. Проверьте подключение к консоли.</p>
+          <p id="pythonError" role="alert" hidden data-en="Couldn’t load the chart. Check your connection to the console.">Не удалось показать график. Проверьте подключение к консоли.</p>
           <p id="pythonSource"></p>
         </article>
         <section id="analytics" hidden>
           <div class="insightHeading">
-            <h2 id="reportTitle">Сводка</h2>
-            <button id="refreshReport" title="Обновить сводку" aria-label="Обновить сводку"><svg><use href="#reset"/></svg></button>
+            <h2 id="reportTitle" data-en="Summary">Сводка</h2>
+            <button id="refreshReport" title="Обновить сводку" data-en-title="Refresh summary" aria-label="Обновить сводку" data-en-aria-label="Refresh summary"><svg><use href="#reset"/></svg></button>
           </div>
           <div class="chartControls">
-            <select id="reportProject" aria-label="Показатели проекта"><option value="">Все проекты</option></select>
-            <div role="group" aria-label="Что посчитать">
-              <button id="taskMetric" aria-pressed="true">Задачи</button>
-              <button id="agentMetric" aria-pressed="false">Агенты</button>
+            <select id="reportProject" aria-label="Показатели проекта" data-en-aria-label="Project metrics"><option value="" data-en="All projects">Все проекты</option></select>
+            <div role="group" aria-label="Что посчитать" data-en-aria-label="Metric">
+              <button id="taskMetric" aria-pressed="true" data-en="Tasks">Задачи</button>
+              <button id="agentMetric" aria-pressed="false" data-en="Agents">Агенты</button>
             </div>
           </div>
           <p id="reportState" role="status"></p>
           <div id="numbers" hidden></div>
           <div class="plots" id="plots" hidden>
-            <article><h3 id="statusHeading">По статусам</h3><div id="statusPlot" class="plot"></div></article>
-            <article><h3 id="projectHeading">По проектам</h3><div id="projectPlot" class="plot"></div></article>
+            <article><h3 id="statusHeading" data-en="By status">По статусам</h3><div id="statusPlot" class="plot"></div></article>
+            <article><h3 id="projectHeading" data-en="By project">По проектам</h3><div id="projectPlot" class="plot"></div></article>
           </div>
         </section>
       </div>
     </section>
-    <section id="holostar" hidden aria-label="Проекты HoloStark"></section>
+    <section id="holostar" hidden aria-label="Проекты HoloStark" data-en-aria-label="HoloStark projects"></section>
   </div>
   <form id="screenCompose">
     <span class="mono">J.A.R.V.I.S.</span>
-    <input id="screenQuestion" aria-label="Вопрос Джарвису" maxlength="1600" placeholder="Спросите Джарвиса о проектах и задачах…" autocomplete="off">
-    <button class="send" aria-label="Спросить Джарвиса"><svg><use href="#send"/></svg></button>
+    <input id="screenQuestion" aria-label="Вопрос Джарвису" data-en-aria-label="Question for Jarvis" maxlength="1600" placeholder="Спросите Джарвиса о проектах и задачах…" data-en-placeholder="Ask Jarvis about projects and tasks…" autocomplete="off">
+    <button class="send" aria-label="Спросить Джарвиса" data-en-aria-label="Ask Jarvis"><svg><use href="#send"/></svg></button>
   </form>
 </section>
 </body></html>
