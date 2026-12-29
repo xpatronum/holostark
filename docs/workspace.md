@@ -1,6 +1,6 @@
 # HoloStark workspace
 
-The console opens on **Ассистент**. Select **Экран** (`/#board`) or say “Джарвис, открой доску”. The same microphone, stop button and conversation work in both views. Older `/#workspace` bookmarks still open the screen.
+The console opens on **Assistant** (**Ассистент**). Switch between English and Russian with **EN / RU** at the top right. Select **Экран** (`/#board`) or say “Джарвис, открой доску”. The same microphone, stop button and conversation work in both views. Older `/#workspace` bookmarks still open the screen.
 
 For the bundled workspace, start with [agents and channels](agents.md). The [direct RethinkDB adapter](#local-rethinkdb) below is a separate storage option.
 
@@ -86,7 +86,7 @@ The configured `channels` map supplies destination labels. Use `sender_field` an
 
 ## Local RethinkDB
 
-Use this direct adapter for a standalone board without the agent API. For delegated work or external Codex hooks use [the workspace API](agents.md) instead. Keep the two schemas in separate databases.
+Use this direct adapter for a standalone board with [agent timelines, token usage and questions](agent-tracing.md). For delegated work or external Codex hooks use [the workspace API](agents.md) instead. Keep the two schemas in separate databases.
 
 From a source checkout with Docker Compose and uv, run
 
@@ -105,11 +105,13 @@ board:
   backlog: true
 ```
 
-The Compose file runs only RethinkDB. It binds the unauthenticated driver port to IPv4 loopback and disables the web admin UI. Use a trusted single-user machine. Local processes can access this database directly. To use a different port, set `HOLOSTARK_RETHINKDB_PORT` for Compose and change `board.port` to match. Use a new database for this schema. HoloStark creates the tables and message index on first connection. It does not migrate another board.
+The Compose file runs only RethinkDB. It binds the unauthenticated driver port to IPv4 loopback and disables the web admin UI. Use a trusted single-user machine. Local processes can access this database directly. To use a different port, set `HOLOSTARK_RETHINKDB_PORT` for Compose and change `board.port` to match. Use a new database for this schema. HoloStark creates the tables and indexes for messages, runs and traces on first connection. It does not migrate another board.
 
 The named volume `board_data` survives `docker compose -f docker-compose.rethinkdb.yaml down`. Use `up -d --wait` to start it again. While the database is unavailable the voice console stays usable and the board shows its connection status. A shared changefeed invalidates cached snapshots. The browser waits for changes only while the board is visible.
 
 ## Using the board
+
+For the direct adapter, open **All projects** to see agents by project and channel. Select **Needs your input** to reply to a question. The [tracing guide](agent-tracing.md) shows how to follow a run, inspect calls and export its event history.
 
 Create a project with **+ Проект**. Every project starts with **Общий**. Select a channel in the sidebar, then use **+ Канал** to add one or the star to favorite the project in your browser. Search with **⌘ K** or **Ctrl K**. A channel link includes its stable `run` identifier.
 
@@ -121,7 +123,7 @@ The map shows status reports from connected agents. A launch reported by a harne
 
 This HTTP example is for the direct adapter. For `type: workspace`, use the [agent CLI](agents.md#connect-another-agent).
 
-Use **Скопировать RUN** in a channel. A trusted local integration can publish a status and read messages using the same loopback API. Run this example from the project environment after setting `RUN` to the copied value.
+Use **Copy channel ID** (**Скопировать ID канала**) in a channel. A trusted local integration can publish a status and read messages using the same loopback API. Run this example from the project environment after setting `RUN` to the copied value.
 
 ```python
 import os
@@ -167,7 +169,7 @@ Remove the board section for the basic display, or run with `--no-board` to disa
 Start the Compose service and run the following in a POSIX shell. The database test creates and drops a uniquely named test database on the specified loopback port.
 
 ```sh
-HOLOSTARK_TEST_RETHINKDB_PORT=28015 uv run --locked --extra board --group dev python -m pytest -q tests/test_native_workspace.py
+HOLOSTARK_TEST_RETHINKDB_PORT=28015 uv run --locked --extra board --group dev python -m pytest -q tests/test_native_workspace.py tests/test_workspace_activity.py tests/test_workspace_questions.py tests/test_workspace_trace.py
 ```
 
 
