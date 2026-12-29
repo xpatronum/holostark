@@ -100,7 +100,8 @@ def test_pause_resume_and_one_pass_run_use_the_same_files(local, monkeypatch):
     screen = client.get("/api/board?timeline=true", headers=headers).json()
     assert len(screen["cards"]) == 1
     assert len(screen["events"]) == 3
-    assert "совпадений 1" in screen["cards"][0]["note"]
+    assert screen["cards"][0]["note"] == spec.history()[0]["note"]
+    assert "mode=sample posts=2 matches=1" in screen["cards"][0]["note"]
     assert "note" not in client.get("/api/board", headers=headers).json()["cards"][0]
     assert client.get("/api/board?timeline=true").status_code == 403
     assert switch("stop").status_code == 409

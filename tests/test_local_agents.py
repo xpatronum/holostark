@@ -55,6 +55,13 @@ def test_new_agent_is_a_native_worker_and_preserves_relative_imports(tmp_path, c
     assert "from .client" in entry.read_text()
 
 
+def test_telegram_quickstart_reports_the_sample_result_without_a_workspace(tmp_path, commands):
+    commands("new", "news", "--template", "telegram")
+    result = commands("run", "news")
+    assert result.splitlines()[-1] == "demo / news · done · Telegram mode=sample posts=2 matches=1"
+    assert not (tmp_path / "socket").exists()
+
+
 def test_catalog_is_data_only_even_for_paused_workers(tmp_path, commands):
     commands("new", "other")
     folder = tmp_path / "agents/other"

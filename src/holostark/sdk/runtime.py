@@ -72,11 +72,11 @@ class LocalAgent(IAgent):
         with self.spec.claim() as acquired:
             if not acquired:
                 return RunResult.BUSY
-            self.progress("Проход начат")
+            self.progress("Check started")
             try:
                 note = _summary(self.check())
             except (KeyboardInterrupt, SystemExit):
-                self._report("stopped", "Проход остановлен")
+                self._report("stopped", "Check stopped")
                 raise
             except AgentError as error:
                 self._report("blocked", str(error).strip()[:500] or "Check failed.")

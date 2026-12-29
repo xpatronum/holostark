@@ -2,7 +2,7 @@
 
 HoloStark is a voice assistant with streaming text and speech. Type a message or speak into a microphone. The console displays the reply as it arrives, and [Drama 3](docs/drama3.md) starts speaking the first sentence through audio.cpp while the assistant writes the rest.
 
-[Voice console](http://127.0.0.1:8097/) · [Voice Lab](http://127.0.0.1:8095/) · [Voice profile](http://127.0.0.1:8097/profile) · [Workspace](http://127.0.0.1:8097/#board)
+[Voice console](http://127.0.0.1:8097/) · [Voice Lab](http://127.0.0.1:8095/) · [Voice profile](http://127.0.0.1:8097/profile) · [Workspace](http://127.0.0.1:8097/#board) · [Agent SDK](#build-your-first-agent)
 
 ## Start with the microphone
 
@@ -42,19 +42,58 @@ The web interface and voice enrollment prompts are currently in Russian. The Pri
 
 ## Show something on screen
 
-[Workspace](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Select **Экран**, click **На экран** below a reply or ask “Джарвис, выведи на экран план выпуска”. The answer appears as it streams. When the assistant delegates work, the screen opens the corresponding project channel.
+[Workspace](http://127.0.0.1:8097/#board) shares the console, conversation and audio controls. Open the workspace directly or use the display action below a reply. The answer appears as it streams. When the assistant delegates work, the screen opens the corresponding project channel.
 
 `uv run holostark run` includes the [screen](docs/holostark.md#native-screen). Use `--no-board` to disable it. The assistant and its display work without a database.
 
-To plot a series from a spoken or typed request, enable the optional [Python container](docs/workspace.md#python-charts-on-request). Try a chart from the **+** menu. The result appears under the reply. Switch between **График** (chart) and **Отчёт** (summary), or choose **На экран** to expand that result. Each reply keeps its own last report, so you can revisit an earlier chart after asking for changes.
+To plot a series from a spoken or typed request, enable the optional [Python container](docs/workspace.md#python-charts-on-request). Try a chart from the **+** menu. Switch between the chart and its summary below the reply, or open the result in the workspace. Each reply keeps its own last report, so you can revisit an earlier chart after asking for changes.
 
-![The Prism voice console with an inline GPU utilization chart](docs/images/prism-console.png)
+## Build your first agent
 
-*The example uses test providers and synthetic GPU data.*
+On macOS or Linux, run these commands from the repository root with [uv](https://docs.astral.sh/uv/getting-started/installation/). The Telegram example reads sample posts locally without a bot token, database or model.
+
+```sh
+uv run --locked holostark-agent new news --template telegram
+uv run --locked holostark-agent run news
+```
+
+```text
+demo / news · working · Check started
+demo / news · working · Reading sample posts
+demo / news · done · Telegram mode=sample posts=2 matches=1
+```
+
+To build a worker that counts pending jobs, start with the Python template.
+
+```sh
+uv run --locked holostark-agent new queue
+```
+
+Replace `agents/queue/agent.py` with this check.
+
+```python
+from src.holostark.sdk import LocalAgent
+
+
+class Agent(LocalAgent):
+    def check(self) -> str:
+        jobs = self.directory.glob("*.job")
+        return f"pending={sum(job.is_file() for job in jobs)}"
+```
+
+```sh
+touch agents/queue/build.job
+uv run --locked holostark-agent run queue
+# demo / queue · done · pending=1
+```
+
+[`LocalAgent`](src/holostark/sdk/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. Run `uv run --locked holostark-agent board` to inspect both agents in a browser.
+
+[Agent guide](docs/agents.md#your-first-agent) · [Live Telegram setup](docs/agents.md#monitor-telegram-channels) · [Custom API](docs/agents.md#connect-an-api) · [RU](docs/agents.ru.md)
 
 ### Workspace and agents
 
-With a board configured, try “Джарвис, покажи сводку по статусам на доске”. Choose **На экран** on the status report to open **Экран → Рядом** with Plotly charts next to live projects. Switch to **Аналитика** or **Проекты** for a full-width view. Use [manual agent controls](docs/workspace.md#manual-agent-controls) to start, stop or pause configured workers from the project screen.
+With a board configured, ask the assistant for a status summary. Open the report in the workspace to see Plotly charts alongside live projects. Both analytics and projects have a full-width view. Use [manual agent controls](docs/workspace.md#manual-agent-controls) to start, stop or pause configured workers from the project screen.
 
 HoloStark includes the workspace API and agent CLI. To delegate research to Codex or Hermes from the same screen, follow the [agent guide](docs/agents.md). On macOS or Linux, start the database and workspace in one terminal.
 
@@ -63,13 +102,13 @@ docker compose -f docker-compose.rethinkdb.yaml up -d --wait
 uv run --extra board holostark-workspace
 ```
 
-In another terminal, launch the console and open **Экран → Проекты → + Агент**.
+In another terminal, launch the console and create an agent from the projects view.
 
 ```sh
 uv run --extra board holostark run --no-mic --config configs/agents.example.yaml
 ```
 
-Remove `--no-mic` for voice input. Try “Джарвис, запусти двух агентов и сравни SQLite и DuckDB для аналитики”. Existing users can copy the `board` and `delegation` sections into `configs/console.local.yaml`. See [paged discovery and review queues](docs/agents.md#paged-discovery-and-review-queues), [external Codex hooks](docs/agents.md#observe-external-codex-subagents), [private monitors](docs/workspace.md#monitor-settings-and-private-replies), [web search](docs/holostark.md#web-search-and-board-access) and [the direct RethinkDB adapter](docs/workspace.md#local-rethinkdb).
+Remove `--no-mic` for voice input. Try typing “Use two agents to compare SQLite and DuckDB for analytics.” Existing users can copy the `board` and `delegation` sections into `configs/console.local.yaml`. See [paged discovery and review queues](docs/agents.md#paged-discovery-and-review-queues), [external Codex hooks](docs/agents.md#observe-external-codex-subagents), [private monitors](docs/workspace.md#monitor-settings-and-private-replies), [web search](docs/holostark.md#web-search-and-board-access) and [the direct RethinkDB adapter](docs/workspace.md#local-rethinkdb).
 
 ## Choose features
 
@@ -114,7 +153,7 @@ Editable installs keep weights, profiles and generated audio under the checkout.
 ## Enable voice
 
 1. [Start Drama 3 with the console](docs/drama3.md#start-speech-with-the-console), run Voice Lab separately or configure a remote endpoint. Speech output works before microphone enrollment. The console selects **Drama 3** when the local server is ready or a remote endpoint is configured. The browser remembers your choice in the speaker menu, including when you turn speech off. The warm-up button synthesizes a short phrase without playing it. The console reports the time to the first text and audio packets.
-2. Start the [microphone console](docs/live-voice.md) without `--no-mic` and record three samples on the profile page. Say “Jarvis” once, alone or with your first request. On hearing just the name, the console replies “Слушаю, сэр.” You can continue without repeating the name for three minutes after each spoken turn. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
+2. Start the [microphone console](docs/live-voice.md) without `--no-mic` and record three samples on the profile page. Say “Jarvis” once, alone or with your first request. If you say just the name, the console acknowledges it and waits for your request. You can continue without repeating the name for three minutes after each spoken turn. A verified new request interrupts the previous answer. You can also press the stop button to cancel a turn.
 
 ## Optional Voice Lab user service
 
@@ -128,18 +167,6 @@ systemctl --user daemon-reload
 The installer replaces the unit without starting or enabling it. Keep local settings in `systemctl --user edit holostark-drama3` overrides. If you move the checkout, rerun these commands and restart the service.
 
 ## Extend the pipeline
-
-### Build your first agent
-
-On macOS or Linux, start the [local agent board](docs/agents.md#your-first-agent) with [uv](https://docs.astral.sh/uv/getting-started/installation/). The two starter agents work offline after installation. You can try them without a model, Docker or credentials.
-
-```sh
-uv run --locked holostark-agent board
-```
-
-Open [All agents](http://127.0.0.1:8097/#board?tab=agents), choose **+ Свой агент** and select Python or Telegram. Give it an ID and click **Создать агента → Запустить**. To add your own API, edit `check()` in `agents/<id>/agent.py`. [Краткая инструкция на русском](docs/agents.ru.md) · [Telegram setup](docs/agents.md#monitor-telegram-channels)
-
-### Interfaces
 
 | Layer | Interface | Included implementation |
 |---|---|---|

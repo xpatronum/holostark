@@ -44,7 +44,7 @@ def test_default_is_offline_even_with_credentials(telegram):
     spec, connection = telegram
     enable(spec, mode="sample", channels=["@DEMO_NEWS"], keywords=["release"])
     assert load_agent(spec).run() == RunResult.OK
-    assert "демо · постов 2 · совпадений 1" in spec.history()[0]["note"]
+    assert spec.history()[0]["note"] == "Telegram mode=sample posts=2 matches=1"
     connection.assert_not_called()
     assert not (spec.directory / ".telegram.json").exists()
 
@@ -74,7 +74,7 @@ def test_filters_before_matching_and_acknowledges_only_a_committed_batch(telegra
     previous = read_json(cursor)
     assert previous["offset"] == 7
     assert previous["matches"] == [{"chat_id": -100, "message_id": 102}, {"chat_id": -101, "message_id": 103}]
-    assert "постов 3 · совпадений 2" in published[-1]["note"]
+    assert published[-1]["note"] == "Telegram mode=live posts=3 matches=2"
     assert all(
         v not in str(published) + str(spec.history()) + str(previous)
         for v in (TOKEN, "Linux", "macOS", "private")
@@ -82,7 +82,7 @@ def test_filters_before_matching_and_acknowledges_only_a_committed_batch(telegra
     assert "-100" not in str(published)
     assert cursor.stat().st_mode & 0o077 == 0
     # A new worker process would read the same cursor. A repeated page produces zero work.
-    assert "постов 0 · совпадений 0" in ChannelMonitor.from_directory(spec.directory).check()
+    assert ChannelMonitor.from_directory(spec.directory).check() == "Telegram mode=live posts=0 matches=0"
     assert json.loads(conn.request.call_args.args[2])["offset"] == 7
     assert read_json(cursor) == previous
     assert conn.close.call_count == 2
@@ -163,7 +163,7 @@ def test_private_token_is_required_and_bot_switch_resets_cursor(telegram):
     enable(spec, keywords=[])
     respond(connection, [post(45, text="A"), post(46, text="B")])
     assert agent.run() == RunResult.OK
-    assert "совпадений 2" in spec.history()[0]["note"]
+    assert "matches=2" in spec.history()[0]["note"]
     path.write_text("9876:second-test-bot")
     respond(connection, [])
     assert agent.run() == RunResult.OK

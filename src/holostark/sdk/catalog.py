@@ -140,7 +140,7 @@ BASIC = """from src.holostark.sdk import LocalAgent
 
 class Agent(LocalAgent):
     def check(self) -> str:
-        self.progress("Проверяю проект")
+        self.progress("Checking project")
         return "Hello from " + self.spec.agent
 """
 
@@ -151,7 +151,7 @@ from src.holostark.sdk.telegram import ChannelMonitor
 class Agent(LocalAgent):
     def check(self) -> str:
         monitor = ChannelMonitor.from_directory(self.directory)
-        self.progress("Проверяю тестовые посты" if monitor.mode == "sample" else "Читаю новые посты Telegram")
+        self.progress("Reading sample posts" if monitor.mode == "sample" else "Polling Telegram")
         return monitor.check()
 """
 

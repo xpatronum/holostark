@@ -108,7 +108,7 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
     assert len(board["events"]) == 6
     card = board["cards"][0]
     assert (card["run"], card["agent"], card["state"]) == ("channel", "news", "done")
-    assert "совпадений 1" in card["note"]
+    assert "mode=sample posts=2 matches=1" in card["note"]
     assert "Python release notes" not in str(board)
 
 

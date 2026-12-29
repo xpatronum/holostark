@@ -166,8 +166,7 @@ class ChannelMonitor:
             posts, matches, _ = self._select(_SAMPLE, 0)
         else:
             posts, matches = self._poll()
-        source = "Telegram · демо" if self.mode == "sample" else "Telegram"
-        return f"{source} · постов {posts} · совпадений {len(matches)}"
+        return f"Telegram mode={self.mode} posts={posts} matches={len(matches)}"
 
     def _poll(self) -> tuple[int, list[dict]]:
         cursor = self.directory / ".telegram.json"

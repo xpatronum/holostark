@@ -1,33 +1,25 @@
-# Agents in HoloStark
+# HoloStark agent SDK
 
-[По-русски](agents.ru.md) · [First agent](#your-first-agent) · [Telegram](#monitor-telegram-channels) · [Shared workspace](#start-a-workspace) · [Native IAgent](#native-python-agents) · [Health checks](#monitor-a-worker-or-an-external-result)
+[Quickstart](#your-first-agent) · [API adapters](#connect-an-api) · [Telegram](#monitor-telegram-channels) · [Workspace](#start-a-workspace) · [IAgent](#native-python-agents) · [IMonitor](#monitor-a-worker-or-an-external-result) · [RU](agents.ru.md)
 
 ## Your first agent
 
-From a HoloStark checkout on macOS or Linux, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run one command. The first launch installs the Python dependencies. Both examples work without Docker, voice models, a provider login or a bot token.
+Run the commands from a HoloStark checkout on macOS or Linux with [uv](https://docs.astral.sh/uv/getting-started/installation/). The first run installs the Python dependencies. Both templates work offline after that. If you already built `queue` in the [README](../README.md#build-your-first-agent), skip to [API adapters](#connect-an-api).
 
 ```sh
-uv run --locked holostark-agent board
+uv run --locked holostark-agent new queue
+uv run --locked holostark-agent run queue
 ```
 
-1. Open [All agents](http://127.0.0.1:8097/#board?tab=agents) and click **+ Свой агент**. If port 8097 is busy, add `--port 8098` and open the URL printed in your terminal.
-2. Choose **Python** or **Telegram**. Set the ID to `news` and keep `demo` as the project channel. Click **Создать агента**. The card appears immediately. Creating a folder or opening the page never runs the agent.
-3. Click **Запустить**. The Telegram demo sees two posts in the allowed channel and finds one match. **Пауза** prevents the next pass and lets active work finish. **Снять с паузы** permits a future pass. Click **Запустить** for an immediate check.
+The last line is `demo / queue · done · Hello from queue`.
 
-![One Telegram demo and one paused Python agent on the local board](images/agent-board.png)
-
-*The screenshot uses synthetic inputs. The card shows the last result and the current pause state separately.*
-
-### Start from the terminal
-
-The CLI and the form use the same templates. In a fresh checkout, the following commands create a Python worker and run it once.
-
-```sh
-uv run --locked holostark-agent new hello
-uv run --locked holostark-agent run hello
+```text
+agents/queue/
+├── agent.json    # {"run": "demo", "title": "queue"}
+└── agent.py      # class Agent(LocalAgent)
 ```
 
-Expect `demo / hello · done · Hello from hello`. Edit `agents/hello/agent.py` and rerun the second command. For example, count pending files in a folder beside the agent.
+Replace `agents/queue/agent.py` with a check that counts pending jobs.
 
 ```python
 from src.holostark.sdk import LocalAgent
@@ -35,50 +27,97 @@ from src.holostark.sdk import LocalAgent
 
 class Agent(LocalAgent):
     def check(self) -> str:
-        self.progress("Checking the inbox")
-        files = (self.directory / "inbox").glob("*.json")
-        return f"Files waiting · {sum(1 for path in files if path.is_file())}"
+        jobs = self.directory.glob("*.job")
+        return f"pending={sum(job.is_file() for job in jobs)}"
 ```
 
-[LocalAgent](../src/holostark/sdk/runtime.py) implements [IAgent](../src/holostark/agent.py). Write one bounded `check()` and return a public summary of 1–500 characters. Put a provider adapter in `client.py` beside `agent.py` and import it with `from .client import Client`. Keep module imports side-effect free. Set timeouts on external calls and use provider-specific deduplication for writes. Raise `AgentError` with a safe instruction for the operator. Other exceptions expose only their type.
+```sh
+touch agents/queue/build.job
+uv run --locked holostark-agent run queue
+```
 
-| What you want to do | Where to start |
+```text
+demo / queue · working · Check started
+demo / queue · done · pending=1
+```
+
+[`LocalAgent`](../src/holostark/sdk/runtime.py) implements [`IAgent`](../src/holostark/agent.py). Each pass calls `check()` once under a file lock. The SDK saves the result and releases the lock even if the check fails. No registration step is required.
+
+| Integration | Entry point |
 | --- | --- |
-| Call an API, read files or poll a feed | `LocalAgent.check()`, as above |
-| Bring your own service and scheduler | [Implement the four IAgent methods](#native-python-agents) |
-| Display metrics without scheduling work | [Register an IMonitor](#monitor-a-worker-or-an-external-result) |
-| Show progress from a script in any language | [Publish a status](#connect-another-agent) |
-| Give a research task to Codex or Hermes | [Assign work](#assign-work) |
+| Poll an API, directory or feed | [`LocalAgent.check()`](#connect-an-api) |
+| Use an existing worker and scheduler | [`IAgent`](#native-python-agents) with `run()`, `status()`, `pause()` and `resume()` |
+| Report health without starting work | [`IMonitor.observe()`](#monitor-a-worker-or-an-external-result) |
+| Publish status from a script in any language | [`holostark-agent update`](#connect-another-agent) |
+| Delegate a task to Codex or Hermes | [`manage_agents`](#assign-work) |
+
+### Connect an API
+
+Keep the adapter in `agents/queue/client.py` and import it from `agent.py` with `from .client import Client`. Create the client inside `check()`. Keep imports free of network calls.
+
+| Inside `check()` | Effect |
+| --- | --- |
+| `self.progress("Reading the queue")` | Emit a `working` event during the check. |
+| `return f"pending={count}"` | Emit `done` with a public summary of 1–500 characters. |
+| `raise AgentError("Check API credentials")` | Emit `blocked` with a safe instruction. Import `AgentError` from `src.holostark.sdk`. |
+| Unhandled exception | Emit `blocked` with the exception type. Raw provider errors stay out of reports. |
+
+Set a timeout and a maximum page count for each pass. For writes, use the provider's idempotency key or persist a receipt before retrying. The local lock prevents overlapping checks. It cannot confirm what a remote API accepted.
+
+A coding assistant working in your checkout can build the adapter from an endpoint, a sample response and the expected output.
+
+> Create a local agent named `tickets` in project channel `ops`. Use `GET /issues` with a five-second timeout. For `{"items":[{"status":"open"},{"status":"closed"}]}`, report `open=1`. Put the HTTP client in `client.py`, use a mock response for the test and show me how to configure the base URL and token locally. Keep credentials and issue text out of reports.
 
 ### Files and lifecycle
 
-The folder name is the agent ID. `agent.json` holds the channel (`run`) and display title. The pair `run` and ID identifies a card. Give each agent its own directory. The local board discovers new manifests while open and retains the latest 16 events per agent. Restart after changing an existing binding. The CLI uses `./agents` by default. Override it with `HOLOSTARK_AGENTS_DIR` or `--directory PATH` on each command. The checkout ignores `/agents/`.
+The CLI discovers `agents/<id>/agent.json` without importing worker code. The folder name is the ID. The manifest sets the display title and project channel (`run`). The pair `(run, id)` identifies a card. `new` creates a fresh directory and refuses to overwrite an existing one. Git ignores `/agents/` in this checkout.
 
 ```sh
 uv run --locked holostark-agent list
-uv run --locked holostark-agent status hello
-uv run --locked holostark-agent pause hello
-uv run --locked holostark-agent resume hello
-uv run --locked holostark-agent run hello --every 60
+uv run --locked holostark-agent status queue
+uv run --locked holostark-agent pause queue
+uv run --locked holostark-agent resume queue
+uv run --locked holostark-agent run queue --every 60
 ```
 
-`--every 60` keeps the terminal open, waiting 60 seconds between passes. Pause from the board or another terminal. Ctrl+C ends the loop. A failed check exits for inspection. Single runs exit with `0` for success, `1` for a failed check and `2` for a busy or paused worker or invalid command. A file lock excludes overlapping passes across processes. A pause survives restarts.
+- `pause` lets the current pass finish and persists across restarts. `resume` permits the next pass. Use `run` for an immediate check.
+- `--every 60` waits 60 seconds between passes in the foreground. Ctrl+C ends the loop. A failed check exits for inspection.
+- A single run exits with `0` on success, `1` on check failure or `2` for a busy or paused worker or invalid command.
+- Set `HOLOSTARK_AGENTS_DIR` to change the default root. A command's `--directory PATH` takes precedence.
 
-**Only load trusted agent directories.** A Python worker runs with your OS permissions. The board launches a fixed child process with a limited environment. It never accepts a shell command, import path or bot token from the browser. Terminal runs inherit the terminal environment. `--publish` controls delivery to the shared workspace. Even without that flag a custom agent runs its code and can call real services.
+### Local board
+
+```sh
+uv run --locked holostark-agent board
+```
+
+Open the URL printed in your terminal. Use `board --port 8098` if port 8097 is busy. The board discovers new manifests while open and shows the latest 16 events per agent. Restart it after changing an existing binding. The CLI and the form use the same templates. Creating or viewing a card never starts a check.
+
+**Only load trusted agent directories.** Python agents run with your OS permissions. The board uses a fixed child process with a limited environment. The browser cannot supply a command, import path or bot token. Terminal runs inherit the terminal environment. `--publish` controls report delivery only. Custom code can call real services on every run.
 
 ## Monitor Telegram channels
 
-Create this agent once, via the form or CLI.
+Skip `new` if you already created `news` in the README or on the board.
 
 ```sh
-uv run --locked holostark-agent new news --template telegram --run demo
+uv run --locked holostark-agent new news --template telegram
 uv run --locked holostark-agent run news
 ```
 
-The default `sample` mode makes no network requests and leaves the live cursor alone. To read real posts, use a dedicated bot and [add it to the channels](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get) you administer. The [Bot API getUpdates method](https://core.telegram.org/bots/api#getupdates) consumes one bot-wide queue. Use a single poller with no webhook. The channel list filters incoming updates. It cannot grant access to other channels or retrieve their history.
+```text
+demo / news · working · Check started
+demo / news · working · Reading sample posts
+demo / news · done · Telegram mode=sample posts=2 matches=1
+```
 
-1. Paste the token into the empty `agents/news/bot.token` file on your machine. Keep its permissions at `0600`. Never put the token in source, the JSON settings or a chat.
-2. Replace `agents/news/channels.json` with your settings. Use actual channel usernames or negative numeric IDs as strings. Each post must belong to a listed channel. Matching is case-insensitive on text and captions. Any one keyword is enough. An empty keyword list matches all allowed posts.
+In `sample` mode the [reader](../src/holostark/sdk/telegram.py) processes three test posts. Two are from `@demo_news` and only one matches the keywords. A third post contains “Python” but comes from a different channel, so the reader skips it. The check makes no network requests and leaves the token and live cursor untouched.
+
+### Live mode
+
+Use a dedicated bot and [add it to the channels](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get) you administer. [`getUpdates`](https://core.telegram.org/bots/api#getupdates) consumes one bot-wide queue, including updates outside your filter. Use a single poller with no webhook. The channel list filters incoming updates. It cannot grant access to other channels or retrieve their history.
+
+1. Save the token in the empty `agents/news/bot.token` file with permissions `0600`. Keep it out of source, JSON settings and chat.
+2. Replace `agents/news/channels.json` with your settings. Use channel usernames or negative numeric IDs as strings. A single keyword match in the text or caption is sufficient. Matching is case-insensitive. An empty list matches all allowed posts.
 
 ```json
 {
@@ -89,9 +128,9 @@ The default `sample` mode makes no network requests and leaves the live cursor a
 }
 ```
 
-3. Run `uv run --locked holostark-agent run news` once or add `--every 60` for monitoring. Each pass makes one bounded request for up to 100 updates. The optional poll timeout is 1–30 seconds. On a webhook conflict the worker reports a failure and leaves your webhook alone.
+3. Run `uv run --locked holostark-agent run news` once or add `--every 60` for monitoring. Each pass makes one request for up to 100 updates. The poll timeout is 1–30 seconds. On a webhook conflict the worker reports a failure and leaves your webhook alone.
 
-The [reader](../src/holostark/sdk/telegram.py) counts new channel posts only. It never sends messages. It atomically saves the next offset and matching chat/message IDs for the latest nonempty batch in `.telegram.json` inside the agent directory. The board receives aggregate counts. No post text, token or chat identifiers are published. Reading and acknowledging updates affects the entire bot, including updates outside your filter.
+The reader counts new channel posts and never sends messages. It atomically saves the next offset and matching chat/message IDs for the latest nonempty batch in `agents/news/.telegram.json`. The board receives aggregate counts. Post text, tokens and chat identifiers stay off the board.
 
 ## Connect local agents to an existing workspace
 
@@ -106,7 +145,7 @@ board:
   agent_directory: ../agents
 ```
 
-Restart the console to register those workers. Their **Запустить** buttons publish to the configured socket. Only the local dashboard offers folder creation. The shared workspace accepts up to 24 combined local and configured controls. Existing process and monitor controls keep their own settings. A published status alone grants no permission to run code.
+Restart the console to register those workers. Checks started from the console publish to the configured socket. Only the local dashboard offers folder creation. The shared workspace accepts up to 24 combined local and configured controls. Existing process and monitor controls keep their own settings. A published status alone grants no permission to run code.
 
 ## Start a workspace
 
@@ -130,9 +169,9 @@ Remove `--no-mic` for voice. To preserve your existing configuration, copy the `
 
 ## Assign work
 
-* Open **Экран → Проекты → + Агент**. Enter a title, choose an enabled provider and describe the task. The result appears under the assigned agent in the configured channel, initially `jarvis`.
-* With the Codex assistant, try “Джарвис, запусти двух агентов параллельно. Пусть один сравнит SQLite и DuckDB для аналитики, второй проверит ограничения по памяти. Дождись отчётов и дай сводку.” The screen follows the delegated work. For a long job, ask for progress in the same conversation or open the card later.
-* Use **Стоп** while a job runs. From its card, **Продолжить** starts a follow-up with up to four previous exchanges. **Повторить** retries the interrupted task or repeats the original assignment. It starts a fresh provider turn. An unconfirmed remote stop disables retry to avoid duplicate work.
+* Create an agent from the projects view. Enter a title, choose an enabled provider and describe the task. The result appears under the assigned agent in the configured channel, initially `jarvis`.
+* With the Codex assistant, try typing “Start two agents in parallel. Have one compare SQLite and DuckDB for analytics and the other check memory limits. Wait for both reports and summarize the findings.” The screen follows the delegated work. For a long job, ask for progress in the same conversation or open the card later.
+* Stop active work from the card. A follow-up includes up to four previous exchanges. A retry starts a fresh provider turn with the original assignment. If the remote stop is unconfirmed, the console disables retry to avoid duplicate work.
 * The example allows three concurrent jobs across the console and up to three launches per assistant turn. Each job has a 120-second timeout. The console retains up to 48 jobs for control. Starting a new conversation clears model access to previous jobs. Reports and status history persist in RethinkDB across restarts. Process handles and conversation context live only in memory.
 
 The Codex assistant gets the `manage_agents` tool only when `delegation` is configured. Its actions are `spawn`, `list`, `status`, `wait`, `send`, `stop` and `resume`. Voice controls apply to that conversation's own children. Native Codex delegation, shell commands and Codex hooks remain disabled inside this harness. HoloStark starts each worker through its own provider and publishes the card before starting work. Child Codex harnesses have no board, Python, approval or delegation tools. For Hermes, enable the optional block in the example and configure a restricted gateway profile. The gateway determines which tools it can run.
@@ -285,7 +324,7 @@ Use an owner-only directory and a single worker lock for each queue. Call `Match
 
 For external writes, the adapter must persist a reservation before each attempt and a verified receipt before returning `CONFIRMED`. Keep uncertain entries out of future dispatch until reconciliation. An atomic queue file alone cannot guarantee exactly-once delivery.
 
-An execution can include an optional `discovery` object. The **Запуски** view displays aggregate counts, including zeroes. Omit unknown metrics. The API rejects arbitrary fields, negative values and free text in this object.
+An execution can include an optional `discovery` object. The execution history displays aggregate counts, including zeroes. Omit unknown metrics. The API rejects arbitrary fields, negative values and free text in this object.
 
 ```json
 {"discovery":{"pages":2,"discovered":3,"duplicates":1,"excluded":1,"recent":1,"reviewed":1,"eligible":1,"queued":1,"remaining":0}}
