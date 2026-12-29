@@ -490,6 +490,7 @@ dependencies = [
 
 [package.optional-dependencies]
 board = [
+    { name = "filelock" },
     { name = "rethinkdb" },
 ]
 capture = [
@@ -530,6 +531,7 @@ requires-dist = [
     { name = "ctranslate2", marker = "extra == 'evaluation'", specifier = "==4.8.1" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "faster-whisper", marker = "extra == 'evaluation'", specifier = "==1.2.1" },
+    { name = "filelock", marker = "extra == 'board'", specifier = ">=4,<5" },
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "huggingface-hub", marker = "extra == 'lab'", specifier = "==0.36.2" },
     { name = "numpy", specifier = ">=1.26,<3" },

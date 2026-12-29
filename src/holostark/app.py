@@ -86,7 +86,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             try:
                 from src.holostark.rethink import RethinkWorkspace
             except ModuleNotFoundError as exc:
-                if exc.name != "rethinkdb":
+                if exc.name not in {"rethinkdb", "filelock"}:
                     raise
                 raise RuntimeError("Install the board extra with uv run --extra board holostark run") from exc
             store = RethinkWorkspace(config.board)
@@ -258,6 +258,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             return Response(status_code=404)
         if request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
+        if app.state.workspace is not None:
+            return BoardAnalytics.native_report(await app.state.workspace.page(), project)
         return BoardAnalytics.capture(await app.state.board.snapshot()).report(project)
 
     @app.post("/api/board/backlog")
