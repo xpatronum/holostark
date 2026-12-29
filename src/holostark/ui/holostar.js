@@ -1,100 +1,17 @@
+import {bind, label, locale, localize, onLanguageChange, t} from "./i18n.js";
 import {showArchive} from "./archive.js";
 import {AgentControls} from "./controls.js";
 import {Orbit} from "./orbit.js";
+import {BoardFeed} from "./workspace.js";
+import {badge, BoardError, boardMessage, channelPath, channelTitle, date, el, link, options, roleLabel, states} from "./board-view.js";
+import {openQuestion, renderInbox} from "./board-tasks.js";
+import {ActivityBoard, roster} from "./activity.js";
+import {ExecutionView} from "./executions.js";
 
-const states = new Map([
-  ["queued","В очереди"], ["working","В работе"], ["blocked","Перепроверка"],
-  ["done","Готово"], ["stopped","Остановлено"]
-]);
-const tabs = {board:"Обзор", tasks:"Все задачи", history:"История", agents:"Все агенты", messages:"Обсуждение"};
-const date = new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
-
-function el(tag, text, cls) {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  if (cls) node.className = cls;
-  return node;
-}
-
-function link(label, tab, run = "") {
-  const node = el("a",label);
-  const params = new URLSearchParams({tab});
-  if (run) params.set("run",run);
-  node.href = "#board?" + params;
-  return node;
-}
-
-function badge(item) {
-  const node = el("span",states.get(item.state) || item.state,"status");
-  node.dataset.state = item.state;
-  return node;
-}
-
-function options(select, rows, current = "") {
-  select.replaceChildren(...rows.map(([key,title]) => new Option(title,key)));
-  if (rows.some(([key]) => key === current)) select.value = current;
-}
-
-class BoardFeed {
-  constructor(token, native, receive, status) {
-    this.headers = {"x-voice-token":token};
-    this.native = native;
-    this.receive = receive;
-    this.status = status;
-  }
-
-  async request(path, data, signal) {
-    const response = await fetch("/api/workspace" + path,{
-      headers:{...this.headers, "Content-Type":"application/json"}, signal,
-      method:data ? "POST" : "GET", body:data ? JSON.stringify(data) : undefined
-    });
-    if (response.status === 204) return null;
-    const value = await response.json();
-    if (!response.ok) throw Error(value.error || "Проверьте поля формы и подключение.");
-    return value;
-  }
-
-  stop() {
-    clearTimeout(this.timer);
-    this.controller?.abort();
-  }
-
-  start() {
-    this.stop();
-    const request = this.controller = new AbortController();
-    this.poll(request.signal);
-  }
-
-  async poll(signal, revision) {
-    let delay = this.native ? 50 : 4000;
-    try {
-      let data;
-      if (this.native) {
-        data = await this.request(revision ? "?after=" + encodeURIComponent(revision) : "",null,signal);
-      } else {
-        const res = await fetch("/api/board?timeline=true",{headers:this.headers,signal});
-        if (!res.ok) throw Error("Нет связи с HoloStark.");
-        data = await res.json();
-        const signature = JSON.stringify(data);
-        if (signature === revision) data = null;
-        else revision = signature;
-      }
-      if (signal.aborted) return;
-      if (!data) this.onIdle?.();
-      if (data) {
-        this.receive(data);
-        if (this.native) revision = data.revision;
-      }
-      this.status(true);
-    } catch (err) {
-      if (signal.aborted) return;
-      this.status(false,err.message);
-      delay = 3500;
-      revision = null;
-    }
-    if (!signal.aborted) this.timer = setTimeout(() => this.poll(signal,revision),delay);
-  }
-}
+const tabs = () => ({
+  board:t("Обзор","Overview"), tasks:t("Все задачи","All tasks"), history:t("История","History"),
+  agents:t("Все агенты","All agents"), messages:t("Обсуждение","Discussion"),
+  questions:t("Вопросы агентов","Agent questions"), map:t("Карта агентов","Agent map")});
 
 export class ProjectBoard {
   tab = "board";
@@ -127,6 +44,18 @@ export class ProjectBoard {
         $("newAgent").onclick = () => this.delegate();
       }).catch(()=>{ $("newAgent").hidden = true; });
     }
+    this.executions = new ExecutionView(this);
+    this.overview = new ActivityBoard(this);
+    $("shell").classList.toggle("native",native);
+    $("openMap").hidden = $("navQuestions").hidden = !native;
+    if (native) $("crumbs").after(this.root.querySelector(".heading"));
+    if (!native) {
+      $("homeTab").lastChild.textContent = " Карта";
+      $("homeTab").dataset.en = "Map";
+    }
+    $("sheet").onclose = () => {
+      if (!$("sheet").open) this.executions.close();
+    };
     this.map = new Orbit($,agent => this.details(agent));
     this.key = native ? "holostar.native.favorites" : "holostar.favorites";
     try { this.favorites = new Set(JSON.parse(localStorage.getItem(this.key) || "[]")); } catch {}
@@ -151,15 +80,16 @@ export class ProjectBoard {
     $("copy").onclick = async () => {
       try {
         await navigator.clipboard.writeText(this.run);
-        $("copy").textContent = "RUN скопирован";
-      } catch { $("copy").textContent = this.run; }
+        label($("copy"),"ID канала скопирован","Channel ID copied");
+      } catch { label($("copy"),this.run,this.run); }
     };
     $("openTasks").onclick = () => this.navigate("tasks");
     $("eventLog").onclick = () => this.navigate("history");
     $("openHistory").onclick = $("eventLog").onclick;
     if (collaboration) {
       $("openHistory").lastChild.textContent = " Запуски";
-      $("openHistory").onclick = () => showArchive(this.modal("Запуски"),this.feed,this.agents,badge,this.run);
+      $("openHistory").dataset.en = "Runs";
+      $("openHistory").onclick = () => showArchive(this.modal(() => t("Запуски","Runs")),this.feed,this.agents,badge,this.run);
     }
     $("cards").onclick = () => { this.kanban = false; this.members(); };
     $("lanes").onclick = () => { this.kanban = true; this.members(); };
@@ -183,6 +113,13 @@ export class ProjectBoard {
       }
     });
     document.addEventListener("visibilitychange", () => this.sync());
+    localize(this.root);
+    label($("connection"),"Синхронизация","Syncing");
+    onLanguageChange(() => {
+      localize(this.root);
+      this.sortChannels();
+      this.render(true);
+    });
   }
 
   menu(open) {
@@ -192,7 +129,7 @@ export class ProjectBoard {
   }
 
   navigate(tab, run = this.run) {
-    if (tab === "messages" && !run) run = this.channels[0]?.run;
+    if (tab === "messages" && !run && this.channels.length === 1) run = this.channels[0].run;
     location.hash = link("",tab,run).hash;
   }
 
@@ -211,22 +148,34 @@ export class ProjectBoard {
     const changed = visible === this.host.hidden;
     this.host.hidden = !visible;
     this.$("sheet").close();
+    this.pendingTrace = null;
     this.map.expand(false);
     this.thread?.abort();
     if (visible) {
       const args = new URLSearchParams(query);
-      this.tab = Object.hasOwn(tabs,args.get("tab")) ? args.get("tab") : "board";
+      this.tab = Object.hasOwn(tabs(),args.get("tab")) ? args.get("tab") : "board";
+      if (["questions","map"].includes(this.tab) && !this.native) this.tab = "board";
       this.run = args.get("run") || "";
-      if (this.tab === "messages" && (!this.editable || !this.run)) this.tab = "board";
+      if (this.native && this.run && args.get("trace")) this.pendingTrace = args.get("trace");
+      if (this.tab === "messages" && !this.editable) this.tab = "board";
       this.$("recipient").replaceChildren();
-      this.$("copy").textContent = "Скопировать RUN";
+      label(this.$("copy"),"Скопировать ID канала","Copy channel ID");
       this.$("pane").scrollTop = 0;
       this.$("posts").replaceChildren();
       this.$("message").value = this.drafts.get(this.run) || "";
-      this.$("postStatus").textContent = "";
+      label(this.$("postStatus"),"","");
       this.render();
+      this.openPendingTrace();
     }
     if (changed) this.sync();
+  }
+
+  openPendingTrace() {
+    if (!this.pendingTrace || !this.data.supports_traces || !this.channels.some(row => row.run === this.run)) return;
+    const execution = this.pendingTrace;
+    this.pendingTrace = null;
+    history.replaceState(history.state,"",link("",this.tab,this.run).hash);
+    this.executions.trace({run:this.run,execution});
   }
 
   sync() {
@@ -241,16 +190,27 @@ export class ProjectBoard {
 
   status(ok, reason) {
     const $ = this.$;
-    $("connection").textContent = ok ? "Синхронизировано" : "Нет синхронизации";
+    const status = () => ok ? t("Синхронизировано","Synced") : t("Нет синхронизации","Out of sync");
+    bind($("connection"),status);
+    bind($("connection"),status,"title");
     $("connection").classList.toggle("online",ok);
     $("warning").hidden = ok;
-    $("warning").textContent = ok ? "" : (reason || "Проекты недоступны.") + " Повторное подключение…";
+    bind($("warning"),() => ok ? "" : (reason ? boardMessage(reason) : t("Проекты недоступны.","Projects unavailable.")) +
+      t(" Повторное подключение…"," Reconnecting…"));
   }
 
   receive(data) {
+    const readings = data.board_revision && data.board_revision === this.data.board_revision;
     this.data = data;
+    this.roster = roster(data);
+    this.executions.refresh(this.roster);
+    if (readings && this.native && !["agents","map"].includes(this.tab)) {
+      this.agents = this.roster.filter(row => !this.run || row.run === this.run);
+      if (this.tab === "board") this.overview.render(true);
+      return;
+    }
     this.channels = data.projects.flatMap(p => p.chats.map(c => ({...c,project:p})));
-    this.channels.sort((a,b) => a.project.title.localeCompare(b.project.title,"ru"));
+    this.sortChannels();
     this.onProjects?.(data.projects);
     if (this.pendingProject !== undefined) {
       this.focusProject(this.pendingProject);
@@ -261,60 +221,86 @@ export class ProjectBoard {
       return;
     }
     this.render();
+    this.openPendingTrace();
   }
 
-  render() {
-    const $ = this.$, {projects,cards,tasks,events} = this.data;
+  sortChannels() {
+    this.channels.sort((a,b) => a.project.title.localeCompare(b.project.title,locale()));
+  }
+
+  render(localizing = false) {
+    const $ = this.$, {projects,tasks,events} = this.data;
     const channel = this.channels.find(c => c.run === this.run);
     this.project = channel?.project;
     const selected = item => !this.run || item.run === this.run;
-    this.agents = cards.filter(selected);
-    this.tasks = tasks.filter(selected);
+    this.agents = (this.roster || []).filter(selected);
+    this.tasks = tasks.filter(item => selected(item) && !item.question_key);
+    const questions = tasks.filter(item => selected(item) && item.question_key);
+    const pending = questions.filter(item => item.state === "blocked");
+    $("pending").textContent = pending.length;
+    const allPending = tasks.filter(task => task.question_key && task.state === "blocked").length;
+    $("navPending").hidden = !allPending;
+    $("navPending").textContent = allPending;
+    $("shell").classList.toggle("scoped",!!channel);
+    $("openQuestions").classList.toggle("attention",pending.length > 0);
+    $("openQuestions").hidden = !this.native;
     const timeline = events.filter(selected);
     const active = this.tasks.filter(item => !["done","stopped"].includes(item.state));
     $("total").textContent = active.length;
-    $("title").textContent = channel?.title || tabs[this.tab];
+    const inbox = this.tab === "questions";
+    const overview = this.tab === "board" && this.native;
+    const map = this.tab === "map" || (this.tab === "board" && !this.native);
+    $("title").textContent = channel?.project.title || (overview ? t("Проекты","Projects") : tabs()[this.tab]);
+    $("channelName").hidden = !this.native || !channel || this.project.chats.length === 1;
+    $("channelName").textContent = channelTitle(channel) || "";
     $("crumbs").replaceChildren(link("HoloStark","board"));
-    if (channel) $("crumbs").append(el("span",channel.project.title),el("span",channel.title));
-    else $("crumbs").append(el("span",tabs[this.tab]));
+    if (channel) $("crumbs").append(el("span",channel.project.title),el("span",channelTitle(channel)));
+    else $("crumbs").append(el("span",tabs()[this.tab]));
     $("star").hidden = !channel;
     $("star").setAttribute("aria-pressed",String(this.favorites.has(this.project?.id)));
-    $("star").setAttribute("aria-label",this.favorites.has(this.project?.id) ? "Убрать из избранного" : "Добавить в избранное");
+    $("star").setAttribute("aria-label",this.favorites.has(this.project?.id) ?
+      t("Убрать из избранного","Remove from favorites") : t("Добавить в избранное","Add to favorites"));
     $("addProject").hidden = !this.editable;
-    $("newProject").hidden = !this.editable || !!channel;
-    $("newChannel").hidden = !this.editable || !channel;
-    $("newTask").hidden = (!this.editable && !this.addTask) || !projects.length;
-    $("copy").hidden = !channel;
+    $("newProject").hidden = inbox || !this.editable || !!channel;
+    $("newChannel").hidden = inbox || !this.editable || !channel;
+    $("newTask").hidden = inbox || (!this.editable && !this.addTask) || !projects.length;
+    $("copy").hidden = inbox || !channel;
     $("readonly").hidden = this.editable || !!this.addTask;
     for (const button of this.root.querySelectorAll("[data-tab]")) {
       const section = button.dataset.tab;
-      if (section === "messages") button.hidden = !this.editable || !projects.length;
+      if (section === "messages") button.hidden = !this.editable || !projects.length || (!this.native && button.id === "navMessages");
       const active = this.tab === section && (!channel || button.tagName === "BUTTON");
       if (active) button.setAttribute("aria-current","page");
       else button.removeAttribute("aria-current");
     }
     this.controls?.select(this.run,this.tab);
     this.sidebar(projects);
-    $("summary").replaceChildren();
-    for (const [state,label] of [["working","в работе"],["blocked","перепроверка"],["done","готово"]]) {
-      const metric = el("span",this.agents.filter(a => a.state === state).length + " " + label,"status");
-      metric.dataset.state = state;
-      $("summary").append(metric);
-    }
-    $("board").hidden = this.tab !== "board";
-    $("team").hidden = !["board","agents"].includes(this.tab);
+    this.summary();
+    $("overview").hidden = !overview;
+    if (overview) this.overview.render();
+    $("board").hidden = !map;
+    $("team").hidden = !map && this.tab !== "agents";
     $("history").hidden = this.tab !== "history";
     $("tasks").hidden = this.tab !== "tasks";
-    $("discussion").hidden = this.tab !== "messages" || !this.editable;
-    if (this.tab === "board") {
+    $("questions").hidden = !inbox;
+    if (inbox) this.inbox(questions,pending);
+    const messages = this.tab === "messages" && this.editable;
+    $("discussion").hidden = !messages || !channel;
+    $("chooseChannel").hidden = !messages || !!channel;
+    if (!$("chooseChannel").hidden) {
+      $("chooseChannel").replaceChildren(el("h2",t("Выберите обсуждение","Choose a discussion")),
+        ...this.channelOptions().map(([run,name]) => link(name,"messages",run)));
+    }
+    if (map) {
       this.map.show(this.agents,this.run);
-      $("progress").textContent = "Готово " + this.agents.filter(a => a.state === "done").length + " из " + this.agents.length;
+      $("progress").textContent = t("Готово ","Done ") + this.agents.filter(a => a.state === "done").length +
+        t(" из "," of ") + this.agents.length;
       this.history($("timeline"),timeline.slice(0,30));
     }
     if (!$("team").hidden) this.members();
     if (this.tab === "history") this.history($("history"),timeline);
     if (this.tab === "tasks") this.columns($("tasks"),this.tasks);
-    if (this.tab === "messages" && this.editable && channel) this.messages();
+    if (messages && channel && !localizing) this.messages();
   }
 
   sidebar(projects) {
@@ -324,7 +310,7 @@ export class ProjectBoard {
     for (const favorite of [true,false]) {
       const group = projects.filter(p => this.favorites.has(p.id) === favorite);
       if (!group.length && favorite) continue;
-      list.append(el("h3",favorite ? "Избранное" : "Проекты"));
+      list.append(el("h3",favorite ? t("Избранное","Favorites") : t("Проекты","Projects")));
       for (const project of group) {
         const row = el("details");
         row.open = this.expanded.has(project.id) || project === this.project;
@@ -336,22 +322,30 @@ export class ProjectBoard {
         const summary = el("summary");
         const initial = el("b",project.title[0].toUpperCase());
         initial.dataset.color = project.id.charCodeAt(0) % 6;
+        if (this.native && project.chats.length === 1) {
+          const direct = link("","board",project.chats[0].run);
+          direct.className = "direct-project";
+          direct.append(initial,el("span",project.title));
+          if (project === this.project) direct.setAttribute("aria-current","page");
+          list.append(direct);
+          continue;
+        }
         summary.append(initial,el("span",project.title));
         row.append(summary);
         for (const chat of project.chats) {
-          const a = link(chat.title,"board",chat.run);
+          const a = link(channelTitle(chat,project),"board",chat.run);
           a.className = "channel";
           if (chat.run === this.run) a.setAttribute("aria-current","page");
           row.append(a);
         }
         if (this.editable) {
-          const add = el("button","＋ Новый канал","channel-add");
+          const add = el("button",t("＋ Новый канал","＋ New channel"),"channel-add");
           add.onclick = () => this.create("channels",project);
           row.append(add);
         }
         list.append(row);
       }
-      if (!group.length) list.append(el("p","Нет проектов","muted"));
+      if (!group.length) list.append(el("p",t("Нет проектов","No projects"),"muted"));
     }
     list.scrollTop = scroll;
   }
@@ -361,18 +355,33 @@ export class ProjectBoard {
     container.replaceChildren();
     for (const event of events) {
       const line = el("article"), top = el("div");
-      const name = event.callsign || event.agent || event.owner || "Задача";
+      const name = event.callsign || event.agent || event.owner || t("Задача","Task");
       top.append(el("b",name),badge(event),el("time",date.format(event.ts)));
       line.append(top,el("p",event.note || event.title));
       container.append(line);
     }
     if (!events.length) {
       const empty = el("div",null,"empty");
-      empty.append(el("strong","Событий пока нет"),el("p",this.editable && !this.data.projects.length ?
-        "Создайте проект, чтобы добавить первую задачу." : "Здесь появятся изменения задач и статусы агентов."));
+      empty.append(el("strong",t("Событий пока нет","No events yet")),el("p",this.editable && !this.data.projects.length ?
+        t("Создайте проект, чтобы добавить первую задачу.","Create a project to add your first task.") :
+        t("Здесь появятся изменения задач и статусы агентов.","Task updates and agent statuses will appear here.")));
       container.append(empty);
     }
     container.scrollTop = scroll;
+  }
+
+  summary() {
+    const node = this.$("summary");
+    const tasks = this.tab === "tasks" || this.tab === "messages";
+    const rows = tasks ? this.tasks : this.agents;
+    node.replaceChildren();
+    if (["questions","board","messages"].includes(this.tab) && this.native) return;
+    for (const [state,label] of states) {
+      if (state === "stopped" || (!tasks && state === "queued")) continue;
+      const metric = el("span",rows.filter(row => row.state === state).length + " " + label().toLowerCase(),"status");
+      metric.dataset.state = state;
+      node.append(metric);
+    }
   }
 
   members() {
@@ -384,14 +393,14 @@ export class ProjectBoard {
     else {
       $("members").className = "grid";
       $("members").replaceChildren(...this.agents.map(item => this.card(item)));
-      if (!this.agents.length) $("members").append(el("p","Пока нет агентов","muted"));
+      if (!this.agents.length) $("members").append(el("p",t("Пока нет агентов","No agents yet"),"muted"));
     }
   }
 
   columns(node, items) {
     node.className = "columns";
     node.replaceChildren();
-    for (const [state,name] of states) {
+    for (const state of states.keys()) {
       const rows = items.filter(item => item.state === state);
       if (state === "stopped" && !rows.length) continue;
       const column = el("section");
@@ -402,19 +411,31 @@ export class ProjectBoard {
 
   card(item) {
     const card = el("button",null,"card");
-    card.append(badge(item),el("strong",item.title));
+    card.append(badge(item));
+    if (this.native && item.callsign && item.role && item.role !== "Агент") {
+      card.append(el("strong",item.role),el("span",item.title,"agent-status"));
+    } else card.append(el("strong",item.title));
     const c = this.channels.find(c => c.run === item.run);
-    card.append(el("small",[item.callsign || item.owner || item.agent, c?.project.title,c?.title].filter(Boolean).join(" / ")));
+    card.append(el("small",[item.callsign || item.owner || item.agent, c?.project.title,channelTitle(c)].filter(Boolean).join(" / ")));
     card.onclick = () => this.details(item);
     return card;
   }
 
-  modal(title, save, label="Сохранить") {
+  inbox(questions,pending) {
+    renderInbox(this,questions,pending);
+  }
+
+  question(item) {
+    openQuestion(this,item);
+  }
+
+  modal(title, save, label=() => t("Сохранить","Save")) {
     const $ = this.$;
-    $("caption").textContent = title;
-    $("error").textContent = "";
+    this.executions?.close();
+    bind($("caption"),typeof title === "function" ? title : () => title);
+    bind($("error"),() => "");
     $("fields").replaceChildren();
-    $("save").textContent = label;
+    bind($("save"),typeof label === "function" ? label : () => label);
     $("save").hidden = !save;
     $("save").disabled = false;
     $("sheet").oncancel = event => { if ($("save").disabled) event.preventDefault(); };
@@ -430,7 +451,7 @@ export class ProjectBoard {
         if (target) this.navigate("board",target);
         if (!this.host.hidden && !document.hidden) this.feed.start();
       } catch (err) {
-        if ($("editor").onsubmit === submit) $("error").textContent = err.message;
+        if ($("editor").onsubmit === submit) bind($("error"),() => boardMessage(err));
       } finally {
         if ($("editor").onsubmit === submit) $("save").disabled = $("close").disabled = false;
       }
@@ -441,88 +462,111 @@ export class ProjectBoard {
   }
 
   field(label, type, maxLength) {
-    const group = el("label",label), input = el(type);
+    const group = el("label"), input = el(type);
     if (maxLength) input.maxLength = maxLength;
-    group.append(input);
+    group.append(el("span",label),input);
     this.$("fields").append(group);
     return input;
   }
 
   delegate(item) {
     let title, provider;
-    const fields = this.modal(item ? "Продолжить работу" : "Новое поручение", async () => {
+    const fields = this.modal(() => item ? t("Продолжить работу","Continue work") : t("Новое поручение","New assignment"), async () => {
       const text = body.value.trim();
-      if (!text || (!item && !title.value.trim())) throw Error("Заполните поля поручения.");
+      if (!text || (!item && !title.value.trim())) throw new BoardError("Заполните поля поручения.","Complete the assignment details.");
       const path = item ? "/controls/"+encodeURIComponent(item.id)+"/message" : "/delegations";
       const data = item ? {message:text} : {title:title.value.trim(),provider:provider.value,task:text};
       const created = await this.feed.request(path,data,AbortSignal.timeout(15000));
       this.controls.refresh();
       return created.run;
-    },item?"Отправить":"Запустить");
+    },() => item ? t("Отправить","Send") : t("Запустить","Start"));
     if (item) fields.append(el("strong",item.name));
     else {
-      title = this.field("Название работы","input",80);
+      title = this.field(() => t("Название работы","Assignment title"),"input",80);
       title.required = true;
-      provider = this.field("Исполнитель","select");
+      provider = this.field(() => t("Исполнитель","Assignee"),"select");
       for (const id of this.delegation.providers) provider.append(new Option(id==="codex"?"Codex":"Hermes",id));
     }
-    const body = this.field(item?"Сообщение агенту":"Задание","textarea",4000);
+    const body = this.field(() => item ? t("Сообщение агенту","Message to agent") : t("Задание","Task"),"textarea",4000);
     body.required = true;
-    fields.append(el("small","Отчёт будет доступен в канале "+(item?.run || this.delegation.run)+"."));
+    fields.append(el("small",() => t("Отчёт будет доступен в канале ","The report will appear in channel ") +
+      (item?.run || this.delegation.run)+"."));
     (title || body).focus();
   }
 
-  create(kind, project) {
+  create(kind, project, initialRun = this.run) {
     const task = kind === "tasks";
-    const names = {projects:"Новый проект",channels:"Новый канал",tasks:"Новая задача"};
+    const names = {
+      projects:() => t("Новый проект","New project"),
+      channels:() => t("Новый канал","New channel"),
+      tasks:() => t("Новая задача","New task")
+    };
     const projectId = project?.id || this.project?.id;
     let run, body, agent;
     this.modal(names[kind], async () => {
       const data = {title:title.value.trim()};
-      if (!data.title) throw Error("Укажите название.");
+      if (!data.title) throw new BoardError("Укажите название.","Enter a title.");
       if (kind === "channels") data.project = projectId;
       if (task) Object.assign(data,{run:run.value,body:body.value.trim() || null,agent:agent.value || null});
       const created = await this.feed.request("/" + kind,data,AbortSignal.timeout(9000));
       return task ? null : (created.run || created.id);
-    },"Создать");
-    const title = this.field("Название","input",task ? 140 : 80);
+    },() => t("Создать","Create"));
+    const title = this.field(() => t("Название","Title"),"input",task ? 140 : 80);
     title.required = true;
     title.focus();
     if (task) {
-      run = this.field("Проект и канал","select");
-      options(run,this.channelOptions(),this.run);
-      agent = this.field("Исполнитель","select");
-      run.onchange = () => options(agent,[["","Без исполнителя"],...this.people(run.value)]);
+      run = this.field(() => t("Проект и канал","Project and channel"),"select");
+      options(run,this.channelOptions(),initialRun);
+      agent = this.field(() => t("Исполнитель","Assignee"),"select");
+      run.onchange = () => options(agent,[["",() => t("Без исполнителя","Unassigned")],...this.people(run.value)]);
       run.onchange();
-      body = this.field("Описание","textarea",1600);
+      body = this.field(() => t("Описание","Description"),"textarea",1600);
     }
   }
 
+  writeTo(item) {
+    this.recipient = item.agent;
+    this.$("sheet").close();
+    this.navigate("messages",item.run);
+  }
+
   details(item) {
+    if (item.execution) return this.executions.show(item);
+    if (item.question_key) return this.question(item);
     const edit = this.native && !item.callsign;
     let state;
-    const fields = this.modal(item.callsign || "Задача",edit ? async () => {
+    const fields = this.modal(() => item.callsign || t("Задача","Task"),edit ? async () => {
       if (state.value !== item.state) {
         const {id,run,revision} = item;
-        await this.feed.request("/tasks/move",{id,run,revision,state:state.value},AbortSignal.timeout(9000));
+        const target = state.value;
+        await this.feed.request("/tasks/move",{id,run,revision,state:target},AbortSignal.timeout(9000));
       }
     } : null);
     fields.append(el("strong",item.title));
     if (item.body || item.note) fields.append(el("p",item.body || item.note));
     if (edit) {
-      state = this.field("Статус","select");
+      state = this.field(() => t("Статус","Status"),"select");
       options(state,[...states],item.state);
     } else fields.append(badge(item));
     const c = this.channels.find(c => c.run === item.run);
-    fields.append(el("small",[item.role || item.agent, date.format(item.ts)].filter(Boolean).join(" · ")));
-    if (c) fields.append(link(c.project.title + " / " + c.title,"board",item.run));
+    fields.append(el("small",() => [roleLabel(item.role) || item.agent, date.format(item.ts)].filter(Boolean).join(" · ")));
+    if (edit && this.data.supports_traces) {
+      for (const job of this.data.activity) {
+        if (job.run !== item.run || job.task_id !== item.id) continue;
+        const trace = el("button",() => t("Вызовы · ","Calls · ") + job.agent + " · " + date.format(job.started_ms),"trace-link");
+        trace.type = "button";
+        trace.onclick = () => this.executions.trace(job);
+        fields.append(trace);
+      }
+    }
+    if (c) fields.append(link(() => channelPath(c),"board",item.run));
     if (item.callsign && this.controls) {
       const controls = el("div");
       fields.append(controls);
       this.controls.details(controls,item);
     }
     if (item.callsign && item.agent && this.collaboration) {
-      const reports = el("button","Отчёты агента");
+      const reports = el("button",() => t("Отчёты агента","Agent reports"));
       reports.type = "button";
       reports.onclick = () => {
         reports.remove();
@@ -531,30 +575,26 @@ export class ProjectBoard {
       fields.append(reports);
     }
     if (item.callsign && this.editable) {
-      const message = el("button","Написать агенту");
+      const message = el("button",() => t("Написать агенту","Message agent"));
       message.type = "button";
-      message.onclick = () => {
-        this.recipient = item.agent;
-        this.$("sheet").close();
-        this.navigate("messages",item.run);
-      };
+      message.onclick = () => this.writeTo(item);
       fields.append(message);
     }
   }
 
   search() {
-    const fields = this.modal("Поиск");
-    const input = this.field("Проекты, каналы, агенты и задачи","input",120);
+    const fields = this.modal(() => t("Поиск","Search"));
+    const input = this.field(() => t("Проекты, каналы, агенты и задачи","Projects, channels, agents and tasks"),"input",120);
     const results = el("div",null,"hits");
     fields.append(results);
-    const items = this.channels.map(c => [c.project.title + " / " + c.title,"board",c.run]);
-    for (const a of this.data.cards) items.push([a.callsign + " · " + a.title,"agents",a.run]);
-    for (const task of this.data.tasks) items.push([task.title,"tasks",task.run]);
+    const items = this.channels.map(c => [() => channelPath(c),"board",c.run]);
+    for (const a of this.roster || []) items.push([a.callsign + " · " + a.title,a.execution ? "board" : "agents",a.run]);
+    for (const task of this.data.tasks) items.push([task.title,task.question_key ? "questions" : "tasks",task.run]);
     input.oninput = () => {
       const query = input.value.trim().toLowerCase();
-      const hits = items.filter(([title]) => title.toLowerCase().includes(query)).slice(0,40);
+      const hits = items.filter(([title]) => (typeof title === "function" ? title() : title).toLowerCase().includes(query)).slice(0,40);
       results.replaceChildren(...hits.map(([title,tab,run]) => link(title,tab,run)));
-      if (!hits.length) results.append(el("p","Ничего не найдено","muted"));
+      if (!hits.length) results.append(el("p",() => t("Ничего не найдено","No results"),"muted"));
     };
     results.onclick = () => this.$("sheet").close();
     input.oninput();
@@ -562,7 +602,7 @@ export class ProjectBoard {
   }
 
   channelOptions() {
-    return this.channels.map(c => [c.run,c.project.title + " / " + c.title]);
+    return this.channels.map(c => [c.run,() => channelPath(c)]);
   }
 
   people(run) {
@@ -572,7 +612,7 @@ export class ProjectBoard {
   async messages() {
     const $ = this.$, log = $("posts");
     options($("channel"),this.channelOptions(),this.run);
-    options($("recipient"),[["","Всем"],...this.people(this.run)],this.recipient ?? $("recipient").value);
+    options($("recipient"),[["",() => t("Всем","Everyone")],...this.people(this.run)],this.recipient ?? $("recipient").value);
     this.recipient = null;
     this.thread?.abort();
     const {signal} = this.thread = new AbortController();
@@ -583,14 +623,14 @@ export class ProjectBoard {
       log.replaceChildren();
       for (const post of posts) {
         const block = el("article");
-        const name = post.author + (post.agent ? " → " + post.agent : "");
-        block.append(el("b",name),el("time",date.format(post.ts)),el("p",post.text));
+        const name = () => (post.author === "Вы" ? t("Вы","You") : post.author) + (post.agent ? " → " + post.agent : "");
+        block.append(el("b",name),el("time",() => date.format(post.ts)),el("p",post.text));
         log.append(block);
       }
-      if (!posts.length) log.append(el("p","В этом канале пока нет сообщений.","muted"));
+      if (!posts.length) log.append(el("p",() => t("В этом канале пока нет сообщений.","No messages in this channel yet."),"muted"));
       if (bottom) log.scrollTop = log.scrollHeight;
     } catch {
-      if (!signal.aborted) $("postStatus").textContent = "Не удалось загрузить обсуждение.";
+      if (!signal.aborted) label($("postStatus"),"Не удалось загрузить обсуждение.","Could not load the discussion.");
     }
   }
 
@@ -605,10 +645,11 @@ export class ProjectBoard {
         this.drafts.delete(run);
         if (this.run === run) $("message").value = "";
       }
-      if (this.run === run) $("postStatus").textContent = "";
+      if (this.run === run) label($("postStatus"),"","");
       if (!this.host.hidden && !document.hidden) this.feed.start();
     } catch {
-      if (this.run === run) $("postStatus").textContent = "Отправка не подтверждена. Проверьте обсуждение перед повтором.";
+      if (this.run === run) label($("postStatus"),"Отправка не подтверждена. Проверьте обсуждение перед повтором.",
+        "Could not confirm delivery. Check the discussion before trying again.");
     } finally {
       button.disabled = false;
     }

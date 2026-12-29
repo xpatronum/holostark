@@ -1,50 +1,49 @@
+import {bind, t} from "./i18n.js";
+import {date, el} from "./board-view.js";
 import {reportChart} from "./analytics.js";
 
 // Load history on demand, independently of the live board snapshot.
-const date = new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
-const metrics = {found:"Найдено",checked:"Проверено",sent:"Отправлено",pending:"Ждут решения",
-  uncertain:"Без подтверждения",replies:"Ответов",completed:"Завершено"};
+const metrics = () => ({
+  found:t("Найдено","Found"),checked:t("Проверено","Checked"),sent:t("Отправлено","Sent"),
+  pending:t("Ждут решения","Pending"),
+  uncertain:t("Без подтверждения","Unconfirmed"),replies:t("Ответов","Replies"),completed:t("Завершено","Completed")});
 
-const discoveryLabels = {
-  pages:"Страниц", discovered:"В выдаче", duplicates:"Повторов", excluded:"Исключено",
-  recent:"Уже проверено", from_queue:"Из очереди", reviewed:"Оценено", eligible:"Подходят",
-  remaining:"Ещё не проверено", queued:"В очереди"
-};
+const discoveryLabels = () => ({
+  pages:t("Страниц","Pages"), discovered:t("В выдаче","Results"),
+  duplicates:t("Повторов","Duplicates"), excluded:t("Исключено","Excluded"),
+  recent:t("Уже проверено","Already checked"), from_queue:t("Из очереди","From queue"),
+  reviewed:t("Оценено","Reviewed"), eligible:t("Подходят","Eligible"),
+  remaining:t("Ещё не проверено","Unreviewed"), queued:t("В очереди","Queued")
+});
 
 export function discoverySummary(counts) {
-  return Object.entries(discoveryLabels)
+  return Object.entries(discoveryLabels())
     .filter(([key])=>Number.isSafeInteger(counts[key]) && counts[key]>=0)
     .map(([key,label])=>label+" "+counts[key]).join(" · ");
 }
 
-function node(tag,value="") {
-  const part = document.createElement(tag);
-  part.textContent = value;
-  return part;
-}
-
 function table(chart) {
-  const scroll = node("div");
+  const scroll = el("div");
   scroll.className = "report-table";
-  const grid = node("table");
+  const grid = el("table");
   const head = grid.insertRow();
-  head.append(node("th",chart.unit),...chart.series.map(s=>node("th",s.name)));
+  head.append(el("th",chart.unit),...chart.series.map(s=>el("th",s.name)));
   chart.labels.forEach((label,i)=>{
     const row = grid.insertRow();
-    row.append(node("th",label),...chart.series.map(s=>node("td",s.values[i] ?? "—")));
+    row.append(el("th",label),...chart.series.map(s=>el("td",s.values[i] ?? "—")));
   });
   scroll.append(grid);
   return scroll;
 }
 
 function report(item) {
-  const part = node("article");
-  part.append(node("small",item.author + " · " + date.format(item.ts)), node("h3",item.title));
-  if (item.text) part.append(node("p",item.text));
-  if (item.math) part.append(node("code",item.math));
+  const part = el("article");
+  part.append(el("small",() => (item.author === "Вы" ? t("Вы","You") : item.author) + " · " + date.format(item.ts)), el("h3",item.title));
+  if (item.text) part.append(el("p",item.text));
+  if (item.math) part.append(el("code",item.math));
   if (item.chart) {
-    const plot = node("div"), data = node("details");
-    data.append(node("summary","Данные графика"),table(item.chart));
+    const plot = el("div"), data = el("details");
+    data.append(el("summary",() => t("Данные графика","Chart data")),table(item.chart));
     part.append(plot,data);
     reportChart(plot,item.chart).catch(()=>{ plot.hidden = true; data.open = true; });
   }
@@ -52,21 +51,25 @@ function report(item) {
 }
 
 function execution(item,agents,badge) {
-  const part = node("article");
-  const top = node("div");
+  const part = el("article");
+  const top = el("div");
   const agent = agents.find(a=>a.run===item.run && a.agent===item.agent);
-  top.append(node("b",agent?.callsign || item.agent),badge(item),node("time",date.format(item.started_ms)));
+  top.append(el("b",agent?.callsign || item.agent),badge(item),el("time",() => date.format(item.started_ms)));
   part.append(top);
-  const info = [item.mode,Math.max(0,Math.round((item.updated_ms-item.started_ms)/1000))+" с"];
-  if (item.tool_calls!=null) info.push("Вызовов инструментов "+item.tool_calls);
-  part.append(node("small",info.join(" · ")));
-  if (item.discovery) part.append(node("p",discoverySummary(item.discovery)));
+  part.append(el("small",() => {
+    const info = [item.mode,Math.max(0,Math.round((item.updated_ms-item.started_ms)/1000))+t(" с"," s")];
+    if (item.tool_calls!=null) info.push(t("Вызовов инструментов ","Tool calls ")+item.tool_calls);
+    return info.join(" · ");
+  }));
+  if (item.discovery) part.append(el("p",() => discoverySummary(item.discovery)));
   if (item.outcomes) {
-    const rows = Object.entries(item.outcomes).map(([key,value])=>
-      (metrics[key] || key)+" "+(Array.isArray(value) ? value.length : value));
-    part.append(node("p",rows.join(" · ")));
+    part.append(el("p",() => {
+      const labels = metrics();
+      return Object.entries(item.outcomes).map(([key,value]) =>
+        (labels[key] || key)+" "+(Array.isArray(value) ? value.length : value)).join(" · ");
+    }));
   }
-  if (item.reasons.length) part.append(node("small",item.reasons.join(", ")));
+  if (item.reasons.length) part.append(el("small",item.reasons.join(", ")));
   return part;
 }
 
@@ -74,25 +77,26 @@ export function showArchive(host, feed, agents, badge, run, agent) {
   const query = new URLSearchParams();
   if (run) query.set("run",run);
   if (agent) query.set("agent",agent);
-  const list = node("section"), more = node("button","Загрузить ещё");
+  const list = el("section"), more = el("button",() => t("Загрузить ещё","Load more"));
   list.className = "agent-archive";
   more.type = "button";
   host.append(list,more);
   more.onclick = async () => {
     if (more.disabled) return;
     more.disabled = true;
-    more.textContent = "Загрузка…";
+    bind(more,() => t("Загрузка…","Loading…"));
     try {
       const path = agent ? "/reports?" : "/executions?";
       const page = await feed.request(path+query,null,AbortSignal.timeout(7000));
       if (!list.isConnected) return;
       list.append(...page.items.map(item=>agent ? report(item) : execution(item,agents,badge)));
-      if (!list.childElementCount) list.append(node("small",agent ? "Отчётов пока нет" : "Запусков пока нет"));
+      if (!list.childElementCount) list.append(el("small",() => agent ? t("Отчётов пока нет","No reports yet") :
+        t("Запусков пока нет","No runs yet")));
       more.hidden = !page.next;
       if (page.next) query.set("before",page.next);
-      more.textContent = "Загрузить ещё";
+      bind(more,() => t("Загрузить ещё","Load more"));
     } catch {
-      more.textContent = "Не удалось загрузить. Повторить";
+      bind(more,() => t("Не удалось загрузить. Повторить","Could not load. Retry"));
     } finally {
       more.disabled = false;
     }

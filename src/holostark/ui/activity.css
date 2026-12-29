@@ -1,0 +1,192 @@
+/* Project overview. Let the same columns reflow in split view and on a phone. */
+.native {--bg:#141516;--rail:#1b1c1e;--surface:#1b1c1f;--rule:#303236;--selected:#2c2e31;--soft:#a7abb2;--button-radius:7px;--panel-radius:10px}
+.native :is(#openTasks,#openHistory) {display:none}
+.native .tabs {column-gap:22px;margin-top:0;margin-bottom:16px}
+.native .tabs [aria-current] {border-color:var(--bright)}
+.native .tabs [aria-current] svg {color:var(--bright)}
+.native [data-state=working],.execution-view [data-state=working] {--tone:#87bcff}
+.native .status {color:var(--text);font-weight:450}
+.native main {max-width:1260px;padding-top:16px}
+.native #pane {scrollbar-gutter:stable;min-width:0}
+.native .tabs,.native .actions {row-gap:5px}
+.native .actions {flex-wrap:wrap}
+.native #copy:hover,.token-value:hover>span {color:var(--bright)}
+
+/* Global destinations live in the rail. Channel tabs keep the current project selected. */
+.short-tab,.native #crumbs {display:none}
+.native #pane>header {height:auto;min-height:64px;padding-block:12px}
+.native header .heading {flex:1;min-width:0;color:var(--bright)}
+.native .heading h1 {font-size:23px;letter-spacing:-.03em}
+.native #channelName {font-size:14px;overflow-wrap:anywhere;color:var(--soft)}
+.native #connection {font-size:0;gap:0}
+.native .actions button {padding:6px 12px}
+.native #navPending {margin-left:auto;background:var(--amber);color:var(--field);border-radius:5px;font-size:12px;padding:0 6px}
+.native .context:has(#copy[hidden]):has(#readonly[hidden]) {display:none}
+.native.scoped .tabs {margin-bottom:0}
+
+#overview {container-type:inline-size}
+.overview-tools,.filters,.token-value,.group-head,.pending-line,.identity,.execution-actions,.execution-meta {display:flex;align-items:center}
+.overview-tools {justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:17px}
+.filters {gap:3px}
+.filters button {font-size:13px;color:var(--soft);border-radius:7px;padding:5px 11px}
+.filters [aria-pressed=true] {background:var(--selected);color:var(--bright)}
+.token-value {gap:7px;font-size:13px;font-weight:450}
+.token-value span {color:var(--soft)}
+.token-value b,.token-number,.token-breakdown b,.activity-row time {font-variant-numeric:tabular-nums}
+.token-value b {font-weight:600}
+#projectActivity {display:grid;gap:32px;grid-template-columns:minmax(0,1fr)}
+.activity-group {min-width:0}
+.channel-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0 12px;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+.channel-head a:first-child {font-weight:550;color:var(--text);font-size:15px}
+.channel-head:not(:nth-child(2)) {margin-top:12px}
+.group-head {gap:18px;flex-wrap:wrap;margin:0 0 11px}
+.group-head h2 {margin-right:auto;min-width:0;font-size:18px;font-weight:600;letter-spacing:-.025em}
+.group-head h2 a {gap:10px;overflow-wrap:anywhere}
+.group-head h2 a:hover {text-decoration:underline;text-underline-offset:4px}
+.group-head h2 small {font-weight:450;font-size:14px;color:var(--soft);letter-spacing:0}
+.project-initial {width:27px;height:27px;display:grid;place-items:center;flex:none;border-radius:7px;font-size:14px;background:#30384d;color:#b1c5ff}
+.group-head>a {font-size:13px;color:var(--soft)}
+.group-head>a:hover {color:var(--bright)}
+.pending-line {margin-bottom:8px;gap:10px 18px;font-size:14px;background:#efbd7e0d;color:var(--amber);width:100%;border:1px solid #efbd7e36;padding:11px 14px;text-align:left;overflow-wrap:anywhere}
+.pending-line b {color:var(--bright);font-weight:530;flex:1}
+.pending-line:hover {background:#efbd7e18}
+.pending-line>span {font-size:13px}
+.awaiting-line {display:block;width:fit-content;padding:6px 0 10px;color:var(--soft);font-size:13px}
+.awaiting-line:hover {color:var(--bright);text-decoration:underline}
+.activity-row,.activity-labels {display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1.6fr) minmax(115px,.62fr) minmax(107px,.56fr) minmax(85px,.45fr);gap:10px 18px;width:100%;align-items:center;border-bottom:1px solid var(--rule);padding:0 10px}
+.activity-labels {color:var(--soft);font-size:12px;min-height:34px}
+.activity-labels span:nth-last-child(-n+2),.activity-row .token-number,.activity-row time {text-align:right}
+.activity-row {font-size:14px;font-weight:400;text-align:left;border-radius:0;color:var(--text);line-height:1.4;padding-block:13px;overflow-wrap:anywhere}
+.activity-row:hover {background:#ffffff06}
+.activity-row:focus-visible {position:relative;z-index:1}
+.activity-row .status {font-size:13px}
+.activity-row time {font-size:13px}
+.identity {gap:8px;padding-left:clamp(0px,calc((var(--level) - 1) * 16px),30%)}
+.identity-label {min-width:0}
+.identity-label b {color:var(--bright);font-weight:580}
+.identity .children {margin-left:7px;white-space:nowrap;color:var(--soft);font-size:11px}
+.branch {color:var(--soft);font-size:18px;line-height:1;align-self:start}
+.identity .role,.assignment small,.run-link small {display:block;margin-top:3px}
+.assignment {display:grid;min-width:0}
+.assignment span,.assignment small {display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.assignment small {font-size:13px}
+.token-number {white-space:nowrap;font-size:14px}
+#chooseChannel {display:grid;gap:12px}
+#chooseChannel a {padding:10px 12px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+#chooseChannel a:hover {background:var(--control)}
+
+/* History and token breakdown are loaded on demand, in the existing board dialog. */
+dialog:has(.execution-view) {width:min(700px,94%);max-height:88dvh;overscroll-behavior:contain;color-scheme:dark;scrollbar-width:thin}
+#fields:has(.execution-view) {grid-template-columns:minmax(0,1fr)}
+.execution-view {display:grid;grid-template-columns:minmax(0,1fr);gap:13px}
+.execution-actions,.execution-meta {flex-wrap:wrap;gap:7px 15px}
+.execution-actions {font-size:13px;border-bottom:1px solid var(--rule);padding:0 0 12px}
+#fields .execution-view :is(a,button) {color:var(--text);font-weight:450}
+#fields .execution-view .execution-actions :is(a,button):hover,#fields .execution-view .load-more:hover {color:white;text-decoration:underline}
+.execution-view h3 {color:var(--bright);font-size:15px;margin:6px 0 0}
+.execution-view strong {font-weight:550}
+.execution-view .load-more {font-size:13px;margin:6px auto}
+.token-breakdown {display:flex;gap:14px;background:var(--control);padding:14px 16px;border-radius:9px;justify-content:space-between;flex-wrap:wrap}
+.token-breakdown div {display:grid;align-content:start;gap:2px;flex:auto}
+.token-breakdown b {font-size:18px;font-weight:550}
+.related,.run-list {min-width:0}
+.execution-view div:has(>.related[hidden]) {display:none}
+.run-link {width:100%;justify-content:space-between;gap:18px;padding:10px 5px;text-align:left;border-bottom:1px solid var(--rule);border-radius:0}
+.run-link:hover {background:var(--control)}
+.run-link b,.run-label b {font-size:14px;font-weight:600}
+.run-label {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:13px}
+.run-label>span:not(.status) {color:var(--soft)}
+.steps {margin:0;padding:0 0 0 6px;list-style:none}
+.steps li {position:relative;padding:0 0 16px 16px;border-left:1px solid var(--outline);color:var(--text);font-size:14px}
+.steps li:last-child {border-left-color:transparent;padding-bottom:0}
+.steps li:before {content:"";position:absolute;left:-4px;top:7px;width:7px;height:7px;background:var(--soft);border-radius:50%}
+.steps li:first-child:before {background:var(--green)}
+.steps time,.steps small {margin-right:12px}
+.steps p {margin-top:5px;line-height:1.52;overflow-wrap:anywhere}
+
+@container (min-width:881px) {
+  .native.menu:not(.scoped) .tabs {display:none}
+}
+@container (max-width:880px) {
+  .native #pane>header {min-height:52px;padding-block:7px;gap:8px}
+  .native #connection {display:none}
+  .native main {padding-top:2px}
+  .native .tabs {margin-bottom:12px}
+  .native .heading h1 {font-size:19px}
+  .native .actions {display:none}
+  .native #newTask {display:flex}
+  .native .actions:has(#newTask:not([hidden])) {display:flex}
+  .native .actions #newProject {display:none}
+  .native .actions button {padding:5px 8px}
+  .native .heading {flex-wrap:nowrap}
+  .native #title {max-height:3.6em;overflow:auto}
+}
+@container (max-width:835px) {
+  .activity-row,.activity-labels {grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(92px,.63fr) 104px;gap:9px 13px;padding-inline:5px}
+  .activity-row time,.activity-labels>span:last-child {display:none}
+  .group-head {gap:6px 14px}
+}
+@container (max-width:660px) {
+  .activity-group {border-bottom:1px solid var(--rule)}
+  .activity-row {grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name status" "task task" "usage stamp";gap:7px 12px;padding:13px 3px;border-top:1px solid var(--rule);border-bottom:0}
+  .activity-row .identity {grid-area:name}
+  .activity-row .status {grid-area:status;align-self:start;justify-self:end;font-size:12px;max-width:112px}
+  .activity-row .assignment {grid-area:task}
+  .activity-row .token-number {grid-area:usage;text-align:left;font-size:12px;color:var(--soft)}
+  .activity-row .token-number:before {content:attr(data-prefix)}
+  .activity-row time {display:block;grid-area:stamp;font-size:12px}
+  .activity-labels {display:none}
+  .group-head h2 {width:100%;font-size:17px}
+  .group-head {justify-content:space-between}
+  .group-head .token-value {margin-right:auto}
+  .pending-line {display:grid;grid-template-columns:1fr auto;gap:4px 8px;padding:10px 12px}
+  .pending-line b {grid-row:2;grid-column:span 2}
+  .native .tabs {column-gap:13px}
+  #projectActivity {gap:26px}
+}
+@container (max-width:590px) {
+  .native .tabs {justify-content:space-between;column-gap:4px}
+  .native .tabs button {font-size:13px;min-height:38px;gap:4px}
+  .native .tabs svg {display:none}
+  .native .tabs .long-tab,.native #newTask span {display:none}
+  .native .tabs .short-tab {display:inline}
+  .native #newTask {width:29px;height:29px;padding:5px}
+  .native #newChannel {font-size:11px;gap:2px;padding:5px}
+  .native #newChannel svg {width:12px}
+  .native #channelName {font-size:11px}
+  .filters button {font-size:12px;padding:5px 7px}
+  .overview-tools {gap:5px}
+}
+@media (max-width:550px) {
+  dialog:has(.execution-view) {padding:15px 13px}
+  .token-breakdown {display:grid;gap:10px}
+  .token-breakdown div {grid-template-columns:1fr auto;gap:2px 6px}
+  .token-breakdown b {font-size:15px}
+  .token-breakdown div small:nth-child(3) {grid-column:span 2}
+  .run-link {gap:8px;flex-wrap:wrap}
+}
+
+/* The trace is an optional drill-down. It loads no journal pages on the overview. */
+.activity-labels.with-traces {padding-right:84px}
+.activity-line {display:grid;grid-template-columns:minmax(0,1fr) 74px;align-items:center;border-bottom:1px solid var(--rule)}
+.activity-line .activity-row {border-bottom:none}
+.activity-line .trace-link,#fields .execution-view .trace-link {justify-self:center;color:#8edec1;font-size:13px;font-weight:500;min-height:32px}
+.activity-line .trace-link:hover,#fields .execution-view .trace-link:hover {text-decoration:underline;text-underline-offset:3px}
+#fields:has(.trace-pane) {grid-template-columns:minmax(0,1fr)}
+dialog:has(.trace-pane) {width:min(1230px,96vw);max-width:96vw;max-height:93dvh;padding:0;overscroll-behavior:contain;color-scheme:dark;scrollbar-width:thin;background:#16181a}
+dialog:has(.trace-pane) .sheet-head {padding:12px 24px;position:sticky;top:0;z-index:3;gap:12px;margin:0;background:#1c1e21;border-bottom:1px solid var(--rule)}
+dialog:has(.trace-pane) #caption {font-size:15px;overflow-wrap:anywhere}
+dialog:has(.trace-pane) #close {padding:0 6px}
+@container(max-width:835px) {
+  .activity-labels.with-traces {padding-right:79px}
+}
+@container(max-width:660px) {
+  .activity-line {display:block;border:0;position:relative}
+  .activity-line:has(.trace-link) .activity-row {padding-bottom:38px}
+  .activity-line .trace-link {position:absolute;bottom:5px;left:3px;min-height:30px}
+}
+@media(max-width:780px) {
+  dialog:has(.trace-pane) {width:100vw;max-width:100vw;max-height:100dvh;border:0;border-radius:0}
+  dialog:has(.trace-pane) .sheet-head {padding:10px 12px}
+  dialog:has(.trace-pane) #caption {font-size:14px}
+}

@@ -1,23 +1,20 @@
+import {language, t} from "./i18n.js";
+import {el} from "./board-view.js";
 import {AgentInbox} from "./inbox.js";
 
 // Process lifecycle and the last reported work status are independent.
-const labels = {
-  starting:"Запускается", enabled:"По расписанию", running:"Работает", stopping:"Завершает проход", paused:"На паузе",
-  stopped:"Остановлен", failed:"Ошибка запуска или работы", done:"Завершён", unavailable:"Нет связи"
-};
-
-function element(name,text,cls) {
-  const node = document.createElement(name);
-  node.textContent = text;
-  if (cls) node.className = cls;
-  return node;
-}
+const labels = () => ({
+  starting:t("Запускается","Starting"), enabled:t("По расписанию","Scheduled"), running:t("Работает","Running"),
+  stopping:t("Завершает проход","Finishing current run"), paused:t("На паузе","Paused"),
+  stopped:t("Остановлен","Stopped"), failed:t("Ошибка запуска или работы","Failed"),
+  done:t("Завершён","Finished"), unavailable:t("Нет связи","Offline")
+});
 
 export class AgentControls {
   items = [];
   inboxes = new Map();
   busy = new Set();
-  errors = new Map();
+  errors = new Set();
   online = false;
 
   constructor(get,feed) {
@@ -68,7 +65,8 @@ export class AgentControls {
   }
 
   async change(item, body, path = "") {
-    if (!this.visible || !this.online || this.busy.has(item.id) || !this.items.some(row=>row.id===item.id && row.state===item.state)) return;
+    if (!this.visible || !this.online || this.busy.has(item.id) ||
+        !this.items.some(row=>row.id===item.id && row.state===item.state)) return;
     this.busy.add(item.id);
     this.errors.delete(item.id);
     this.request?.abort();
@@ -79,7 +77,7 @@ export class AgentControls {
         body,AbortSignal.timeout(15000));
       this.items = this.items.map(row=>row.id===updated.id ? updated : row);
     } catch {
-      this.errors.set(item.id,"Изменение не подтверждено. Проверьте статус.");
+      this.errors.add(item.id);
     } finally {
       this.busy.delete(item.id);
       this.render();
@@ -90,7 +88,9 @@ export class AgentControls {
   details(node,agent) {
     this.detail = {node,agent};
     this.render();
-    if (!node.childElementCount) node.append(element("small","Только отчёты · управление агентом не подключено"));
+    if (!node.childElementCount) node.append(el("small",() => t(
+      "Только отчёты · управление агентом не подключено",
+      "Reports only · agent controls unavailable")));
   }
 
   render() {
@@ -124,7 +124,7 @@ export class AgentControls {
   }
 
   fill(list,rows) {
-    const signature = JSON.stringify([this.run,rows,this.online,[...this.busy],[...this.errors]]);
+    const signature = JSON.stringify([language(),this.run,rows,this.online,[...this.busy],[...this.errors]]);
     if (list.dataset.current === signature) return;
     list.dataset.current = signature;
     list.replaceChildren(...rows.map(item=>this.row(item)));
@@ -133,23 +133,25 @@ export class AgentControls {
   row(item) {
     const state = this.online ? item.state : "unavailable";
     const monitor = item.type==="monitor";
-    const section = element("section","","agent-control");
+    const section = el("section","","agent-control");
     section.dataset.state = state;
-    const info = element("div","");
-    info.append(element("strong",item.name+" · "+labels[state]));
+    const info = el("div","");
+    info.append(el("strong",item.name+" · "+labels()[state]));
     const hint = item.type==="delegate" ?
-      (item.synced ? item.provider+" · "+item.run : "Статус на доске не подтверждён") :
-      state==="stopping" ? "Новые запуски отключены. Текущий проход завершается." :
-      state==="unavailable" ? "Управление недоступно" :
-      item.options ? "Изменения применятся со следующего запуска." :
-      monitor ? (item.enabled?.length ? item.enabled.join(" · ") : "Управление расписанием") :
-      "Процесс HoloStark";
-    info.append(element("small",this.errors.get(item.id)||hint));
+      (item.synced ? item.provider+" · "+item.run : t("Статус на доске не подтверждён","Board status unconfirmed")) :
+      state==="stopping" ? t("Новые запуски отключены. Текущий проход завершается.",
+        "New runs are disabled. The current run is finishing.") :
+      state==="unavailable" ? t("Управление недоступно","Controls unavailable") :
+      item.options ? t("Изменения применятся со следующего запуска.","Changes take effect on the next run.") :
+      monitor ? (item.enabled?.length ? item.enabled.join(" · ") : t("Управление расписанием","Schedule controls")) :
+      t("Процесс HoloStark","HoloStark process");
+    info.append(el("small",this.errors.has(item.id) ?
+      t("Изменение не подтверждено. Проверьте статус.","Change unconfirmed. Check the status.") : hint));
     section.append(info);
     if (item.options) {
-      const flags = element("div","","monitor-options");
+      const flags = el("div","","monitor-options");
       for (const option of item.options) {
-        const toggle = element("button",option.label);
+        const toggle = el("button",option.label);
         toggle.type = "button";
         toggle.setAttribute("role","switch");
         toggle.setAttribute("aria-checked",String(option.enabled));
@@ -160,13 +162,13 @@ export class AgentControls {
       section.append(flags);
     }
     if (item.inbox && !this.run) {
-      const link = element("a","Вопросы и ответы");
+      const link = el("a",t("Вопросы и ответы","Questions and answers"));
       link.href = "#board?run="+encodeURIComponent(item.run);
       link.onclick = () => { this.openInbox = item.id; };
       section.append(link);
     }
     if (item.actions?.includes("send")) {
-      const follow = element("button","Продолжить");
+      const follow = el("button",t("Продолжить","Continue"));
       follow.type = "button";
       follow.disabled = !this.online || this.busy.has(item.id);
       follow.onclick = () => this.followup(item);
@@ -175,8 +177,9 @@ export class AgentControls {
     if (!["unavailable","stopping","starting"].includes(state) &&
         (!item.actions || item.actions.includes(state==="running"?"stop":"start"))) {
       const active = state==="running" || state==="enabled";
-      const label = active ? (monitor?"Пауза":"Стоп") : (monitor?"Возобновить":item.type==="delegate"?"Повторить":"Запустить");
-      const button = element("button",this.busy.has(item.id)?"Подождите…":label);
+      const label = active ? (monitor?t("Пауза","Pause"):t("Стоп","Stop")) :
+        (monitor?t("Возобновить","Resume"):item.type==="delegate"?t("Повторить","Retry"):t("Запустить","Start"));
+      const button = el("button",this.busy.has(item.id)?t("Подождите…","Please wait…"):label);
       button.type = "button";
       button.disabled = this.busy.has(item.id);
       button.setAttribute("aria-label",label+" · "+item.name);

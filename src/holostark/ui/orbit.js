@@ -1,3 +1,5 @@
+import {label} from "./i18n.js";
+
 // Reserve the centre on every page, even when there is no coordinator in the feed.
 function orbitLayout(width, height, agents) {
   const stacked = width < 510;
@@ -66,7 +68,8 @@ export class Orbit {
     const $ = this.get;
     $("mapPanel").classList.toggle("expanded", on);
     $("expand").setAttribute("aria-pressed", String(on));
-    $("expand").setAttribute("aria-label", on ? "Свернуть карту" : "Развернуть карту");
+    if (on) label($("expand"),"Свернуть карту","Collapse map","aria-label");
+    else label($("expand"),"Развернуть карту","Expand map","aria-label");
     $("expand").querySelector("use").setAttribute("href", on ? "#collapse" : "#expand-icon");
   }
 

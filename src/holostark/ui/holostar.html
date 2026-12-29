@@ -1,4 +1,5 @@
 <link rel="stylesheet" href="/assets/holostar.css">
+<link rel="stylesheet" href="/assets/activity.css">
 <svg width="0" height="0" aria-hidden="true" class="symbols">
 <symbol id="sidebar-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
 <symbol id="history-icon" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></symbol>
@@ -23,89 +24,105 @@
 <symbol id="bolt" viewBox="0 0 32 32"><path fill="currentColor" d="M17 2 5 19h9l-2 11 15-18h-9l4-10z"/></symbol>
 </svg>
 <div id="shell">
-  <button id="shade" aria-label="Закрыть меню"></button>
-  <aside id="rail" aria-label="Рабочее пространство">
+  <button id="shade" aria-label="Закрыть меню" data-en-aria-label="Close menu"></button>
+  <aside id="rail" aria-label="Рабочее пространство" data-en-aria-label="Workspace">
     <div class="rail-head">
-      <a href="#board">Рабочая область</a>
-      <button id="hideRail" aria-label="Свернуть меню"><svg class="icon" aria-hidden="true"><use href="#sidebar-icon"/></svg></button>
+      <a href="#board" data-en="Workspace">Рабочая область</a>
+      <button id="hideRail" aria-label="Свернуть меню" data-en-aria-label="Collapse menu"><svg class="icon" aria-hidden="true"><use href="#sidebar-icon"/></svg></button>
     </div>
-    <button id="search"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg> Поиск <kbd>⌘ K</kbd></button>
-    <nav aria-label="Все проекты">
-      <a href="#board" data-tab="board"><svg class="icon" aria-hidden="true"><use href="#command-icon"/></svg> Обзор</a>
-      <a href="#board?tab=agents" data-tab="agents"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> Все агенты</a>
-      <a href="#board?tab=tasks" data-tab="tasks"><svg class="icon" aria-hidden="true"><use href="#tasks-icon"/></svg> Все задачи</a>
-      <a href="#board?tab=history" data-tab="history"><svg class="icon" aria-hidden="true"><use href="#history-icon"/></svg> История</a>
+    <button id="search" data-en="Search"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg> Поиск <kbd>⌘ K</kbd></button>
+    <nav aria-label="Все проекты" data-en-aria-label="All projects">
+      <a href="#board" data-tab="board" data-en="All projects"><svg class="icon" aria-hidden="true"><use href="#command-icon"/></svg> Все проекты</a>
+      <a href="#board?tab=questions" data-tab="questions" id="navQuestions" hidden data-en="Needs your input"><svg class="icon" aria-hidden="true"><use href="#radio"/></svg> Ждут ответа <b id="navPending"></b></a>
+      <a href="#board?tab=tasks" data-tab="tasks" data-en="All tasks"><svg class="icon" aria-hidden="true"><use href="#tasks-icon"/></svg> Все задачи</a>
+      <a href="#board?tab=messages" data-tab="messages" id="navMessages" hidden data-en="Discussions"><svg class="icon" aria-hidden="true"><use href="#chat"/></svg> Обсуждения</a>
+      <a href="#board?tab=agents" data-tab="agents" data-en="All agents"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> Все агенты</a>
+      <a href="#board?tab=map" data-tab="map" id="openMap" hidden data-en="Agent map"><svg class="icon" aria-hidden="true"><use href="#orbit"/></svg> Карта агентов</a>
+      <a href="#board?tab=history" data-tab="history" data-en="History"><svg class="icon" aria-hidden="true"><use href="#history-icon"/></svg> История</a>
     </nav>
     <div id="projectList"></div>
-    <button id="addProject" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Добавить проект</button>
-    <a class="back" href="#voice"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg> К ассистенту</a>
+    <button id="addProject" hidden data-en="Add project"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Добавить проект</button>
+    <a class="back" href="#voice" data-en="Back to assistant"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg> К ассистенту</a>
   </aside>
   <div id="pane">
     <header>
-      <button id="showRail" aria-label="Открыть меню"><svg class="icon" aria-hidden="true"><use href="#sidebar-icon"/></svg></button>
+      <button id="showRail" aria-label="Открыть меню" data-en-aria-label="Open menu"><svg class="icon" aria-hidden="true"><use href="#sidebar-icon"/></svg></button>
       <div id="crumbs"></div>
-      <button id="quickSearch" aria-label="Поиск по доске"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg></button>
-      <button id="openTasks"><svg class="icon" aria-hidden="true"><use href="#tasks-icon"/></svg> Задачи <span id="total">0</span></button>
-      <button id="openHistory"><svg class="icon" aria-hidden="true"><use href="#history-icon"/></svg> История</button>
-      <span id="connection" role="status">Синхронизация</span>
+      <button id="quickSearch" aria-label="Поиск по доске" data-en-aria-label="Search board"><svg class="icon" aria-hidden="true"><use href="#search-icon"/></svg></button>
+      <button id="openTasks" data-en="Tasks"><svg class="icon" aria-hidden="true"><use href="#tasks-icon"/></svg> Задачи <span id="total">0</span></button>
+      <button id="openHistory" data-en="History"><svg class="icon" aria-hidden="true"><use href="#history-icon"/></svg> История</button>
+      <span id="connection" role="status" data-en="Syncing">Синхронизация</span>
     </header>
     <main>
       <div id="warning" role="alert" hidden></div>
       <div class="heading">
-        <h1 id="title">Обзор</h1>
-        <button id="star" aria-label="Добавить в избранное" hidden><svg class="icon" aria-hidden="true"><use href="#star-icon"/></svg></button>
+        <h1 id="title" data-en="Overview">Обзор</h1><span id="channelName" hidden></span>
+        <button id="star" aria-label="Добавить в избранное" data-en-aria-label="Add to favorites" hidden><svg class="icon" aria-hidden="true"><use href="#star-icon"/></svg></button>
         <div class="actions">
-          <button id="newProject" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Проект</button>
-          <button id="newChannel" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Канал</button>
-          <button id="newAgent" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Агент</button>
-          <button id="newTask" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Задача</button>
+          <button id="newProject" hidden data-en="Project"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Проект</button>
+          <button id="newChannel" hidden data-en="Channel"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Канал</button>
+          <button id="newAgent" hidden data-en="Agent"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Агент</button>
+          <button id="newTask" class="primary" aria-label="Новая задача" data-en-aria-label="New task" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg><span data-en="Task">Задача</span></button>
         </div>
       </div>
       <div class="tabs">
-        <button data-tab="board"><svg class="icon" aria-hidden="true"><use href="#orbit"/></svg> Карта</button>
-        <button data-tab="tasks"><svg class="icon" aria-hidden="true"><use href="#columns"/></svg> Задачи</button>
-        <button data-tab="messages" hidden><svg class="icon" aria-hidden="true"><use href="#chat"/></svg> Обсуждение</button>
+        <button data-tab="board" id="homeTab" data-en="Overview"><svg class="icon" aria-hidden="true"><use href="#command-icon"/></svg> Обзор</button>
+        <button data-tab="tasks" data-en="Tasks"><svg class="icon" aria-hidden="true"><use href="#columns"/></svg> Задачи</button>
+        <button data-tab="messages" hidden><svg class="icon" aria-hidden="true"><use href="#chat"/></svg> <span class="long-tab" data-en="Discussion">Обсуждение</span><span class="short-tab" data-en="Chat">Чат</span></button>
+        <button data-tab="questions" id="openQuestions" hidden><span class="long-tab" data-en="Needs your input">Ждут ответа</span><span class="short-tab" data-en="Questions">Вопросы</span> <span id="pending" aria-live="polite">0</span></button>
         <div id="summary"></div>
       </div>
       <div class="context">
-        <button id="copy" hidden>Скопировать RUN</button>
-        <span id="readonly" hidden>Только чтение</span>
+        <button id="copy" hidden data-en="Copy channel ID">Скопировать ID канала</button>
+        <span id="readonly" hidden data-en="Read only">Только чтение</span>
       </div>
-      <div id="agentControls" role="region" aria-label="Управление агентами" aria-live="polite" hidden></div>
+      <div id="agentControls" role="region" aria-label="Управление агентами" data-en-aria-label="Agent controls" aria-live="polite" hidden></div>
       <div id="agentInboxes"></div>
-      <div id="board">
+      <section id="overview" aria-label="Агенты по проектам" data-en-aria-label="Agents by project" hidden>
+        <div class="overview-tools">
+          <div class="filters" role="group" aria-label="Показать агентов" data-en-aria-label="Filter agents">
+            <button id="filterAll" aria-pressed="true" data-en="All">Все</button>
+            <button id="filterLive" aria-pressed="false" data-en="Active">Активные</button>
+          </div>
+          <button id="allUsage" class="token-value" hidden><span data-en="Total tokens">Всего токенов</span><b id="allTokens"></b><span aria-hidden="true">↗</span></button>
+        </div>
+        <div id="projectActivity"></div>
+      </section>
+      <div id="board" hidden>
         <div class="pair">
           <section class="panel" id="mapPanel">
-            <div class="panel-head"><svg class="icon" aria-hidden="true"><use href="#orbit"/></svg> <h2>Карта агентов</h2><span id="progress"></span>
-              <button id="expand" aria-label="Развернуть карту" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></button>
+            <div class="panel-head"><svg class="icon" aria-hidden="true"><use href="#orbit"/></svg> <h2 data-en="Agent map">Карта агентов</h2><span id="progress"></span>
+              <button id="expand" aria-label="Развернуть карту" data-en-aria-label="Expand map" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></button>
             </div>
             <div id="map">
               <canvas id="space" aria-hidden="true"></canvas><div id="nodes"></div>
-              <div id="pager" hidden><button id="prev" aria-label="Назад">‹</button><span id="page"></span><button id="next" aria-label="Далее">›</button></div>
+              <div id="pager" hidden><button id="prev" aria-label="Назад" data-en-aria-label="Previous">‹</button><span id="page"></span><button id="next" aria-label="Далее" data-en-aria-label="Next">›</button></div>
             </div>
           </section>
           <section class="panel">
-            <div class="panel-head"><svg class="icon" aria-hidden="true"><use href="#radio"/></svg> <h2>События</h2>
-              <button id="eventLog" aria-label="Открыть историю"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></button></div>
+            <div class="panel-head"><svg class="icon" aria-hidden="true"><use href="#radio"/></svg> <h2 data-en="Events">События</h2>
+              <button id="eventLog" aria-label="Открыть историю" data-en-aria-label="Open history"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></button></div>
             <div id="timeline"></div>
           </section>
         </div>
       </div>
-      <section id="team">
-        <div class="team-head"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> <h2>Команда</h2><span id="size"></span>
-          <div class="switch"><button id="cards"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> Агенты</button><button id="lanes"><svg class="icon" aria-hidden="true"><use href="#columns"/></svg> Канбан</button></div>
+      <section id="team" hidden>
+        <div class="team-head"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> <h2 data-en="Team">Команда</h2><span id="size"></span>
+          <div class="switch"><button id="cards" data-en="Agents"><svg class="icon" aria-hidden="true"><use href="#group"/></svg> Агенты</button><button id="lanes" data-en="Kanban"><svg class="icon" aria-hidden="true"><use href="#columns"/></svg> Канбан</button></div>
         </div>
         <div id="members"></div>
       </section>
       <section id="tasks" hidden></section>
+      <section id="questions" aria-label="Вопросы агентов" data-en-aria-label="Agent questions" hidden></section>
       <section id="history" class="panel" hidden></section>
+      <section id="chooseChannel" aria-label="Выберите обсуждение" data-en-aria-label="Choose a discussion" hidden></section>
       <section id="discussion" hidden>
-        <select id="channel" aria-label="Канал обсуждения"></select>
+        <select id="channel" aria-label="Канал обсуждения" data-en-aria-label="Discussion channel"></select>
         <div id="posts" role="log"></div>
         <form id="compose">
-          <select id="recipient" aria-label="Получатель"></select>
-          <textarea id="message" required maxlength="4000" rows="2" placeholder="Сообщение в канал" aria-label="Сообщение"></textarea>
-          <button class="primary" aria-label="Отправить сообщение"><svg class="icon" aria-hidden="true"><use href="#send"/></svg> Отправить</button>
+          <select id="recipient" aria-label="Получатель" data-en-aria-label="Recipient"></select>
+          <textarea id="message" required maxlength="4000" rows="2" placeholder="Сообщение в канал" data-en-placeholder="Message this channel" aria-label="Сообщение" data-en-aria-label="Message"></textarea>
+          <button class="primary" aria-label="Отправить сообщение" data-en-aria-label="Send message" data-en="Send"><svg class="icon" aria-hidden="true"><use href="#send"/></svg> Отправить</button>
         </form>
         <p id="postStatus" role="status"></p>
       </section>
@@ -114,9 +131,86 @@
 </div>
 <dialog id="sheet" aria-labelledby="caption">
   <form id="editor">
-    <div class="sheet-head"><h2 id="caption"></h2><button type="button" id="close" aria-label="Закрыть">×</button></div>
+    <div class="sheet-head"><h2 id="caption"></h2><button type="button" id="close" aria-label="Закрыть" data-en-aria-label="Close">×</button></div>
     <div id="fields"></div>
     <p id="error" role="alert"></p>
-    <button id="save" class="primary">Сохранить</button>
+    <button id="save" class="primary" data-en="Save">Сохранить</button>
   </form>
 </dialog>
+<template id="traceTemplate">
+  <link rel="stylesheet" href="/assets/trace.css">
+  <main>
+    <div id="tools">
+      <button id="back" class="textbtn" type="button" data-en="← Run details">← Ход работы</button>
+      <button id="task" class="textbtn" type="button" hidden data-en="Open task">Открыть задачу</button>
+      <span id="sync" role="status" data-en="Loading log…">Загружаю журнал…</span>
+      <button id="reload" class="btn" type="button" data-en="Refresh">Обновить</button>
+      <button id="copy" class="btn" type="button" data-en="Copy link">Ссылка</button>
+      <button id="download" class="btn" type="button" disabled title="Скачать весь журнал вызовов в формате JSONL" data-en-title="Download the full trace as JSONL">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+        </svg>JSONL
+      </button>
+    </div>
+    <div id="content" hidden>
+      <h1 id="title"></h1>
+      <p class="meta"><span class="state" id="state"></span><span id="dates"></span></p>
+      <button id="question" type="button" hidden></button>
+      <p id="missing" hidden data-en="No calls recorded yet. See Run details for the response history.">Записей о вызовах пока нет. История ответов доступна в разделе «Ход работы».</p>
+      <div class="metrics" id="metrics"></div>
+      <section class="card" id="overview">
+        <div class="bar"><h2 data-en="Agent timeline">Работа агентов</h2>
+          <div class="choices" id="scale">
+            <button type="button" id="whole" aria-pressed="true" data-en="Full run">Весь запуск</button>
+            <button type="button" id="zoom" aria-pressed="false" data-en="Peak concurrency">Пик параллельности</button>
+          </div>
+        </div>
+        <div id="lanes"></div>
+        <div class="note"><span id="tip"></span>
+          <button type="button" id="direct" data-en="Peer messages ↗">Связи между исполнителями ↗</button>
+        </div>
+      </section>
+      <section class="card" id="journal">
+        <nav class="tabs" aria-label="Виды событий" data-en-aria-label="Event types" id="tabs"></nav>
+        <div id="breakdown" hidden></div>
+        <div id="filters">
+          <label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input id="query" type="search" autocomplete="off" aria-label="Поиск по журналу" data-en-aria-label="Search log">
+          </label>
+          <select id="agent" aria-label="Исполнитель" data-en-aria-label="Agent"></select>
+          <select id="tool" aria-label="Инструмент" data-en-aria-label="Tool" hidden></select>
+          <select id="order" aria-label="Сортировка" data-en-aria-label="Sort order"></select>
+          <button type="button" id="lateral" class="btn" aria-pressed="false" hidden data-en="Peers only">Между исполнителями</button>
+          <button type="button" id="problems" class="btn" aria-pressed="false" hidden data-en="Needs review">Требуют проверки</button>
+          <button type="button" id="clear" class="textbtn" hidden data-en="Clear filters">Сбросить</button>
+        </div>
+        <div class="split">
+          <div class="log">
+            <div id="columns" class="listhead"></div>
+            <div id="entries"></div>
+            <div class="paginate"><span id="count" aria-live="polite"></span>
+              <div class="flex">
+                <button type="button" id="prev" class="btn" aria-label="Назад" data-en-aria-label="Previous">←</button>
+                <button type="button" id="next" class="btn" aria-label="Дальше" data-en-aria-label="Next">→</button>
+              </div>
+            </div>
+          </div>
+          <aside id="detail">
+            <button type="button" id="closeDetail" aria-label="Закрыть подробности" data-en-aria-label="Close details">×</button>
+            <div id="chosen"></div>
+          </aside>
+        </div>
+        <div id="hint"></div>
+      </section>
+      <details>
+        <summary data-en="How to read this trace">Как читать журнал</summary>
+        <p data-en="The timeline includes all agents assigned to the task, even those that have finished. Bars include waiting time. Zooming has no effect on totals or log entries. Times use your browser’s local time zone.">Показаны все исполнители данной задачи, включая завершивших работу. Полосы включают ожидание. Увеличение фрагмента на шкале не меняет счётчики или журнал. Время указано по часовому поясу браузера.</p>
+        <p data-en="The log matches requests and results by run and call ID. “Result received” means the tool returned a result. Success requires separate confirmation. Durations may include data transfer time.">Начало и ответ сопоставлены по запуску и идентификатору вызова. «Ответ получен» означает, что инструмент вернул результат. Успех действия требует отдельного подтверждения. Время между записями может включать передачу данных.</p>
+        <p><span data-en="A single">Один вызов</span> <code>exec</code> <span data-en="call can run several commands. The">может выполнять несколько команд. Метка</span> <code>tools.*</code> <span data-en="label identifies the first recognized direct call. The edits list uses separate confirmations. Some paths are hidden.">указывает на первый распознанный прямой вызов. Список правок составлен по отдельным подтверждениям. Часть путей скрыта.</span></p>
+        <p data-en="Totals use the latest counters from each run. Input includes cached tokens and output includes reasoning tokens. Individual responses are counted only once. A dash means no data is available.">Итоги взяты из последних счётчиков каждого запуска. Вход уже включает кэш, выход включает токены рассуждений. Расход отдельных ответов повторно не прибавляется. Прочерк означает отсутствие данных.</p>
+        <p data-en="The JSONL export includes every event, regardless of filters. It excludes commands, arguments, tool output, diffs and agent messages.">В JSONL входят все события журнала независимо от фильтра. Команды, аргументы, вывод инструментов, диффы и переписка агентов в него не включаются.</p>
+      </details>
+    </div>
+  </main>
+</template>
