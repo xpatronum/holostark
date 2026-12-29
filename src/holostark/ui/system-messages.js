@@ -1,6 +1,7 @@
 // The local API also serves non-browser clients. Keep its wire format stable
 // and translate only known status and error messages at the point of display.
 const messages = new Map([
+  ["Проекты не загрузились. Обновите страницу.", "Couldn’t load projects. Reload the page."],
   ["Нет доступа к микрофону браузера.", "Browser microphone access is unavailable."],
   ["Браузер не поддерживает звук 16 кГц.", "Your browser does not support 16 kHz audio."],
   ["Обновите страницу", "Refresh the page"],

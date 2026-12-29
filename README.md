@@ -4,8 +4,6 @@ HoloStark is a voice assistant with streaming text and speech. Type a message or
 
 [Voice console](http://127.0.0.1:8097/) · [Voice Lab](http://127.0.0.1:8095/) · [Voice profile](http://127.0.0.1:8097/profile) · [Workspace](http://127.0.0.1:8097/#board)
 
-Choose **EN** or **RU** at the top right of [Jarvis](http://127.0.0.1:8097/). The console remembers your preference across the assistant, screen and voice profile. [Preview the English interface](docs/images/jarvis-en.png).
-
 ## Start with the microphone
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, CMake and a C++ toolchain. With a signed-in Codex CLI, run this from the checkout.
@@ -40,7 +38,11 @@ Open [the console](http://127.0.0.1:8097/) and type a message. The first `uv run
 
 See [assistant configuration](docs/holostark.md#choose-an-assistant) for Codex, Hermes, OpenAI and Anthropic examples. By default the console keeps six completed exchanges per connection. Set `history_turns: 0` to disable local conversation history.
 
-The web interface and voice enrollment prompts are currently in Russian. The Prism reactor responds to microphone input and speech playback. Click it for a closer look and press Escape to return to your draft. The console respects the reduced motion preference on your device.
+Choose **EN** or **RU** at the top right of the console. The assistant, screen and voice profile share this preference. During voice enrollment, read the Russian sample phrases as written. [Preview the English interface](docs/images/jarvis-en.png).
+
+Use the [agent tracing guide](docs/agent-tracing.md) to follow tool calls, check token usage or answer a question on the board. It covers the direct RethinkDB workspace and the [Python client](clients/python/README.md).
+
+The Prism reactor responds to microphone input and speech playback. Click it for a closer look and press Escape to return to your draft. The console respects the reduced motion preference on your device.
 
 ## Show something on screen
 
@@ -57,8 +59,6 @@ To plot a series from a spoken or typed request, enable the optional [Python con
 ### Workspace and agents
 
 With a board configured, try “Джарвис, покажи сводку по статусам на доске”. Choose **На экран** on the status report to open **Экран → Рядом** with Plotly charts next to live projects. Switch to **Аналитика** or **Проекты** for a full-width view. Use [manual agent controls](docs/workspace.md#manual-agent-controls) to start, stop or pause configured workers from the project screen.
-
-To see which agents are working, follow a tool call or answer a question, use the [agent tracing guide](docs/agent-tracing.md). It covers the direct RethinkDB workspace, the [Python client](clients/python/README.md) and opt-in observation of selected Codex turns.
 
 HoloStark includes the workspace API and agent CLI. To delegate research to Codex or Hermes from the same screen, follow the [agent guide](docs/agents.md). On macOS or Linux, start the database and workspace in one terminal.
 

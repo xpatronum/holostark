@@ -48,6 +48,7 @@ test("rebinding a live label replaces its formatter and keeps the tooltip indepe
     assert.equal(node.getAttribute("title"), "History");
     assert.equal(locale(), "en-US");
     assert.equal(serverMessage("Профиль заполнен."), "Your voice profile is full.");
+    assert.equal(serverMessage("Проекты не загрузились. Обновите страницу."), "Couldn’t load projects. Reload the page.");
     assert.equal(serverMessage("Слишком коротко. Говорите хотя бы 2.5 с."), "Too short. Speak for at least 2.5 s.");
     assert.equal(serverMessage("literal <b>Текст</b>"), "literal <b>Текст</b>");
     off();

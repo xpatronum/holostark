@@ -2,7 +2,7 @@
 
 Use the [voice profile page](http://127.0.0.1:8097/profile) to enroll your voice and test recognition against background audio. Use the [voice console](http://127.0.0.1:8097/) for a conversation. The profile page can play a fixed test reply when it recognizes you.
 
-The interface and enrollment prompts are currently in Russian. During enrollment, read the Russian sentence on screen as written. The server checks the transcript against that sentence. This guide uses English names for the controls.
+Choose **EN** or **RU** at the top right to change the interface language. The browser remembers this setting across the assistant, screen and voice profile. Enrollment phrases stay in Russian because the server checks each transcript against the sentence on screen. Read each phrase as written.
 
 ## Choose a capture mode
 
