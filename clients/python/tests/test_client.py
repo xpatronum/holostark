@@ -25,6 +25,7 @@ class Console:
             self.issued += 1
             return httpx.Response(200, text=f'<meta name="voice-token" content="{self.issued}">')
         assert request.method == "POST"
+        assert request.headers.get("origin") == "http://127.0.0.1:8097"
         self.requests.append((request.headers["x-voice-token"], request.content))
         body = json.loads(request.content)
         if request.url.path == "/api/workspace/activity":

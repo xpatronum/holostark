@@ -9,11 +9,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from src.holostark.errors import Conflict, ProviderError
 from src.holostark.hub.api import executions, posts, projects, tasks
 from src.holostark.hub.api.schemas import Identifier, Status
 from src.holostark.hub.settings import Settings
 from src.holostark.hub.storing.projects import Selection, Workspace
 from src.holostark.hub.storing.rethink import DB_ERRORS, RethinkStore
+from src.holostark.workspace import activity_routes
 
 from ..cli import ERRORS, HookOutbox
 from ..extension import agents, monitors, plugin
@@ -105,6 +107,10 @@ def create_app(store: RethinkStore) -> FastAPI:
     for error in DB_ERRORS:
         app.add_exception_handler(error, unavailable)
 
+    @app.exception_handler(ProviderError)
+    async def journal_error(request: Request, exc: ProviderError):
+        return JSONResponse({"detail": str(exc)}, status_code=409 if isinstance(exc, Conflict) else 503)
+
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError):
         # Do not echo raw messages, charts or invalid floating point values.
@@ -125,6 +131,8 @@ def create_app(store: RethinkStore) -> FastAPI:
     ]
     for router in routers:
         app.include_router(router, dependencies=[Depends(require_ready), Depends(require_local_write)])
+    app.include_router(activity_routes(lambda: store), prefix="/api",
+                       dependencies=[Depends(require_ready), Depends(require_local_write)])
 
     @app.get("/api/monitors")
     async def monitor_reports(

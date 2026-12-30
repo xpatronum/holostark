@@ -41,6 +41,8 @@ def _parser() -> argparse.ArgumentParser:
     display = run.add_mutually_exclusive_group()
     display.add_argument("--board", action="store_true", help="show the built-in screen on opening the console")
     display.add_argument("--no-board", action="store_true", help="disable the built-in screen")
+    run.add_argument("--agents", metavar="DIR", nargs="?", type=Path, const=Path("agents"),
+                     help="enable manual control of trusted Python agents (default directory: ./agents)")
     run.add_argument("--no-mic", action="store_true", help="disable microphone models in the console")
     run.add_argument("--config", type=Path, help="console YAML settings (overrides HOLOSTARK_CONFIG)")
     run.add_argument("--port", type=int)
@@ -244,6 +246,14 @@ def _setup(args, host: Host) -> None:
 
 def _run(args, host: Host) -> None:
     target = args.target
+    if args.agents is not None:
+        if target != "console" or args.no_board:
+            raise ValueError("--agents requires the built-in console screen")
+        # Validate permissions before any model setup or working-directory change.
+        config = load_config(args.config).with_agents(args.agents)
+        os.environ["HOLOSTARK_CONSOLE_AGENTS"] = config.board.agent_directory
+    else:
+        os.environ.pop("HOLOSTARK_CONSOLE_AGENTS", None)
     if (args.board or args.no_board) and target != "console":
         raise ValueError("--board and --no-board only apply to the console")
     if args.no_mic and target != "console":

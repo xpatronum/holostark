@@ -12,9 +12,9 @@ from rethinkdb import RethinkDB
 from .config import RethinkSettings
 from .errors import Conflict, ProviderError
 from .rethink_activity import EVENTS, RUNS, ActivityLog
-from .rethink_trace import TRACES, TraceLog
+from .rethink_journal import RethinkJournal
+from .rethink_trace import TRACES
 from .workspace import (
-    ActivityEvent,
     AgentUpdate,
     AnswerQuestion,
     ChannelName,
@@ -23,7 +23,6 @@ from .workspace import (
     NewQuestion,
     NewTask,
     ProjectName,
-    TraceBatch,
 )
 
 r = RethinkDB()
@@ -34,7 +33,7 @@ _UNAVAILABLE = "Нет связи с RethinkDB. Проверьте контей�
 log = logging.getLogger("uvicorn.error")
 
 
-class RethinkWorkspace:
+class RethinkWorkspace(RethinkJournal):
     """Each channel belongs to one project. Edits are atomic within one document."""
 
     def __init__(self, settings: RethinkSettings):
@@ -46,8 +45,7 @@ class RethinkWorkspace:
         self.revision = uuid4().hex
         self.board_revision = self.revision
         self.cached = None
-        self.log = ActivityLog(r)
-        self.trace_log = TraceLog(self.log)
+        super().__init__(ActivityLog(r))
 
     async def _connect(self):
         return await r.connect(host="127.0.0.1", port=self.settings.port, db=self.settings.database, timeout=3)
@@ -282,26 +280,6 @@ class RethinkWorkspace:
     async def update(self, data: AgentUpdate):
         await self._channel_exists(data.run)
         return await self._record("agents", f"{data.run}:{data.agent}", dict(data.model_dump(), callsign=data.agent))
-
-    async def record_activity(self, data: ActivityEvent):
-        async with self._connection() as conn:
-            return await self.log.append(conn, data)
-
-    async def activity(self, run=None, agent=None, parent=None, before=None, execution=None):
-        async with self._connection() as conn:
-            return await self.log.history(conn, run, agent, parent, before, execution)
-
-    async def activity_events(self, run, execution, before=None, *, steps=False):
-        async with self._connection() as conn:
-            return await self.log.messages(conn, run, execution, before, steps=steps)
-
-    async def record_trace(self, data: TraceBatch):
-        async with self._connection() as conn:
-            return await self.trace_log.append(conn, data)
-
-    async def traces(self, run, execution, before=None, known=None):
-        async with self._connection() as conn:
-            return await self.trace_log.history(conn, run, execution, before, known)
 
     async def messages(self, run: str) -> list[dict]:
         await self._channel_exists(run)

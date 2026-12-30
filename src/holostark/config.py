@@ -88,6 +88,13 @@ class RethinkSettings(Settings):
     port: int = Field(default=28015, ge=1, le=65535)
     database: str = Field(default="holostark", pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,62}$")
     backlog: bool = False
+    agent_directory: str | None = None
+
+    @model_validator(mode="after")
+    def check_directory(self):
+        if self.agent_directory and os.name != "posix":
+            raise ValueError("local Python agents require macOS or Linux")
+        return self
 
 
 class WakeWord(Settings):
@@ -310,6 +317,16 @@ class ConsoleConfig(Settings):
     microphone: MicrophoneSettings = Field(default_factory=MicrophoneSettings)
     llm: ModelSettings | None = None
 
+    def with_agents(self, root: Path) -> "ConsoleConfig":
+        """Attach one trusted root while respecting the selected board's access policy."""
+        folder = str(root.expanduser().resolve())
+        if self.board is None:
+            board = LocalBoardSettings(type="local", agent_directory=folder)
+        else:
+            settings = self.board.model_dump(exclude_unset=True)
+            board = type(self.board).model_validate({**settings, "agent_directory": folder})
+        return self.model_copy(update={"board": board})
+
     @model_validator(mode="after")
     def check_pair(self):
         if self.delegation and (
@@ -357,7 +374,7 @@ def load_config(path: str | Path | None = None) -> ConsoleConfig:
             raise ValueError("Console config exceeds 64 KiB.")
         config = ConsoleConfig.model_validate(yaml.load(data, Loader=_Loader))
         board = config.board
-        if isinstance(board, (BoardSettings, LocalBoardSettings)) and board.agent_directory:
+        if board and board.agent_directory:
             board.agent_directory = str((path.parent / Path(board.agent_directory).expanduser()).resolve())
         wake = config.microphone.wake_word
         if wake and not wake.source.startswith("hf://"):

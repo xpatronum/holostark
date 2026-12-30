@@ -1,13 +1,16 @@
 """Console-only workspace API. The harness receives a separate, projected reader."""
 import re
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Literal, Protocol
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from pydantic import AfterValidator, Field, model_validator
 
-from .board import TaskDraft, Workspace
+from .board import AgentFrame, DetailedAgent, ExecutionHead, TaskDraft, Workspace
+from .catalog import RecentRun
 from .config import Settings
+from .errors import ProviderError
 
 Key = Annotated[str, Field(pattern=r"^[\w][\w.-]{0,79}$")]
 State = Literal["queued", "working", "blocked", "done", "stopped"]
@@ -194,7 +197,16 @@ class Message(Settings):
     text: str = Field(max_length=4000)
 
 
-class IWorkspace(Protocol):
+class IActivityJournal(Protocol):
+    async def record_activity(self, data: ActivityEvent) -> dict: ...
+    async def activity(self, run: str | None, agent: str | None, parent: str | None,
+                       before: str | None, execution: str | None) -> dict: ...
+    async def activity_events(self, run: str, execution: str, before: str | None, *, steps: bool = False) -> dict: ...
+    async def record_trace(self, data: TraceBatch) -> dict: ...
+    async def traces(self, run: str, execution: str, before: str | None, known: int | None) -> dict: ...
+
+
+class IWorkspace(IActivityJournal, Protocol):
     """Persistence is only accessible through fixed operations, never arbitrary queries."""
 
     def lifetime(self) -> AbstractAsyncContextManager: ...
@@ -206,14 +218,12 @@ class IWorkspace(Protocol):
     async def question(self, data: NewQuestion) -> dict: ...
     async def answer(self, data: AnswerQuestion) -> dict: ...
     async def update(self, data: AgentUpdate) -> dict: ...
-    async def record_activity(self, data: ActivityEvent) -> dict: ...
-    async def activity(self, run: str | None, agent: str | None, parent: str | None,
-                       before: str | None, execution: str | None) -> dict: ...
-    async def activity_events(self, run: str, execution: str, before: str | None, *, steps: bool = False) -> dict: ...
-    async def record_trace(self, data: TraceBatch) -> dict: ...
-    async def traces(self, run: str, execution: str, before: str | None, known: int | None) -> dict: ...
     async def messages(self, run: str) -> list[dict]: ...
     async def post(self, data: Message) -> dict: ...
+
+
+class WorkspaceAgents(AgentFrame):
+    cards: list[DetailedAgent]
 
 
 class WorkspaceReader:
@@ -225,6 +235,25 @@ class WorkspaceReader:
     async def snapshot(self) -> Workspace:
         return Workspace.model_validate(await self._workspace.page())
 
+    async def screen(self) -> AgentFrame:
+        return WorkspaceAgents.model_validate(await self._workspace.page())
+
+
+class ActivityHistory:
+    """Fetch one agent's executions independently of the wider workspace snapshot."""
+
+    def __init__(self, journal: IActivityJournal):
+        self.journal = journal
+
+    async def recent(self, run: str, agent: str) -> list[RecentRun]:
+        page = await self.journal.activity(run, agent, None, None, None)
+        if not isinstance(page.get("items"), list):
+            raise ProviderError("Invalid activity history")
+        jobs = [ExecutionHead.model_validate(row) for row in page["items"]]
+        if any((job.run, job.agent) != (run, agent) for job in jobs):
+            raise ProviderError("Unexpected agent in activity history")
+        return [RecentRun.from_activity(job) for job in jobs]
+
 
 class WorkspaceBacklog:
     def __init__(self, workspace: IWorkspace):
@@ -234,6 +263,36 @@ class WorkspaceBacklog:
         line = " ".join(draft.text.split())
         title = line if len(line) <= 140 else line[:139] + "…"
         await self._workspace.task(NewTask(run=draft.run, title=title, body=draft.text if draft.text != title else None))
+
+
+def activity_routes(journal: Callable[[], IActivityJournal]) -> APIRouter:
+    """Share the exact same typed activity endpoints across transports."""
+    routes = APIRouter()
+
+    @routes.post("/activity")
+    async def record_activity(data: ActivityEvent):
+        return await journal().record_activity(data)
+
+    @routes.get("/activity")
+    async def activity(run: Key | None = None, agent: Key | None = None, parent: Key | None = None,
+                       before: ActivityCursor | None = None, execution: Key | None = None):
+        if execution and not run:
+            raise HTTPException(422, "Для поиска запуска укажите канал.")
+        return await journal().activity(run, agent, parent, before, execution)
+
+    @routes.get("/activity/events")
+    async def activity_events(run: Key, execution: Key, before: EventCursor | None = None, steps: bool = False):
+        return await journal().activity_events(run, execution, before, steps=steps)
+
+    @routes.post("/traces")
+    async def record_trace(data: TraceBatch):
+        return await journal().record_trace(data)
+
+    @routes.get("/traces")
+    async def traces(run: Key, execution: Key, before: ActivityCursor | None = None, known: Count | None = None):
+        return await journal().traces(run, execution, before, known)
+
+    return routes
 
 
 def install_workspace(app: FastAPI, token: str):
@@ -298,29 +357,6 @@ def install_workspace(app: FastAPI, token: str):
     async def update(data: AgentUpdate):
         return await native().update(data)
 
-    @routes.post("/activity")
-    async def record_activity(data: ActivityEvent):
-        return await native().record_activity(data)
-
-    @routes.get("/activity")
-    async def activity(run: Key | None = None, agent: Key | None = None, parent: Key | None = None,
-                       before: ActivityCursor | None = None, execution: Key | None = None):
-        if execution and not run:
-            raise HTTPException(422, "Для поиска запуска укажите канал.")
-        return await native().activity(run, agent, parent, before, execution)
-
-    @routes.get("/activity/events")
-    async def activity_events(run: Key, execution: Key, before: EventCursor | None = None, steps: bool = False):
-        return await native().activity_events(run, execution, before, steps=steps)
-
-    @routes.post("/traces")
-    async def record_trace(data: TraceBatch):
-        return await native().record_trace(data)
-
-    @routes.get("/traces")
-    async def traces(run: Key, execution: Key, before: ActivityCursor | None = None, known: Count | None = None):
-        return await native().traces(run, execution, before, known)
-
     @routes.get("/messages")
     async def messages(run: Key):
         return await editor().messages(run)
@@ -342,4 +378,10 @@ def install_workspace(app: FastAPI, token: str):
     async def reports(run: Key, agent: Key, before: Key | None = None):
         return await archive().reports(run, agent, before)
 
+    def journal():
+        if app.state.journal is None:
+            raise HTTPException(404)
+        return app.state.journal
+
+    routes.include_router(activity_routes(journal))
     app.include_router(routes)

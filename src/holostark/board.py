@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, OnErrorOmit, ValidationError
 
 from .errors import Conflict, ProviderError
 
+WORKSPACE_RESPONSE_BYTES = 4 * 1024 * 1024
+
 
 class Channel(BaseModel):
     run: str
@@ -101,15 +103,32 @@ class ScreenAgent(Agent):
     agent: str | None = None
 
 
-class BoardFrame(Workspace):
+class DetailedAgent(ScreenAgent):
+    note: str | None = None
+
+
+class ExecutionHead(Entry):
+    agent: str
+    execution: str
+    parent: str | None = None
+    kind: str
+    started_ms: int
+    seq: int
+    step_seq: int | None = None
+
+
+class AgentFrame(BaseModel):
+    """Public worker metadata for the catalog. A source cannot supply control IDs."""
+
+    cards: list[ScreenAgent]
+    activity: list[OnErrorOmit[ExecutionHead]] = Field(default_factory=list)
+
+
+class BoardFrame(Workspace, AgentFrame):
     """Local screen projection. Ignore malformed history without losing current status."""
 
     cards: list[ScreenAgent]
     events: list[OnErrorOmit[StatusChange]] = Field(default_factory=list)
-
-
-class DetailedAgent(ScreenAgent):
-    note: str = ""
 
 
 class DetailedEvent(StatusChange):
@@ -124,6 +143,7 @@ class DetailedFrame(BoardFrame):
     cards: list[DetailedAgent]
     tasks: list[DetailedTask]
     events: list[OnErrorOmit[DetailedEvent]] = Field(default_factory=list)
+    supports_traces: bool = False
 
 
 class IBoardReader(Protocol):
@@ -168,7 +188,7 @@ class HoloStarClient:
                     raise ValueError
                 body = bytearray()
                 async for block in response.aiter_bytes():
-                    if len(body) + len(block) > 4 * 1024 * 1024:
+                    if len(body) + len(block) > WORKSPACE_RESPONSE_BYTES:
                         raise ValueError
                     body.extend(block)
                 data = json.loads(body)
@@ -208,9 +228,10 @@ class HoloStarBacklog(HoloStarClient):
 class HoloStarReader(HoloStarClient):
     """Share a short snapshot across concurrent console views and voice requests."""
 
-    def __init__(self, port: int, *, socket=None, transport=None, interactive=False):
+    def __init__(self, port: int, *, socket=None, transport=None, interactive=False, activity=False):
         super().__init__(port, socket=socket, transport=transport)
         self._frame_type = DetailedFrame if interactive else BoardFrame
+        self._activity = activity and interactive and socket is not None
         self._lock = asyncio.Lock()
         self._snapshot: Workspace | None = None
         self._frame: BoardFrame | None = None
@@ -230,18 +251,22 @@ class HoloStarReader(HoloStarClient):
                 return self._snapshot
             try:
                 async with asyncio.timeout(6), self.client() as client, client.stream(
-                    "GET", "/api/workspace"
+                    "GET", "/api/workspace", params={"activity": True} if self._activity else None
                 ) as response:
                     response.raise_for_status()
                     data = bytearray()
                     async for block in response.aiter_bytes():
-                        if len(data) + len(block) > 4 * 1024 * 1024:
+                        if len(data) + len(block) > WORKSPACE_RESPONSE_BYTES:
                             raise ProviderError("Слишком большой ответ HoloStark.")
                         data.extend(block)
                     current = self._frame_type.model_validate_json(data)
             except (httpx.HTTPError, TimeoutError, ValidationError) as exc:
                 raise ProviderError("Нет связи с доской HoloStark. Проверьте API и RethinkDB.") from exc
             current.events = sorted(current.events, key=lambda e: e.ts, reverse=True)[:250]
+            if not self._activity:
+                current.activity = []
+                if isinstance(current, DetailedFrame):
+                    current.supports_traces = False
             self._frame = current
             # Keep technical agent IDs and timeline events out of the assistant's view.
             self._snapshot = Workspace.model_validate(current.model_dump(exclude={"events"}))

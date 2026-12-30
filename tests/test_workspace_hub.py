@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,33 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
     assert (card["run"], card["agent"], card["state"]) == ("channel", "news", "done")
     assert "mode=sample posts=2 matches=1" in card["note"]
     assert "Python release notes" not in str(board)
+    history = client.get("/api/executions", params={"run": "channel", "agent": "news"}).json()["items"]
+    assert len(history) == 2
+    assert all(row["mode"] == "sdk" and row["state"] == "done" for row in history)
+    assert not client.get("/api/executions", params={"run": "channel", "agent": "other"}).json()["items"]
+    assert client.get("/api/executions", params={"agent": "news"}).status_code == 422
+
+    from fastapi.testclient import TestClient
+
+    from src.holostark.app import create_app
+    from src.holostark.config import ConsoleConfig
+
+    config = ConsoleConfig.model_validate({
+        "board": {"type": "workspace", "interactive": True, "socket": str(socket),
+                  "agent_directory": str(tmp_path / "agents")},
+        "microphone": {"enabled": False},
+    })
+    with TestClient(create_app(native=False, console_config=config), base_url="http://127.0.0.1:8097") as console:
+        headers = {"x-voice-token": re.search('name="voice-token" content="([^"]+)', console.get("/").text)[1]}
+        catalog = "/api/workspace/catalog"
+        row, = console.get(catalog + "?run=channel", headers=headers).json()["items"]
+        assert set(row["sources"]) == {"workspace", "local"}
+        runs = console.get(catalog + "/history?run=channel&agent=news", headers=headers).json()["items"]
+        # Two sent passes, one offline. Never count the sent passes twice.
+        assert len(runs) == 3
+        published = [r for r in runs if "workspace" in r["sources"]]
+        assert {r["execution"] for r in published} == {r["execution_id"] for r in history}
+        assert all("local" in r["sources"] for r in published)
 
 
 def test_native_hub(hub):
@@ -230,3 +258,101 @@ def test_terminal_retry_uses_the_matching_invocation(hub):
         assert [row["state"] for row in rows] == ["done", "stopped"]
 
     asyncio.run(verify())
+
+
+def test_project_traces_through_the_workspace_socket_are_scoped_and_read_only_in_the_catalog(hub):
+    from fastapi.testclient import TestClient
+
+    from src.holostark.app import create_app
+    from src.holostark.config import ConsoleConfig
+
+    api, socket = hub
+    base = "http://127.0.0.1:8097"
+    cfg = {"type": "workspace", "interactive": True, "socket": str(socket)}
+    config = ConsoleConfig.model_validate({"board": cfg, "microphone": {"enabled": False}})
+    assert api.post("/api/projects", json={"title": "Index"}).is_success
+    root = {"run": "index", "agent": "manager", "execution": "first", "seq": 0, "title": "Catalog check",
+            "state": "working", "kind": "status", "text": "public progress detail"}
+    child = dict(root, parent="first", execution="child", agent="worker")
+    post = "/api/workspace/activity"
+    calls = "/api/workspace/traces"
+    batch = {"run": "index", "execution": "child", "events": [
+        {"span_id": "step", "kind": "tool.start", "tool": "normalize", "ts": 10},
+        {"span_id": "step", "kind": "tool.result", "outcome": "ok", "ts": 12},
+    ]}
+    with TestClient(create_app(native=False, console_config=config), base_url=base) as console:
+        token = re.search('name="voice-token" content="([^"]+)', console.get("/").text)[1]
+        headers = {"origin": base, "x-voice-token": token}
+        assert console.get(post).status_code == 403
+        assert console.post(post, json=root, headers={"x-voice-token": token}).status_code == 403
+        assert console.post(post, json=dict(root, run="other"), headers=headers).status_code == 409
+        assert console.post(post, json=dict(root, prompt="private"), headers=headers).status_code == 422
+        assert console.post(post, json=root, headers=headers).is_success
+        assert console.post(post, json=child, headers=headers).is_success
+        assert console.post(post, json=dict(child, agent="changed"), headers=headers).status_code == 409
+        assert console.post(calls, json=batch, headers=headers).json()["inserted"] == 2
+        assert console.post(calls, json=batch, headers=headers).json()["inserted"] == 0
+        closed = dict(child, seq=1, kind="final", state="done", text="visible only in activity")
+        assert console.post(post, json=closed, headers=headers).is_success
+        assert console.get(post + "/events?run=index&execution=child", headers=headers).json()["items"][0]["seq"] == 1
+        trace = console.get(calls + "?run=index&execution=first", headers=headers).json()
+        assert {job["agent"] for job in trace["executions"]} == {"manager", "worker"}
+        assert [row["ts"] for row in trace["items"]] == [12, 10]
+        assert console.get(calls + "?run=other&execution=first", headers=headers).status_code == 409
+        catalog = "/api/workspace/catalog"
+        rows = console.get(catalog + "?run=index", headers=headers).json()["items"]
+        assert {row["agent"] for row in rows} == {"manager", "worker"}
+        assert all(not row["actions"] and "id" not in row for row in rows)
+        assert "public progress detail" not in json.dumps(rows)
+        page = console.get(catalog + "/history?run=index&agent=worker", headers=headers).json()
+        job, = page["items"]
+        assert job["execution"] == "child" and job["trace"] and not page["unavailable"]
+        assert "visible only in activity" not in console.get("/api/board", headers=headers).text
+        assert console.post("/api/workspace/controls/worker", headers=headers,
+                            json={"action": "start"}).status_code == 404
+
+    restricted = ConsoleConfig.model_validate({"board": dict(cfg, interactive=False), "microphone": {"enabled": False}})
+    with TestClient(create_app(native=False, console_config=restricted), base_url=base) as console:
+        token = re.search('name="voice-token" content="([^"]+)', console.get("/").text)[1]
+        headers = {"x-voice-token": token, "origin": base}
+        assert console.post(post, json=root, headers=headers).status_code == 404
+        assert console.get(calls + "?run=index&execution=first", headers=headers).status_code == 404
+        assert not console.get(catalog + "?run=index", headers=headers).json()["items"]
+
+
+def test_socket_trace_pages_fit_the_transport_without_losing_large_patch_events(hub):
+    from fastapi.testclient import TestClient
+
+    from src.holostark.app import create_app
+    from src.holostark.config import ConsoleConfig
+
+    api, socket = hub
+    base = "http://127.0.0.1:8097"
+    cfg = {"type": "workspace", "interactive": True, "socket": str(socket)}
+    config = ConsoleConfig.model_validate({"board": cfg, "microphone": {"enabled": False}})
+    assert api.post("/api/projects", json={"title": "Library"}).is_success
+    scope = {"run": "library", "execution": "docs"}
+    root = {**scope, "agent": "writer", "seq": 0, "title": "Update articles", "state": "working", "kind": "status"}
+    assert api.post("/api/activity", json=root).is_success
+    paths = ["docs/" + "т" * 220 + f"{index}.md" for index in range(24)]
+    for start in range(0, 500, 100):
+        batch = [{"kind": "patch.end", "span_id": f"span{i}", "outcome": "ok", "files": paths, "ts": i}
+                 for i in range(start, start + 100)]
+        assert api.post("/api/traces", json={**scope, "events": batch}).is_success
+
+    with TestClient(create_app(native=False, console_config=config), base_url=base) as console:
+        token = re.search('name="voice-token" content="([^"]+)', console.get("/").text)[1]
+        params = {**scope, "known": 0}
+        ids = []
+        while True:
+            result = console.get("/api/workspace/traces", params=params, headers={"x-voice-token": token})
+            assert result.is_success
+            assert len(result.content) <= 4 * 1024 * 1024
+            page = result.json()
+            assert 0 < len(page["items"]) < 500
+            ids.extend(row["ts"] for row in page["items"])
+            if not page["next"]:
+                break
+            assert len(ids) < 500
+            params = {**scope, "before": page["next"]}
+        assert ids == list(reversed(range(500)))

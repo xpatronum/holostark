@@ -50,7 +50,7 @@ def commands(parsers):
 
 
 def dispatch(args, outbox) -> int:
-    root = args.directory.expanduser().absolute()
+    root = args.directory.expanduser().resolve()
     if args.action == "new":
         spec = create(root, args.name, args.run, args.title or args.name, args.template)
         print(f"Created {spec.directory / 'agent.py'}")

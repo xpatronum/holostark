@@ -62,11 +62,18 @@ class AgentSpec:
     def paused(self) -> bool:
         return (self.directory / ".paused").exists()
 
+    def require_current(self) -> None:
+        """A console binding is valid only for the manifest it approved."""
+        root = self.directory.parent
+        if root.is_symlink() or self != self.load(root, self.agent):
+            raise ValueError("Agent manifest changed. Reload the agent directory.")
+
     @contextmanager
     def claim(self) -> Iterator[bool]:
         """One process per agent. A crash releases the kernel lock."""
         import fcntl
 
+        self.require_current()
         with (self.directory / ".run.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -78,7 +85,9 @@ class AgentSpec:
     def status(self) -> AgentState:
         import fcntl
 
-        if not self.directory.is_dir() or self.directory.is_symlink():
+        try:
+            self.require_current()
+        except (ValueError, OSError):
             return AgentState.UNAVAILABLE
         running = False
         try:
@@ -93,20 +102,25 @@ class AgentSpec:
         return AgentState.RUNNING if running else AgentState.ENABLED
 
     def pause(self) -> AgentState:
+        self.require_current()
         (self.directory / ".paused").touch(mode=0o600)
         return self.status()
 
     def resume(self) -> AgentState:
+        self.require_current()
         (self.directory / ".paused").unlink(missing_ok=True)
         return self.status()
 
-    def history(self) -> list[dict]:
+    def journal(self) -> tuple[list[dict], list[dict]]:
+        """One atomic file. Older versions only wrote the public event list."""
+        self.require_current()
         path = self.directory / ".history.json"
         if not path.exists():
-            return []
-        data = read_json(path)
+            return [], []
+        # Sixteen events plus sixteen run summaries can exceed 64 KiB in UTF-8.
+        data = read_json(path, max_kib=128)
         if (data.get("run"), data.get("agent")) != (self.run, self.agent):
-            return []
+            return [], []
         rows = data.get("events")
         if not isinstance(rows, list) or len(rows) > HISTORY_LIMIT:
             raise ValueError("Invalid agent history")
@@ -122,7 +136,29 @@ class AgentSpec:
                 or row["state"] not in _PUBLIC_STATES
             ):
                 raise ValueError("Invalid local status")
-        return rows
+        runs = data.get("runs", [])
+        if not isinstance(runs, list) or len(runs) > HISTORY_LIMIT:
+            raise ValueError("Invalid run history")
+        for item in runs:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {"execution", "started_ms", "updated_ms", "state", "note"}
+                or not isinstance(item["execution"], str)
+                or not re.fullmatch(r"[a-f0-9]{32}", item["execution"])
+                or type(item["started_ms"]) is not int
+                or type(item["updated_ms"]) is not int
+                or not 0 <= item["started_ms"] <= item["updated_ms"] <= 8_640_000_000_000_000
+                or item["state"] not in _PUBLIC_STATES
+                or not isinstance(item["note"], str)
+                or not 1 <= len(item["note"]) <= 500
+            ):
+                raise ValueError("Invalid run summary")
+        return rows, runs
+
+    def history(self) -> list[dict]:
+        if self.status() == AgentState.UNAVAILABLE:
+            return []
+        return self.journal()[0]
 
 
 def discover(root: Path) -> dict[str, AgentSpec]:

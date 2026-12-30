@@ -51,14 +51,15 @@ class Status(BaseModel):
     if_invocation: EventID | None = None
     if_active: bool = False
     track_task: bool = False
-    start_hook: Literal["codex", "hermes"] | None = None
+    start_hook: Literal["codex", "hermes", "sdk"] | None = None
     scheduled: bool = False
     next_steps: NextSteps = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_stop(self):
-        if self.if_invocation and self.state not in {"done", "stopped", "blocked"}:
-            raise ValueError("An invocation guard requires a terminal status")
+        guarded_start = self.state == "working" and (self.start_hook or self.track_task or self.scheduled)
+        if self.if_invocation and (self.state == "queued" or guarded_start):
+            raise ValueError("An invocation guard requires progress or a terminal status")
         if self.next_steps and (not self.scheduled or self.state not in {"blocked", "done"}):
             raise ValueError("Next steps require a finished scheduled check")
         if self.start_hook and (self.state != "working" or self.scheduled):

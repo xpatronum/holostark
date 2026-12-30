@@ -7,6 +7,7 @@ import time
 from abc import abstractmethod
 from collections.abc import Callable
 from importlib.util import module_from_spec, spec_from_file_location
+from uuid import uuid4
 
 from ..agent import AgentState, IAgent, RunResult
 from .catalog import HISTORY_LIMIT, AgentSpec
@@ -47,7 +48,7 @@ class LocalAgent(IAgent):
     def progress(self, note: str) -> None:
         self._report("working", _summary(note))
 
-    def _report(self, state: str, note: str) -> None:
+    def _report(self, state: str, note: str, *, start: bool = False) -> None:
         event = {
             "run": self.spec.run,
             "agent": self.spec.agent,
@@ -55,14 +56,25 @@ class LocalAgent(IAgent):
             "state": state,
             "note": note,
         }
-        latest = {"note": event["note"], "state": state, "ts": time.time_ns() // 1_000_000}
-        history = self.spec.history()
+        history, runs = self.spec.journal()
+        now = time.time_ns() // 1_000_000
+        if start:
+            self._execution = uuid4().hex
+            runs.insert(0, {"execution": self._execution, "started_ms": now, "updated_ms": now})
+            event.update(start_hook="sdk", delivery_id=self._execution)
+        else:
+            if not runs or runs[0]["execution"] != self._execution:
+                raise ValueError("Worker no longer owns this execution")
+            event["if_invocation"] = self._execution
+        latest = {"note": note, "state": state, "ts": now}
+        runs[0].update(state=state, note=note, updated_ms=max(now, runs[0]["updated_ms"]))
         write_json(
             self.directory / ".history.json",
             {
                 "agent": self.spec.agent,
                 "run": self.spec.run,
                 "events": [latest, *history[: HISTORY_LIMIT - 1]],
+                "runs": runs[:HISTORY_LIMIT],
             },
         )
         if self._publish:
@@ -72,7 +84,7 @@ class LocalAgent(IAgent):
         with self.spec.claim() as acquired:
             if not acquired:
                 return RunResult.BUSY
-            self.progress("Check started")
+            self._report("working", "Check started", start=True)
             try:
                 note = _summary(self.check())
             except (KeyboardInterrupt, SystemExit):

@@ -5,6 +5,8 @@ from pathlib import Path
 
 from .agent import AgentState
 from .board import DetailedFrame, Workspace
+from .catalog import RecentRun
+from .errors import ProviderError
 from .sdk import AgentSpec
 
 
@@ -18,7 +20,7 @@ def _card(spec: AgentSpec, events: list[dict]) -> dict:
     }
     try:
         state = spec.status()
-        history = spec.history()
+        history, _ = spec.journal()
         if not history:
             timestamp = (spec.directory / "agent.json").stat().st_mtime_ns // 1_000_000
             result = {"state": "queued", "ts": timestamp, "note": "Ready for the first run"}
@@ -49,6 +51,24 @@ class LocalBoard:
 
     async def screen(self) -> DetailedFrame:
         return DetailedFrame.model_validate(await asyncio.to_thread(self._read, tuple(self.agents.values())))
+
+    async def recent(self, run: str, agent: str) -> list[RecentRun]:
+        spec = self.agents.get(agent)
+        if not spec or spec.run != run:
+            return []
+
+        def load():
+            state = spec.status()
+            _, rows = spec.journal()
+            for index, row in enumerate(rows):
+                if row["state"] == "working" and (index or state not in (AgentState.RUNNING, AgentState.STOPPING)):
+                    row.update(state="stopped", note="Run ended without a final report")
+            return [RecentRun(mode="sdk", **row) for row in rows]
+
+        try:
+            return await asyncio.to_thread(load)
+        except (ValueError, OSError) as exc:
+            raise ProviderError("Could not read agent history.") from exc
 
     async def snapshot(self) -> Workspace:
         return Workspace.model_validate(await asyncio.to_thread(self._read, tuple(self.agents.values())))

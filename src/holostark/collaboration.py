@@ -6,10 +6,20 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .board import HoloStarReader
+from .catalog import RecentRun
 from .errors import ProviderError
 from .hub.api.schemas import DiscoveryCounts
 from .hub.monitoring import MAX_SOURCES, MonitorReport
-from .workspace import ChannelName, Key, Message, NewTask, ProjectName, State
+from .workspace import (
+    ActivityEvent,
+    ChannelName,
+    Key,
+    Message,
+    NewTask,
+    ProjectName,
+    State,
+    TraceBatch,
+)
 
 
 class Record(BaseModel):
@@ -27,6 +37,10 @@ class Execution(Record):
     tool_calls: int | None = None
     discovery: DiscoveryCounts | None = None
     outcomes: dict[str, int | list[int]] | None = None
+
+
+class WorkerRun(Execution):
+    execution_id: Key
 
 
 class Post(Record):
@@ -52,6 +66,34 @@ class Report(Post):
     title: str
     math: str = ""
     chart: Chart | None = None
+
+
+class SocketJournal:
+    """Fixed telemetry operations over the same private workspace socket."""
+
+    def __init__(self, reader: HoloStarReader):
+        self.reader = reader
+
+    async def record_activity(self, data: ActivityEvent):
+        try:
+            return await self.reader.request_json("activity", data.model_dump(exclude_none=True))
+        finally:
+            self.reader.invalidate()
+
+    async def record_trace(self, data: TraceBatch):
+        return await self.reader.request_json("traces", data.model_dump(exclude_none=True))
+
+    async def _read(self, path, **filters):
+        return await self.reader.request_json(path, params={k: v for k, v in filters.items() if v is not None})
+
+    async def activity(self, run, agent, parent, before, execution):
+        return await self._read("activity", run=run, agent=agent, parent=parent, before=before, execution=execution)
+
+    async def activity_events(self, run, execution, before, *, steps=False):
+        return await self._read("activity/events", run=run, execution=execution, before=before, steps=steps)
+
+    async def traces(self, run, execution, before, known):
+        return await self._read("traces", run=run, execution=execution, before=before, known=known)
 
 
 class HoloStarCollaboration:
@@ -120,3 +162,9 @@ class HoloStarCollaboration:
             params["before"] = before
         data = await self.reader.request_json("executions", params=params)
         return {"items": self._parse(data.get("items"), Execution, run), "next": data.get("next")}
+
+    async def recent(self, run: str, agent: str) -> list[RecentRun]:
+        data = await self.reader.request_json("executions", params={"run": run, "agent": agent})
+        items = self._parse(data.get("items"), WorkerRun, run, agent)
+        return [RecentRun(execution=item.execution_id, mode=item.mode, state=item.state,
+                          started_ms=item.started_ms, updated_ms=item.updated_ms) for item in items]

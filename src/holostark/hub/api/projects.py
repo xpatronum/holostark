@@ -44,8 +44,13 @@ def router(store) -> APIRouter:
             yield conn
 
     @routes.get("/api/workspace")
-    async def workspace(run: Identifier | None = None, project: Identifier | None = None):
-        return await Workspace(store).read(Selection(run, project))
+    async def workspace(run: Identifier | None = None, project: Identifier | None = None, activity: bool = False):
+        data = await Workspace(store).read(Selection(run, project))
+        if activity:
+            selected = set(data["runs"])
+            data["supports_traces"] = True
+            data["activity"] = [job for job in store.log.view.snapshot()["activity"] if job["run"] in selected]
+        return data
 
     @routes.get("/api/people")
     async def people():

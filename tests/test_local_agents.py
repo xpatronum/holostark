@@ -222,3 +222,15 @@ def test_actionable_errors_and_invalid_results_are_blocked(tmp_path, note):
     assert spec.history()[0]["state"] == "blocked"
     if isinstance(note, AgentError):
         assert spec.history()[0]["note"] == str(note)
+
+
+def test_cli_resolves_a_trusted_root_alias_before_binding_agents(tmp_path, commands):
+    root = tmp_path / "trusted"
+    root.mkdir()
+    (tmp_path / "agents").symlink_to(root, target_is_directory=True)
+    commands("new", "digest")
+    assert "digest\tdemo\tenabled" in commands("list")
+    assert "Hello from digest" in commands("run", "digest")
+    assert "paused" in commands("pause", "digest")
+    assert "enabled" in commands("resume", "digest")
+    assert (root / "digest" / ".history.json").is_file()

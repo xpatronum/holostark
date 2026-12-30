@@ -1,4 +1,5 @@
 """Append-only public tool metadata, separate from the board's changefeeds."""
+import json
 from hashlib import sha256
 
 from .errors import Conflict, ProviderError
@@ -12,8 +13,9 @@ _COLLISION = "Этот вызов уже записан с другими пар
 
 
 class TraceLog:
-    def __init__(self, activity: ActivityLog):
+    def __init__(self, activity: ActivityLog, *, page_bytes: int | None = None):
         self.activity = activity
+        self.page_bytes = page_bytes
         self.r = activity.r
         self.events = self.r.table(TRACES)
 
@@ -53,6 +55,25 @@ class TraceLog:
             raise ProviderError("Не удалось записать вызовы запуска.")
         return {**receipt, "inserted": result["inserted"]}
 
+    @staticmethod
+    def _size(value):
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+    def _fit(self, envelope, items):
+        if self.page_bytes is None:
+            return items
+        # Reserve space for the cursor. Every page includes the complete execution tree.
+        remaining = self.page_bytes - self._size(envelope) - 128
+        if remaining < 0:
+            raise ProviderError("Дерево запуска превышает размер ответа рабочей области.")
+        for index, row in enumerate(items):
+            remaining -= self._size(row) + 1
+            if remaining < 0:
+                if not index:
+                    raise ProviderError("Вызов не помещается в ответ рабочей области.")
+                return items[:index]
+        return items
+
     async def history(self, conn, run, execution, before, known=None):
         r = self.r
         root = await self.activity.root(conn, run, execution)
@@ -70,10 +91,11 @@ class TraceLog:
             total = response["total"] = await query.count().run(conn)
             if known <= total:
                 limit = min(_PAGE, total - known)
+        rows = []
         if limit:
             rows = await query.order_by(index=r.desc(_ORDER)).limit(limit + 1).coerce_to("array").run(conn)
-            items = response["items"] = rows[:limit]
-            if len(rows) > limit:
-                response["next"] = f"{items[-1]['ts']}:{items[-1]['id']}"
         response["executions"] = await self.activity.tree(conn, root)
+        items = response["items"] = self._fit(response, rows[:limit])
+        if len(rows) > len(items):
+            response["next"] = f"{items[-1]['ts']}:{items[-1]['id']}"
         return response

@@ -184,3 +184,17 @@ def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view):
     assert command[command.index("--port") + 1] == "8097"
     assert cli.os.environ["HOLOSTARK_DISPLAY"] == view
     assert "board" not in cli.FEATURES and "board" not in cli.services.TEMPLATES
+
+
+def test_agent_flag_uses_the_caller_directory_before_switching_home(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    monkeypatch.setattr(cli.os, "environ", {})
+    monkeypatch.setattr(cli.os, "execv", Mock())
+    host = platform.Host("linux", "x86_64")
+    cli._run(cli._parser().parse_args(["run", "--no-mic", "--agents", "plugins"]), host)
+    assert cli.os.environ["HOLOSTARK_CONSOLE_AGENTS"] == str(tmp_path / "plugins")
+    for args in (["run", "lab", "--agents"], ["run", "--no-board", "--agents"]):
+        with pytest.raises(ValueError):
+            cli._run(cli._parser().parse_args(args), host)

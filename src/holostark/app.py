@@ -20,13 +20,15 @@ from src.asr.live_signal import Listener, PHRASES
 from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
 from src.holostark.errors import Conflict, ProviderError
 from src.holostark.analytics import BoardAnalytics
+from src.holostark.catalog import AgentCatalog
 from src.holostark.controls import AgentControls, install_controls
-from src.holostark.collaboration import HoloStarCollaboration
+from src.holostark.local_board import LocalBoard
+from src.holostark.collaboration import HoloStarCollaboration, SocketJournal
 from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
 from src.holostark.config import Codex, ConsoleConfig, LocalBoardSettings, RethinkSettings, SpeechSettings, load_config
-from src.holostark.workspace import WorkspaceBacklog, WorkspaceReader, install_workspace
+from src.holostark.workspace import ActivityHistory, WorkspaceBacklog, WorkspaceReader, install_workspace
 from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
@@ -40,7 +42,7 @@ BOARD_ASSETS = {
     "workspace.js", "holostar.js", "holostar.css", "board-view.js", "board-tasks.js",
     "activity.js", "activity.css", "executions.js", "orbit.js", "controls.js", "inbox.js",
     "trace.js", "trace-log.js", "trace-timeline.js", "trace-data.js", "trace.css",
-    "archive.js", "analytics.js", "monitors.js",
+    "archive.js", "analytics.js", "monitors.js", "catalog.js", "catalog.css",
 }
 OUTPUT = ROOT / "outputs/live_voice"
 LIMITS = {"enroll": 25, "listen": 120, "noise": 20}
@@ -82,17 +84,19 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     @asynccontextmanager
     async def lifespan(app):
         config = console_config or load_config()
+        if console_config is None and (directory := os.getenv("HOLOSTARK_CONSOLE_AGENTS")):
+            config = config.with_agents(Path(directory))
         if display_factory is None:
             config = config.model_copy(update={"board": None})
             if isinstance(config.harness, Codex):
                 config.harness = config.harness.model_copy(update={"python": None})
         app.state.plotly = bool(config.board or (isinstance(config.harness, Codex) and config.harness.python))
         store = None
+        app.state.journal = None
         app.state.collaboration = None
         board = backlog = None
         app.state.controls = AgentControls(config)
         if isinstance(config.board, LocalBoardSettings):
-            from src.holostark.local_board import LocalBoard
             board = LocalBoard(app.state.controls.local_agents)
         elif isinstance(config.board, RethinkSettings):
             try:
@@ -102,17 +106,34 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     raise
                 raise RuntimeError("Install the board extra with uv run --extra board holostark run") from exc
             store = RethinkWorkspace(config.board)
+            app.state.journal = store
             board = WorkspaceReader(store)
             if config.board.backlog:
                 backlog = WorkspaceBacklog(store)
         elif config.board:
-            board = HoloStarReader(config.board.port, socket=config.board.socket, interactive=config.board.interactive)
+            activity = config.board.type == "workspace" and config.board.interactive
+            board = HoloStarReader(config.board.port, socket=config.board.socket,
+                                   interactive=config.board.interactive, activity=activity)
+            if activity:
+                app.state.journal = SocketJournal(board)
             if config.board.interactive:
                 app.state.collaboration = HoloStarCollaboration(board)
             if config.board.backlog:
                 backlog = HoloStarBacklog(config.board.port, board, socket=config.board.socket)
         app.state.workspace = store
         app.state.board = board
+        sources, histories = {}, {}
+        if board:
+            if app.state.controls.local_agents and not isinstance(config.board, LocalBoardSettings):
+                sources["local"] = histories["local"] = LocalBoard(app.state.controls.local_agents)
+            sources[config.board.type] = board
+            if isinstance(config.board, LocalBoardSettings):
+                histories[config.board.type] = board
+            elif app.state.collaboration:
+                histories[config.board.type] = app.state.collaboration
+            if app.state.journal:
+                histories["rethinkdb" if store else "activity"] = ActivityHistory(app.state.journal)
+        app.state.catalog = AgentCatalog(app.state.controls, sources, histories, health=app.state.collaboration)
         app.state.backlog = backlog
         if board and display_factory is HoloStar:
             app.state.display_factory = BacklogScreen if backlog else WorkspaceScreen

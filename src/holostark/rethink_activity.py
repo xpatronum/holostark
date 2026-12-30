@@ -184,6 +184,10 @@ class ActivityLog:
             raise ProviderError("Не удалось сохранить событие запуска.")
         return result["inserted"] or result["replaced"]
 
+    async def channel_exists(self, conn, run: str) -> bool:
+        projects = self.r.table("projects")
+        return await projects.contains(lambda p: p["chats"]["run"].contains(run)).run(conn)
+
     async def append(self, conn, data: ActivityEvent):
         key = _key(data.run, data.execution)
         event = data.model_dump(exclude_none=True)
@@ -208,8 +212,7 @@ class ActivityLog:
                 if not await parent.has_fields("ts").default(False).run(conn):
                     raise Conflict("Родительский запуск не найден в этом канале.")
             else:
-                projects = self.r.table("projects")
-                if not await projects.contains(lambda p: p["chats"]["run"].contains(data.run)).run(conn):
+                if not await self.channel_exists(conn, data.run):
                     raise Conflict("Канал не найден. Обновите доску.")
                 if data.task_id:
                     task = self.r.table("tasks").get(data.task_id)
