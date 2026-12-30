@@ -2,7 +2,7 @@
 
 Talk to J.A.R.V.I.S. or type a question. HoloStark streams the answer in one browser window. You can move a reply to the built-in screen, interrupt playback or continue the conversation by voice.
 
-[Assistant](http://127.0.0.1:8097/) · [Screen](http://127.0.0.1:8097/#board) · [Voice profile](http://127.0.0.1:8097/profile)
+[Assistant](http://127.0.0.1:8097/) · [Screen](http://127.0.0.1:8097/#board) · [Voice profile](http://127.0.0.1:8097/profile) · [Agent SDK](#build-your-first-agent)
 
 ## Quick start
 
@@ -71,6 +71,54 @@ For persistent projects, tasks and agent reports, follow the [workspace setup gu
 
 Once delegation is configured, open **Экран → Проекты → + Агент** or ask Codex to assign a task. [Manage jobs](docs/agents.md#assign-work) from their cards. The [agent example](configs/agents.example.yaml) enables live web search and Codex workers. Hermes workers are optional.
 
+## Build your first agent
+
+On macOS or Linux, run these commands from the repository root with [uv](https://docs.astral.sh/uv/getting-started/installation/). The Telegram example reads sample posts locally without a bot token, database or model.
+
+```sh
+uv run --locked holostark-agent new news --template telegram
+uv run --locked holostark-agent run news
+```
+
+```text
+demo / news · working · Check started
+demo / news · working · Reading sample posts
+demo / news · done · Telegram mode=sample posts=2 matches=1
+```
+
+<details>
+<summary>Write a custom check in Python</summary>
+
+To build a worker that counts pending jobs, start with the Python template.
+
+```sh
+uv run --locked holostark-agent new queue
+```
+
+Replace `agents/queue/agent.py` with this check.
+
+```python
+from src.holostark.sdk import LocalAgent
+
+
+class Agent(LocalAgent):
+    def check(self) -> str:
+        jobs = self.directory.glob("*.job")
+        return f"pending={sum(job.is_file() for job in jobs)}"
+```
+
+```sh
+touch agents/queue/build.job
+uv run --locked holostark-agent run queue
+# demo / queue · done · pending=1
+```
+
+</details>
+
+[`LocalAgent`](src/holostark/sdk/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. Run `uv run --locked holostark-agent board` to inspect local agents in the HoloStark console. If you already use a workspace, [connect your agents there](docs/agents.md#connect-local-agents-to-an-existing-workspace).
+
+[Agent guide](docs/agents.md#your-first-agent) · [Live Telegram setup](docs/agents.md#monitor-telegram-channels) · [Custom API](docs/agents.md#connect-an-api)
+
 ## Optional features
 
 | Goal | Setup |
@@ -97,6 +145,8 @@ Editable installs keep weights, profiles and generated audio under the checkout.
 | Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Spoken introductions | [IVoiceCueProvider](src/holostark/cues.py) | Same turn, parallel model or disabled |
 | Speech | [ISpeechProvider, IVoiceEngine](src/tts/mask.py) | Drama 3 PCM stream and Voice Lab |
+| Python workers | [IAgent](src/holostark/agent.py), [LocalAgent](src/holostark/sdk/runtime.py) | One-pass workers, persistent pause, Telegram channel reader |
+| Read-only health | [IMonitor](src/holostark/hub/monitoring.py) | Bounded observations, metrics and findings |
 | Agents | [IAgentRuntime, IAgentRegistry](src/holostark/agents.py) | Bounded jobs, local controls, workspace reports |
 | Application | [IRegistry, IOutput, IEventSink, IDisplay](src/holostark/mask.py) | Factory registry, WebSocket, optional event export, project screen |
 

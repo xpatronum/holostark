@@ -53,9 +53,12 @@ class BoardSettings(Settings):
     socket: str | None = None
     interactive: bool = False
     backlog: bool = False
+    agent_directory: str | None = None
 
     @model_validator(mode="after")
     def single_address(self):
+        if self.agent_directory and (self.type != "workspace" or not self.interactive):
+            raise ValueError("local agents require an interactive workspace")
         if self.type=="workspace":
             if "port" in self.model_fields_set or os.name != "posix":
                 raise ValueError("the workspace uses a local Unix socket")
@@ -64,6 +67,19 @@ class BoardSettings(Settings):
         if self.socket and ("port" in self.model_fields_set or not Path(self.socket).is_absolute()
                             or "\x00" in self.socket or os.name != "posix"):
             raise ValueError("use an absolute Unix socket path instead of a port")
+        return self
+
+
+class LocalBoardSettings(Settings):
+    """A trusted directory of Python agents, without a workspace service."""
+
+    type: Literal["local"]
+    agent_directory: str
+
+    @model_validator(mode="after")
+    def require_posix(self):
+        if os.name != "posix":
+            raise ValueError("local Python agents require macOS or Linux")
         return self
 
 
@@ -284,7 +300,7 @@ AgentControl = Annotated[MonitorSettings | ProcessSettings, Field(discriminator=
 class ConsoleConfig(Settings):
     delegation: DelegationSettings | None = None
     agent_controls: dict[ControlId, AgentControl] = Field(default_factory=dict, max_length=24)
-    board: Annotated[BoardSettings | RethinkSettings, Field(discriminator="type")] | None = None
+    board: Annotated[BoardSettings | LocalBoardSettings | RethinkSettings, Field(discriminator="type")] | None = None
     voice: VoicePolicy = Field(default_factory=VoicePolicy)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
     history_turns: int = Field(default=6, ge=0, le=50)
@@ -340,6 +356,9 @@ def load_config(path: str | Path | None = None) -> ConsoleConfig:
         if len(data) > 65536:
             raise ValueError("Console config exceeds 64 KiB.")
         config = ConsoleConfig.model_validate(yaml.load(data, Loader=_Loader))
+        board = config.board
+        if isinstance(board, (BoardSettings, LocalBoardSettings)) and board.agent_directory:
+            board.agent_directory = str((path.parent / Path(board.agent_directory).expanduser()).resolve())
         wake = config.microphone.wake_word
         if wake and not wake.source.startswith("hf://"):
             wake.source = str((path.parent / Path(wake.source).expanduser()).resolve())

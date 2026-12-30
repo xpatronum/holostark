@@ -58,6 +58,7 @@
           <button id="newProject" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Проект</button>
           <button id="newChannel" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Канал</button>
           <button id="newAgent" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Агент</button>
+          <button id="newLocal" lang="en" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> New agent</button>
           <button id="newTask" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Задача</button>
         </div>
       </div>
@@ -65,13 +66,23 @@
         <button data-tab="board"><svg class="icon" aria-hidden="true"><use href="#orbit"/></svg> Карта</button>
         <button data-tab="tasks"><svg class="icon" aria-hidden="true"><use href="#columns"/></svg> Задачи</button>
         <button data-tab="messages" hidden><svg class="icon" aria-hidden="true"><use href="#chat"/></svg> Обсуждение</button>
-        <div id="summary"></div>
+        <div id="summary" lang="en"></div>
       </div>
       <div class="context">
         <button id="copy" hidden>Скопировать RUN</button>
         <span id="readonly" hidden>Только чтение</span>
+        <span id="localHint" lang="en" hidden>Local agents · Python</span>
       </div>
-      <div id="agentControls" role="region" aria-label="Управление агентами" aria-live="polite" hidden></div>
+      <div id="agentControls" lang="en" role="region" aria-label="Agent controls" aria-live="polite" hidden></div>
+      <section id="firstAgent" lang="en" class="panel" hidden>
+        <div>
+          <h2>Create your first agent</h2>
+          <p>Start with Python or try a Telegram example. Both templates work without API keys.</p>
+        </div>
+        <button id="startPython"><strong>Custom Python</strong><small>Add your logic to check() in agent.py</small></button>
+        <button id="startTelegram"><strong>Telegram channels</strong><small>Find keywords in sample posts</small></button>
+      </section>
+      <section id="agentMonitors" lang="en" aria-label="Agent health" hidden></section>
       <div id="agentInboxes"></div>
       <div id="board">
         <div class="pair">
@@ -114,7 +125,7 @@
 </div>
 <dialog id="sheet" aria-labelledby="caption">
   <form id="editor">
-    <div class="sheet-head"><h2 id="caption"></h2><button type="button" id="close" aria-label="Закрыть">×</button></div>
+    <div class="sheet-head"><h2 id="caption"></h2><button type="button" id="close" aria-label="Close">×</button></div>
     <div id="fields"></div>
     <p id="error" role="alert"></p>
     <button id="save" class="primary">Сохранить</button>

@@ -50,7 +50,7 @@ class BoardFeed {
     });
     if (response.status === 204) return null;
     const value = await response.json();
-    if (!response.ok) throw Error(value.error || "Проверьте поля формы и подключение.");
+    if (!response.ok) throw Error(value.error || "Check the form fields and your connection.");
     return value;
   }
 
@@ -105,11 +105,12 @@ export class ProjectBoard {
   drafts = new Map();
   data = {projects:[],cards:[],tasks:[],events:[]};
 
-  constructor(get, token, native, controls, collaboration) {
+  constructor(get, token, native, controls, collaboration, MonitorPanel, localAgents) {
     this.host = get("holostar");
     this.native = native;
     this.collaboration = collaboration;
     this.editable = native || collaboration;
+    this.localAgents = localAgents;
     this.root = this.host.attachShadow({mode:"open"});
     this.root.append(get("starTemplate").content.cloneNode(true));
     const $ = this.$ = id => this.root.getElementById(id);
@@ -117,8 +118,19 @@ export class ProjectBoard {
     if (collaboration) this.feed.onIdle = () => {
       if (this.tab === "messages" && this.run) this.messages();
     };
+    if (collaboration && MonitorPanel) this.monitors = new MonitorPanel($("agentMonitors"),this.feed);
     if (controls) {
       this.controls = new AgentControls($,this.feed);
+      if (localAgents && $("newLocal")) {
+        this.feed.onLocalResult = () => this.feed.start();
+        $("newLocal").hidden = false;
+        $("newLocal").onclick = () => this.newLocal();
+        $("localHint").hidden = false;
+        $("startPython").onclick = () => this.newLocal();
+        $("startTelegram").onclick = () => this.newLocal("telegram");
+        $("openTasks").hidden = true;
+        for (const button of this.root.querySelectorAll('[data-tab="tasks"]')) button.hidden = true;
+      }
       this.controls.followup = item => this.delegate(item);
       this.feed.request("/delegations",null,AbortSignal.timeout(6000)).then(config=>{
         if (!config.providers?.length) return;
@@ -216,6 +228,7 @@ export class ProjectBoard {
     if (visible) {
       const args = new URLSearchParams(query);
       this.tab = Object.hasOwn(tabs,args.get("tab")) ? args.get("tab") : "board";
+      if (this.localAgents && this.tab === "tasks") this.tab = "agents";
       this.run = args.get("run") || "";
       if (this.tab === "messages" && (!this.editable || !this.run)) this.tab = "board";
       this.$("recipient").replaceChildren();
@@ -227,9 +240,11 @@ export class ProjectBoard {
       this.render();
     }
     if (changed) this.sync();
+    else this.monitors?.select(visible && !document.hidden,this.run,this.tab);
   }
 
   sync() {
+    this.monitors?.select(!this.host.hidden && !document.hidden,this.run,this.tab);
     this.controls?.show(!this.host.hidden && !document.hidden);
     if (this.host.hidden || document.hidden) {
       this.feed.stop();
@@ -285,7 +300,7 @@ export class ProjectBoard {
     $("newChannel").hidden = !this.editable || !channel;
     $("newTask").hidden = (!this.editable && !this.addTask) || !projects.length;
     $("copy").hidden = !channel;
-    $("readonly").hidden = this.editable || !!this.addTask;
+    $("readonly").hidden = this.editable || !!this.addTask || !!this.localAgents;
     for (const button of this.root.querySelectorAll("[data-tab]")) {
       const section = button.dataset.tab;
       if (section === "messages") button.hidden = !this.editable || !projects.length;
@@ -293,20 +308,22 @@ export class ProjectBoard {
       if (active) button.setAttribute("aria-current","page");
       else button.removeAttribute("aria-current");
     }
-    this.controls?.select(this.run,this.tab);
+    this.controls?.select(this.run,this.tab,cards);
     this.sidebar(projects);
     $("summary").replaceChildren();
-    for (const [state,label] of [["working","в работе"],["blocked","перепроверка"],["done","готово"]]) {
+    for (const [state,label] of [["working","working"],["blocked",this.localAgents?"blocked":"in review"],["done","done"]]) {
       const metric = el("span",this.agents.filter(a => a.state === state).length + " " + label,"status");
       metric.dataset.state = state;
       $("summary").append(metric);
     }
-    $("board").hidden = this.tab !== "board";
-    $("team").hidden = !["board","agents"].includes(this.tab);
+    const empty = this.localAgents && !cards.length && ["board","agents"].includes(this.tab);
+    if ($("firstAgent")) $("firstAgent").hidden = !empty;
+    $("board").hidden = this.tab !== "board" || !!empty;
+    $("team").hidden = !!this.localAgents || !["board","agents"].includes(this.tab);
     $("history").hidden = this.tab !== "history";
     $("tasks").hidden = this.tab !== "tasks";
     $("discussion").hidden = this.tab !== "messages" || !this.editable;
-    if (this.tab === "board") {
+    if (!$("board").hidden) {
       this.map.show(this.agents,this.run);
       $("progress").textContent = "Готово " + this.agents.filter(a => a.state === "done").length + " из " + this.agents.length;
       this.history($("timeline"),timeline.slice(0,30));
@@ -411,6 +428,7 @@ export class ProjectBoard {
 
   modal(title, save, label="Сохранить") {
     const $ = this.$;
+    $("sheet").removeAttribute("lang");
     $("caption").textContent = title;
     $("error").textContent = "";
     $("fields").replaceChildren();
@@ -446,6 +464,44 @@ export class ProjectBoard {
     group.append(input);
     this.$("fields").append(group);
     return input;
+  }
+
+  newLocal(initial="basic") {
+    const fields = this.modal("New agent", async () => {
+      const body = {name:id.value,run:run.value,title:title.value.trim() || id.value,template:template.value};
+      const created = await this.feed.request("/local-agents",body,AbortSignal.timeout(10000));
+      this.controls.refresh();
+      return created.run;
+    },"Create agent");
+    this.$("sheet").lang = "en";
+    const template = this.field("Template","select");
+    options(template,[["basic","Custom Python"],["telegram","Telegram channels"]],initial);
+    const id = this.field("Agent ID","input",80);
+    const title = this.field("Display name","input",80);
+    const run = this.field("Project channel (RUN)","input",80);
+    run.value = this.run || "demo";
+    for (const input of [id,run]) {
+      input.required = true;
+      input.pattern = "[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,79}";
+      input.title = "Use letters A–Z, digits or underscores. Dots and hyphens are allowed after the first character.";
+      input.spellcheck = false;
+    }
+    const preview = el("div",null,"local-preview");
+    const path = el("code"), help = el("p");
+    preview.append(path,help);
+    fields.append(preview);
+    const refresh = () => {
+      const telegram = template.value === "telegram";
+      id.placeholder = telegram ? "news" : "hello";
+      title.placeholder = id.value || id.placeholder;
+      path.textContent = (id.value || id.placeholder) + "/agent.py";
+      help.textContent = telegram ?
+        "The first run checks sample posts. For live channels, configure channels.json and save a dedicated bot token in bot.token." :
+        "The sample prints a greeting. Edit check() to add your own logic. Select Run for one check.";
+    };
+    template.onchange = id.oninput = refresh;
+    refresh();
+    id.focus();
   }
 
   delegate(item) {

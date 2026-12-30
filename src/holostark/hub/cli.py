@@ -320,6 +320,11 @@ def tasks_command(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    if __package__:
+        # Codex also runs this file directly with python -I, outside the package.
+        from . import local
+
+        local.commands(commands)
     update = commands.add_parser("update", help="Report an agent milestone")
     update.add_argument("agent", type=identifier)
     update.add_argument("state", choices=STATES)
@@ -330,6 +335,9 @@ def main():
     update.add_argument("--run", default=os.getenv("HOLOSTARK_RUN") or "default", type=identifier)
     show = commands.add_parser("show", help="Print a board snapshot")
     show.add_argument("--run", default=os.getenv("HOLOSTARK_RUN") or None, type=identifier)
+    monitors = commands.add_parser("monitors", help="Read registered agent health and aggregate metrics")
+    monitors.add_argument("--run", default=os.getenv("HOLOSTARK_RUN") or None, type=identifier)
+    monitors.add_argument("--agent", type=identifier)
     collaboration_commands(commands)
     commands.add_parser("hook", help="Handle a Codex subagent hook on stdin")
     args = parser.parse_args()
@@ -342,6 +350,13 @@ def main():
         print(json.dumps(result))
         return
     try:
+        if getattr(args, "local_command", False):
+            return local.dispatch(args, HookOutbox())
+        if args.action == "monitors":
+            query = {key: getattr(args, key) for key in ("run", "agent") if getattr(args, key)}
+            path = "/api/monitors" + ("?" + urlencode(query) if query else "")
+            print(json.dumps(request(path), indent=2, ensure_ascii=False))
+            return
         if args.action == "show":
             query = "?" + urlencode({"run": args.run}) if args.run else ""
             print(json.dumps(request("/api/board" + query), indent=2, ensure_ascii=False))
@@ -390,4 +405,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

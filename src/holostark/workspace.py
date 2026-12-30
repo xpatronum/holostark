@@ -142,6 +142,11 @@ def install_workspace(app: FastAPI, token: str):
     async def post(data: Message):
         return await editor().post(data)
 
+    @routes.get("/monitors")
+    async def monitors(response: Response, run: Key | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        return await archive().monitors(run)
+
     @routes.get("/executions")
     async def executions(run: Key | None = None, before: str | None = None):
         return await archive().executions(run, before)

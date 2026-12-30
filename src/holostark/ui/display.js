@@ -16,10 +16,13 @@ export class HoloStar {
     this.route();
   }
 
-  async enableWorkspace(token,backlog,native,controls,collaboration) {
+  async enableWorkspace(token,backlog,native,controls,collaboration,monitors,localAgents) {
     const $=this.get;
-    const {ProjectBoard}=await import("./holostar.js");
-    this.projects=new ProjectBoard($,token,native,controls,collaboration);
+    // Static assets can be updated while the previous console process still serves requests.
+    const [{ProjectBoard},{MonitorPanel}]=await Promise.all([
+      import("./holostar.js"), monitors ? import("./monitors.js").catch(()=>({})) : {}
+    ]);
+    this.projects=new ProjectBoard($,token,native,controls,collaboration,MonitorPanel,localAgents);
     this.analytics=new Analytics($,token);
     this.projects.onProjects=projects=>this.analytics.options(projects);
     this.analytics.onProject=id=>this.projects.focusProject(id);
