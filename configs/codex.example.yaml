@@ -3,8 +3,9 @@ history_turns: 6
 speech:
   wake_reply: "Слушаю, сэр."
   repeat_wake_reply: "Слушаю."
-  # Relative weights for a short introduction on the same Codex turn.
-  # Set model_cues to null to skip introductions.
+  # Use disabled for silence or see docs/holostark.md for a parallel LLM.
+  cue_provider: {mode: same_turn}
+  # Relative weights for an optional introduction.
   model_cues: {silence: 40, neutral: 15, detail: 20, joke: 25}
   waiting_delay: 4.5
   preload_cues: true  # Warm local Drama 3 with wake acknowledgements

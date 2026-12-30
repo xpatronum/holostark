@@ -11,7 +11,9 @@ from src.harness.mask import IAgentHarness
 from src.llm.mask import ILLMProvider
 from src.tts.mask import ISpeechProvider
 from .board import HoloStarReader, IBoardReader
-from .config import BoardSettings, Codex, ConsoleConfig, Hermes, OpenAICompatible, load_config
+from .config import (BoardSettings, Codex, ConsoleConfig, DisabledCues, Endpoint, Hermes,
+                     ModelSettings, OpenAICompatible, ParallelCues, SpeechSettings, load_config)
+from .cues import DisabledVoiceCues, IVoiceCueProvider, ParallelVoiceCues, SameTurnVoiceCues
 from .errors import ProviderError
 from .launcher.models import JarvisModel
 from .mask import IRegistry, Provider
@@ -71,11 +73,33 @@ class Registry(IRegistry):
         return provider
 
 
+def _options(endpoint: Endpoint) -> dict:
+    options = endpoint.model_dump(exclude={"type", "api_key"})
+    if endpoint.api_key:
+        options["api_key"] = endpoint.api_key.get_secret_value()
+    return options
+
+
+def _model(settings: ModelSettings) -> ILLMProvider:
+    from src.llm.anthropic import AnthropicProvider
+    from src.llm.openai_compatible import OpenAICompatibleProvider
+
+    provider = OpenAICompatibleProvider if isinstance(settings, OpenAICompatible) else AnthropicProvider
+    return provider(**_options(settings))
+
+
+def build_voice_cue_provider(settings: SpeechSettings, harness: IAgentHarness) -> IVoiceCueProvider:
+    source = settings.cue_provider
+    if isinstance(source, DisabledCues):
+        return DisabledVoiceCues()
+    if isinstance(source, ParallelCues):
+        return ParallelVoiceCues(_model(source.llm), settings.cue_prompts.parallel, source.timeout)
+    return SameTurnVoiceCues(contextual=harness.supports_voice_cues and settings.model_cues is not None)
+
+
 def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardReader | None, workers=None) -> None:
     from src.harness.codex import CodexHarness
     from src.harness.hermes import HermesHarness
-    from src.llm.anthropic import AnthropicProvider
-    from src.llm.openai_compatible import OpenAICompatibleProvider
 
     harness = config.harness
     if isinstance(harness, Codex):
@@ -86,18 +110,11 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
                           web_search=harness.web_search, board=board, python=runner, workers=workers)
         registry.add("harness", "codex", "Codex CLI", factory)
         return
-    endpoint = harness if isinstance(harness, Hermes) else config.llm
-    options = endpoint.model_dump(exclude={"type", "api_key"})
-    if endpoint.api_key:
-        options["api_key"] = endpoint.api_key.get_secret_value()
-    if isinstance(endpoint, Hermes):
-        registry.add("harness", "hermes", "Hermes Agent", partial(HermesHarness, **options))
+    if isinstance(harness, Hermes):
+        registry.add("harness", "hermes", "Hermes Agent", partial(HermesHarness, **_options(harness)))
     else:
-        if isinstance(endpoint, OpenAICompatible):
-            provider, label = OpenAICompatibleProvider, "OpenAI compatible"
-        else:
-            provider, label = AnthropicProvider, "Anthropic"
-        registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(provider(**options)))
+        label = "OpenAI compatible" if isinstance(config.llm, OpenAICompatible) else "Anthropic"
+        registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(_model(config.llm)))
 
 
 def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None, workers=None) -> Registry:
