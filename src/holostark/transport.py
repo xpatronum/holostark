@@ -6,7 +6,7 @@ import json
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from src.asr.live_signal import is_call, words
+from .commands import is_call, words
 from .mask import IRegistry
 from .errors import ProviderError
 from .conversation import Conversation, VoiceAction
@@ -129,7 +129,7 @@ class DialogueSession:
         if kind == "speech" and key == "off":
             self.chat.set_speech(None)
         elif (kind not in ("asr", "speech") or not isinstance(key, str)
-              or key not in self.providers.describe()[kind]):
+              or key not in self.providers.describe().get(kind, {})):
             raise ProviderError("Неизвестный провайдер.")
         elif kind == "speech":
             self.chat.set_speech(self.providers.create("speech", key))
@@ -174,6 +174,8 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             display = app.state.display_factory(ws) if app.state.display_factory is not None else None
             providers: IRegistry = app.state.providers
             speech = cfg.get("speech")
+            if speech is None:
+                speech = await asyncio.to_thread(providers.default_speech)
             voice = None if speech == "off" else providers.create("speech", speech)
             harness = providers.create("harness", cfg.get("harness", cfg.get("text")))
             chat = Conversation(ws, harness, voice, events(), app.state.history_turns,

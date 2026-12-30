@@ -199,7 +199,7 @@ def test_single_session_and_native_shutdown(lab, monkeypatch):
         def close(self):
             closed.append(True)
 
-    monkeypatch.setattr(live, "Listener", Fake)
+    monkeypatch.setattr("src.asr.live_signal.Listener", Fake)
     app.state.command = [sys.executable, "-c", "import sys;sys.stdout.buffer.write(bytes(5120));"
                          "sys.stdout.buffer.flush();sys.stdin.read()"]
     with client.websocket_connect("ws://127.0.0.1:8097/listen", headers={"origin": BASE}) as ws:

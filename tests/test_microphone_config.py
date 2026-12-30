@@ -14,7 +14,8 @@ from src.holostark.registry import build_registry
 
 
 @pytest.fixture
-def managed(monkeypatch, tmp_path):
+def managed(monkeypatch, tmp_path, voice_packages):
+    voice_packages("mic")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(os, "environ", os.environ.copy())
     for key in ("HOLOSTARK_CONFIG", "HOLOSTARK_MIC", "HOLOSTARK_PLUGINS"):
@@ -23,7 +24,6 @@ def managed(monkeypatch, tmp_path):
         monkeypatch.setattr(module, "ROOT", tmp_path)
     monkeypatch.setattr(native, "MIC_BUILD", tmp_path / "build")
     monkeypatch.setattr(cli, "detect_host", lambda: platform.Host("linux", "x86_64"))
-    monkeypatch.setattr(cli, "_missing", lambda *args: [])
     monkeypatch.setattr(cli.shutil, "which", lambda name: name)
     monkeypatch.setattr(cli, "_sync", Mock())
     monkeypatch.setattr(cli.os, "execv", Mock())
@@ -37,22 +37,31 @@ def managed(monkeypatch, tmp_path):
     return path
 
 
-def test_run_bootstraps_then_reuses_offline(managed, monkeypatch):
-    monkeypatch.setattr(cli, "_missing", lambda *args: ["torch"])
+def test_plain_run_does_not_install_voice_or_download_assets(managed, voice_packages):
+    voice_packages()
     assert cli.main(["run"]) == 0
-    cli._sync.assert_called_once_with(["mic"], cli.detect_host())
+    cli._sync.assert_not_called()
+    native.setup_mic.assert_not_called()
+    models.urlopen.assert_not_called()
+    assert not (models.ROOT / ".models").exists()
+    cli.os.execv.assert_called_once()
+
+
+def test_run_with_stt_bootstraps_then_reuses_offline(managed):
+    assert cli.main(["run"]) == 0
+    cli._sync.assert_not_called()
     native.setup_mic.assert_called_once()
     assert models.urlopen.call_args.args[0] == (
         "https://huggingface.co/justatom/holostark-jarvis-v2-gguf/resolve/main/jarvis-v2.gguf")
     assert models.JarvisModel().verified().read_bytes() == b"jarvis"
     assert models.urlopen.call_count == 2
 
-    monkeypatch.setattr(cli, "_missing", lambda *args: [])
     lib = native.mic_library("linux")
     lib.parent.mkdir(parents=True)
     lib.touch()
     assert cli.main([]) == 0
-    assert cli._sync.call_count == native.setup_mic.call_count == 1
+    cli._sync.assert_not_called()
+    native.setup_mic.assert_called_once()
     assert models.urlopen.call_count == 2
     assert cli.os.execv.call_count == 2
 

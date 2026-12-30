@@ -225,7 +225,7 @@ def test_voice_requires_a_verified_wake_request(runtime, monkeypatch):
         def status(self):
             return {"ready": True}
 
-    monkeypatch.setattr(console, "Listener", Input)
+    monkeypatch.setattr("src.asr.live_signal.Listener", Input)
     with connected(runtime) as (_, ws, app):
         app.state.profile = Profile()
         ws.send_json({"type": "mic", "source": "browser"})

@@ -167,7 +167,8 @@ def test_voice_preset_selects_available_capture(monkeypatch, system, interop, wa
 
 
 @pytest.mark.parametrize(("flag", "view"), [("--board", "board"), ("--no-board", "off")])
-def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view):
+def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view, voice_packages):
+    voice_packages("mic")
     monkeypatch.setattr(cli, "ROOT", tmp_path)
     monkeypatch.setattr(cli.os, "chdir", Mock())
     monkeypatch.setattr(cli.os, "environ", {})

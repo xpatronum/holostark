@@ -1,4 +1,4 @@
-"""HoloStark loopback voice server and speaker enrollment lab."""
+"""Loopback agent console with optional voice input and speech output."""
 
 import asyncio
 from collections.abc import Callable
@@ -14,10 +14,11 @@ import time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, RedirectResponse, Response
 
-from src.asr.mask import ISpeakerProfile
+from holostark.stt import ISpeakerProfile
+from holostark.tts import ISpeechProvider
 from src.asr.capture import endpoints, packets, windows_command
-from src.asr.live_signal import Listener, PHRASES
-from src.asr.voice_profile import VoiceProfile, MODEL as SPEAKER_MODEL
+from src.holostark import features
+from src.holostark.commands import PHRASES
 from src.holostark.errors import Conflict, ProviderError
 from src.holostark.analytics import BoardAnalytics
 from src.holostark.controls import AgentControls, install_controls
@@ -32,7 +33,6 @@ from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
 from src.holostark.mask import IDisplay, IEventSink, IRegistry
 from src.holostark.transport import install_dialogue
-from src.tts.mask import ISpeechProvider
 
 UI = PROJECT / "src/asr/live_ui"
 CONSOLE = PROJECT / "src/holostark/ui"
@@ -45,6 +45,38 @@ BOARD_ASSETS = {
 OUTPUT = ROOT / "outputs/live_voice"
 LIMITS = {"enroll": 25, "listen": 120, "noise": 20}
 log = logging.getLogger("uvicorn.error")
+
+
+def _listener(*args, **kwargs):
+    """Load signal processing on the microphone worker only."""
+    from src.asr.live_signal import Listener
+
+    return Listener(*args, **kwargs)
+
+
+def _profile(config: ConsoleConfig, path: Path | None, factory) -> ISpeakerProfile | None:
+    if not config.microphone.active:
+        return None
+    target = path or OUTPUT / "profile.json"
+    if factory is not None:
+        return factory(target)
+    if features.missing("mic"):
+        return None
+    from src.asr.voice_profile import MODEL, VoiceProfile
+
+    if path is None and not MODEL.is_file():
+        return None
+    try:
+        # Native modules may be installed but fail to load on this host.
+        import onnxruntime  # noqa: F401
+        import torch
+        import torchaudio  # noqa: F401
+
+        torch.set_num_threads(2)
+    except (ImportError, OSError):
+        log.warning("Microphone dependencies unavailable. Starting in text mode.")
+        return None
+    return VoiceProfile(target, policy=config.voice)
 
 
 async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
@@ -77,7 +109,6 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     busy = asyncio.Lock()
     warming = asyncio.Lock()
-    path = profile_path or OUTPUT / "profile.json"
 
     @asynccontextmanager
     async def lifespan(app):
@@ -95,12 +126,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             from src.holostark.local_board import LocalBoard
             board = LocalBoard(app.state.controls.local_agents)
         elif isinstance(config.board, RethinkSettings):
-            try:
-                from src.holostark.rethink import RethinkWorkspace
-            except ModuleNotFoundError as exc:
-                if exc.name not in {"rethinkdb", "filelock"}:
-                    raise
-                raise RuntimeError("Install the board extra with uv run --extra board holostark run") from exc
+            from src.holostark.rethink import RethinkWorkspace
+
             store = RethinkWorkspace(config.board)
             board = WorkspaceReader(store)
             if config.board.backlog:
@@ -123,37 +150,22 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         app.state.history_turns = config.history_turns
         app.state.speech_settings = config.speech
         app.state.voice = config.voice
-        enable_mic = os.getenv("HOLOSTARK_MIC", "auto") != "off" and (
-            config.microphone.enabled and (
-                profile_factory is not None or profile_path is not None or SPEAKER_MODEL.is_file()
-            )
-        )
-        if enable_mic and profile_factory is None:
-            try:
-                import torch
-                # Both optional native extensions must load before advertising microphone support.
-                import onnxruntime  # noqa: F401
-                import torchaudio  # noqa: F401
-                torch.set_num_threads(2)
-            except (ImportError, OSError):
-                log.warning("Microphone dependencies unavailable. Starting in text mode.")
-                enable_mic = False
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice") as executor:
+        app.state.profile = _profile(config, profile_path, profile_factory)
+        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice") if app.state.profile else nullcontext()
+        with worker as executor:
             app.state.executor = executor
-            app.state.profile = None
-            if enable_mic:
-                app.state.profile = profile_factory(path) if profile_factory else VoiceProfile(path, policy=config.voice)
-            command = windows_command() if native and enable_mic else None
-            app.state.devices = await asyncio.to_thread(endpoints, command)
+            command = windows_command() if native and app.state.profile else None
+            app.state.devices = await asyncio.to_thread(endpoints, command) if command else None
             app.state.command = command if app.state.devices else None
-            if native and providers is None and LocalDrama3.config_path(ROOT).is_file():
+            local_tts = native and providers is None and not features.missing("lab")
+            if local_tts and not os.getenv("HOLOSTARK_DRAMA3_BASE_URL") and LocalDrama3.config_path(ROOT).is_file():
                 from src.tts.drama3 import DramaEngine
                 runtime = DramaEngine.console_runtime()
             else:
                 runtime = nullcontext()
             async with runtime, store.lifetime() if store else nullcontext():
                 preload = None
-                if native and providers is None and config.speech.preload_cues:
+                if native and providers is None and config.speech.preload_cues and app.state.providers.describe().get("speech"):
                     preload = asyncio.create_task(_prepare_cues(app.state.providers, config.speech))
                 try:
                     yield
@@ -190,7 +202,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                               "Referrer-Policy": "no-referrer"})
         return reply
 
-    install_dialogue(app, token, valid, busy, packets, Listener, LIMITS["listen"], events)
+    install_dialogue(app, token, valid, busy, packets, _listener, LIMITS["listen"], events)
     install_workspace(app, token)
     install_controls(app, token)
 
@@ -355,7 +367,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                     raise ValueError("Сначала запишите три образца.")
                 if mode == "enroll" and info["count"] >= info["limit"]:
                     raise ValueError("Профиль заполнен.")
-                listener = partial(Listener, wake_factory=app.state.wake_factory)
+                listener = partial(_listener, wake_factory=app.state.wake_factory)
                 engine = await run(listener, profile, mode, bool(command))
                 iterator = packets(ws.receive, command)
                 started = time.monotonic()

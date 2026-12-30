@@ -11,7 +11,7 @@ from src.harness.mask import (
     ToolCompleted, ToolStarted, TurnCompleted, VoiceCue,
     ScreenCard, ScreenReport,
 )
-from src.tts.mask import ISpeechProvider
+from holostark.tts import ISpeechProvider
 from .config import SpeechSettings
 from .cues import IVoiceCueProvider, VoiceCues
 from .registry import build_voice_cue_provider

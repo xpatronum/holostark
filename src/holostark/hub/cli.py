@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -49,6 +48,8 @@ class HookOutbox:
             pass
 
     def flush(self, budget=3.0):
+        import fcntl
+
         if not self.directory.is_dir():
             return
         deadline = time.monotonic() + budget
@@ -341,6 +342,8 @@ def main():
     collaboration_commands(commands)
     commands.add_parser("hook", help="Handle a Codex subagent hook on stdin")
     args = parser.parse_args()
+    if os.name != "posix":
+        parser.error("Use Linux, macOS or WSL for agent file locks and workspace sockets.")
     if args.action == "hook":
         try:
             result = hook(json.load(sys.stdin))

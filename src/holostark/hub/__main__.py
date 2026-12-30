@@ -11,6 +11,8 @@ from src.holostark.hub.api.serve import app
 
 
 def run():
+    if os.name != "posix":
+        raise SystemExit("Use Linux, macOS or WSL for the workspace Unix socket.")
     path = Path(os.getenv("HOLOSTARK_SOCKET", str(Path.home() / ".local/share/holostark/board/api.sock")))
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory = path.parent.stat()

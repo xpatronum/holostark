@@ -135,7 +135,7 @@ def discover(root: Path) -> dict[str, AgentSpec]:
     return agents
 
 
-BASIC = """from src.holostark.sdk import LocalAgent
+BASIC = """from holostark.agents import LocalAgent
 
 
 class Agent(LocalAgent):
@@ -144,8 +144,7 @@ class Agent(LocalAgent):
         return "Hello from " + self.spec.agent
 """
 
-TELEGRAM = """from src.holostark.sdk import LocalAgent
-from src.holostark.sdk.telegram import ChannelMonitor
+TELEGRAM = """from holostark.agents import ChannelMonitor, LocalAgent
 
 
 class Agent(LocalAgent):

@@ -9,6 +9,7 @@ import re
 
 import numpy as np
 
+from src.holostark.commands import PHRASES, is_call, words
 from src.holostark.launcher.capture import speex_library
 from src.holostark.launcher.platform import ROOT
 
@@ -19,25 +20,6 @@ from .wakeword import WakePrefix
 MODELS = ROOT / ".models/speaker-probe"
 RATE = 16000
 FRAME = 512
-PHRASES = [
-    "Сегодня я проверяю, как хорошо микрофон слышит мой голос.",
-    "Открой окно и посмотри, какая сейчас погода за городом.",
-    "Через несколько минут мы продолжим работу над нашим проектом.",
-    "Завтра утром я собираюсь поехать в центр и встретиться с друзьями.",
-    "Я хочу услышать музыку и немного отдохнуть после работы.",
-    "Посмотри, сколько времени осталось до начала нашего совещания.",
-    "Как только стемнеет, в доме зажгутся все лампы.",
-    "Прочитай мне последние сообщения и напомни о планах на вечер.",
-]
-
-
-def words(text):
-    return re.findall(r"[а-яa-z0-9]+", text.lower().replace("ё", "е"))
-
-
-def is_call(text):
-    tokens = words(text)
-    return bool(tokens and tokens[0] in {"джарвис", "джервис", "джарвес", "jarvis"})
 
 
 # Only an acoustic hit can disambiguate a mistranscribed name such as "Java".
