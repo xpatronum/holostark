@@ -163,6 +163,78 @@ const active=(timeout='03:00')=>{
   assert.equal($('mic-timer').hidden,false);
   assert.equal($('mic-timer').textContent,timeout);
 };
+test('agent-only installs keep both composers usable without audio or stale provider choices',async t=>{
+  const open=t.mock.fn();
+  navigator.mediaDevices={getUserMedia:open};
+  preferences.set('holostark.speech','drama3');
+  preferences.set('holostark.asr.v2','gigaam');
+  t.after(()=>{delete navigator.mediaDevices;preferences.clear()});
+  const request=t.mock.method(globalThis,'fetch');
+  const text={codex:'Codex'};
+  for(const config of [{providers:{text,asr:{},speech:{}},profile:null,default_asr:null},{providers:{text}}]){
+    await boot(config);
+    for(const id of ['screenMic','listen','meters','profile','profileNav','sourceSetting','asrSetting','speechSetting','warm'])
+      assert.equal($(id).hidden,true,id);
+    assert.deepEqual(socket.sent,[{token:'dummy',harness:'codex',speech:'off'}]);
+    assert.equal($('text').disabled,false);
+    await $('warm').click();
+    await $('listen').click();
+    for(const [form,input] of [['compose','question'],['screenCompose','screenQuestion']]){
+      $(input).value='Ask from '+form;
+      await $(form).onsubmit({preventDefault(){}});
+      assert.deepEqual(socket.sent.at(-1),{type:'ask',text:'Ask from '+form});
+      socket.incoming({type:'turn',text:'Question'});
+      socket.incoming({type:'delta',text:'Reply',ms:30});
+      socket.incoming({type:'text_done'});
+      socket.incoming({type:'done'});
+      assert.equal($('messages').children.at(-1).children[1].textContent,'Reply');
+      assert.equal($('warm').hidden,true);
+    }
+    socket.close();
+  }
+  assert.equal(open.mock.callCount(),0);
+  assert.deepEqual(request.mock.calls.map(call=>call.arguments[0]),['/api/status','/api/status']);
+});
+
+test('recognition-only installs support enrollment and microphone input without playback',async t=>{
+  const providers={text:{codex:'Codex'},asr:{gigaam:'GigaAM'},speech:{}};
+  const assign=t.mock.fn();
+  location.assign=assign;
+  t.after(()=>delete location.assign);
+  await boot({providers,profile:{ready:false,count:0}});
+  for(const id of ['listen','meters','screenMic','profile','profileNav','sourceSetting','asrSetting'])
+    assert.equal($(id).hidden,false,id);
+  await $('listen').click();
+  assert.equal(assign.mock.calls[0].arguments[0],'/profile');
+  await boot({providers});
+  assert.equal($('speechSetting').hidden,true);
+  assert.equal($('warm').hidden,true);
+  assert.deepEqual(socket.sent[0],{token:'dummy',harness:'codex',asr:'gigaam',speech:'off'});
+  await listen();
+  result();
+  socket.incoming({type:'turn',text:'Question'});
+  socket.incoming({type:'delta',text:'Reply',ms:30});
+  socket.incoming({type:'text_done'});
+  assert.doesNotMatch($('timing').textContent,/Синтез речи/);
+  socket.close();
+});
+
+test('speech-only installs offer warmup without advertising microphone input',async t=>{
+  const providers={text:{codex:'Codex'},asr:{},speech:{drama3:'Drama 3'}};
+  await boot({providers,default_speech:'drama3',default_asr:null,profile:null});
+  assert.equal($('speechSetting').hidden,false);
+  assert.equal($('warm').hidden,false);
+  for(const id of ['screenMic','listen','profileNav','profile','meters','asrSetting','sourceSetting'])
+    assert.equal($(id).hidden,true,id);
+  assert.deepEqual(socket.sent[0],{token:'dummy',harness:'codex',speech:'drama3'});
+  const request=t.mock.method(globalThis,'fetch',async()=>({ok:true,json:async()=>({ms:4})}));
+  t.mock.method(globalThis,'setTimeout',()=>{});
+  await $('warm').click();
+  assert.equal(request.mock.calls[0].arguments[0],'/api/warmup?speech=drama3');
+  assert.equal($('warm').hidden,true);
+  socket.close();
+});
+
 test('only offer usable capture modes and never open the microphone on load',async t=>{
   const open=t.mock.fn();
   navigator.mediaDevices={getUserMedia:open};

@@ -34,6 +34,26 @@ const speechSelection=new ProviderSelection($("speech"),"holostark.speech");
 // The old GigaAM default was not an explicit choice of wake mode.
 const asrSelection=new ProviderSelection($("asr"),"holostark.asr.v2");
 
+function configureProviders() {
+  // An unenrolled profile can still offer setup. Wake detection stays server-side.
+  for(const kind of ["text","speech","asr"])
+    for(const [id,name] of Object.entries(info.providers[kind]||{}))$(kind).add(new Option(name,id));
+  $("speechSetting").hidden=!$("speech").options.length;
+  $("speech").add(label(new Option("","off"),"Без озвучки","Off"));
+  speechSelection.restore(info.default_speech);
+  const hasInput=!!info.profile && !!$("asr").options.length;
+  for(const id of ["listen","screenMic","meters","profileNav","profile","sourceSetting","asrSetting"])
+    $(id).hidden=!hasInput;
+  if(!hasInput)return;
+  asrSelection.restore(info.default_asr);
+  configureSources($("source"),info,$("sourceName"));
+  bind($("profile"),()=>info.profile.ready?
+    t("Профиль голоса · Образцов ","Voice profile · Samples ")+info.profile.count+" ↗":
+    t("Настроить голос ↗","Set up voice ↗"));
+  if(info.profile.ready && $("source").value)
+    label($("introPrompt"),"Задайте вопрос голосом или напишите сообщение.","Ask a question out loud or type a message.");
+}
+
 class MicrophoneSession {
   ready=false;
   dialogueUntil=0;
@@ -160,8 +180,8 @@ function update() {
     t("Включить микрофон","Turn on microphone"):t("Настроить микрофон","Set up microphone");
   $("listen").querySelector("use").setAttribute("href",mic?"#mic-off":"#mic");
   $("listen").disabled=!mic&&(!hasMic||pending||!!switching);
-  $("warm").hidden=busy||$("speech").value==="off"||!!$("timing").textContent;
-  $("warm").disabled=warming;
+  $("warm").hidden=!info||busy||$("speech").value==="off"||!!$("timing").textContent;
+  $("warm").disabled=warming||$("warm").hidden;
   $("warm").lastChild.textContent=warming?t("Идёт прогрев…","Warming up…"):t("Прогреть голос","Warm up voice");
   $("interrupt").hidden=!busy;
   $("screenStop").hidden=!busy;
@@ -177,7 +197,7 @@ function update() {
   $("more").disabled=!info||pending||!!switching;
   $("chartIdea").hidden=!capabilities.python;
   for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
-    (!hasMic&&["source","asr"].includes(key));
+    (!hasMic&&["source","asr"].includes(key))||(key==="speech"&&$("speechSetting").hidden);
   $("clear").disabled=!info;
   $("privacy").textContent=privacy()+(mic?.ready&&mic.listenUntil===null?
     t(" Микрофон работает до ручного отключения."," The microphone stays on until you turn it off."):"");
@@ -342,7 +362,7 @@ function connect() {
     socket.onopen=()=>{
       for(const key of ["speech","asr"])$(key).dataset.selected=$(key).value;
       socket.send(JSON.stringify({token,harness:$("text").value,
-        speech:$("speech").value,asr:$("asr").value}));
+        speech:$("speech").value,asr:$("asrSetting").hidden?undefined:$("asr").value}));
     };
     socket.onmessage=({data})=>{
       if(socket!==ws)return;
@@ -419,6 +439,7 @@ $("defer").onclick=()=>{
   if(ws?.readyState===WebSocket.OPEN&&display?.backlog)send({type:"ask",text:"В бэклог"});
 };
 $("warm").onclick=async()=>{
+  if($("warm").disabled||$("warm").hidden)return;
   warming=true;notice();update();
   try{
     const voice=$("speech").value;
@@ -442,6 +463,7 @@ $("clear").onclick=()=>{
   display?.reset();
 };
 $("listen").onclick=async()=>{
+  if($("listen").disabled)return;
   if(!info.profile?.ready){location.assign("/profile");return}
   if(mic){mute();return}
   const session=mic=new MicrophoneSession();notice();update();
@@ -465,6 +487,7 @@ $("listen").onclick=async()=>{
   }
 };
 for (const key of settings) $(key).onchange=()=>{
+  if($(key).disabled)return;
   if(key==="text"){
     $("clear").click();disconnect();
     notice("Провайдер изменён. Начат новый диалог.","Provider changed. Started a new chat.");
@@ -489,6 +512,7 @@ onLanguageChange(()=>{
 });
 resetMeters();
 clock();setInterval(clock,1000);
+$("profileNav").hidden=true;
 try {
   const r=await fetch("/api/status"); if(!r.ok)throw Error();
   info=await r.json();
@@ -497,16 +521,7 @@ try {
     if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls,info.collaboration,info.agent_monitors,info.local_agents)
       .catch(()=>notice("Проекты не загрузились. Обновите страницу."));
   }
-  // Wake detection and other server-only providers have no browser selector.
-  for(const kind of ["text","speech","asr"])
-    for(const [id,name] of Object.entries(info.providers[kind]||{}))$(kind).add(new Option(name,id));
-  $("speech").add(label(new Option("","off"),"Без озвучки","Off"));
-  configureSources($("source"),info,$("sourceName"));
-  bind($("profile"),()=>!info.profile?t("Микрофон не настроен","Microphone not configured"):info.profile.ready?
-    t("Профиль голоса · Образцов ","Voice profile · Samples ")+info.profile.count+" ↗":
-    t("Настроить голос ↗","Set up voice ↗"));
-  speechSelection.restore(info.default_speech);
-  asrSelection.restore(info.default_asr);
+  configureProviders();
   update();await connect();
 } catch {
   if(!info)label($("linkState"),"Нет связи","Offline");
