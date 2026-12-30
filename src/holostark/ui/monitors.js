@@ -16,7 +16,7 @@ export function condition(report) {
   return ["error","owner","warning"].find(level=>levels.has(level)) || "ok";
 }
 
-function render(report,detail) {
+export function renderObservation(report,detail) {
   const {name,run,agent,observation:sample,checked_ms:checked,error} = report;
   const level = condition(report);
   detail.dataset.level = level;
@@ -94,7 +94,7 @@ export class MonitorPanel {
   }
 
   localize() {
-    for (const {report,detail} of this.rows.values()) render(report,detail);
+    for (const {report,detail} of this.rows.values()) renderObservation(report,detail);
   }
 
   update(data) {
@@ -113,7 +113,7 @@ export class MonitorPanel {
       }
       const signature = JSON.stringify(report);
       if (row.signature===signature) continue;
-      render(report,row.detail);
+      renderObservation(report,row.detail);
       Object.assign(row,{report,signature});
     }
     for (const [key,row] of this.rows) if (!keep.has(key)) {

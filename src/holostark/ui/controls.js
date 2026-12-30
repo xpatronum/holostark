@@ -3,7 +3,7 @@ import {date, el} from "./board-view.js";
 import {AgentInbox} from "./inbox.js";
 
 // Process lifecycle and the last reported work status are independent.
-const labels = () => ({
+export const labels = () => ({
   starting:t("Запускается","Starting"), enabled:t("По расписанию","Scheduled"), running:t("Работает","Running"),
   stopping:t("Завершает проход","Finishing current run"), paused:t("На паузе","Paused"),
   stopped:t("Остановлен","Stopped"), failed:t("Ошибка запуска или работы","Failed"),
@@ -12,7 +12,7 @@ const labels = () => ({
 
 function monitorHint(state,item) {
   if (state==="paused") return t("После возобновления работа продолжится по расписанию.",
-    "Start resumes the selected tasks at the next scheduled check.");
+    "Resume schedules the selected tasks for the next check.");
   if (state==="running") return t("Пауза вступит в силу после текущей проверки.",
     "Select Pause to stop after the current check.");
   if (item.options && !item.options.some(o=>o.enabled)) return t("Все задачи выключены. Выберите нужные задачи.",
@@ -29,9 +29,18 @@ export class AgentControls {
   reports = new Map();
   online = false;
 
-  constructor(get,feed) {
+  constructor(get,feed,{manual=true,catalog}={}) {
     this.get = get;
     this.feed = feed;
+    this.manual = manual;
+    this.catalog = catalog;
+  }
+
+  get path() {
+    if (this.catalog && this.tab==="agents") {
+      return "/catalog" + (this.run ? "?run="+encodeURIComponent(this.run) : "");
+    }
+    return this.manual ? "/controls" : null;
   }
 
   show(visible) {
@@ -48,6 +57,7 @@ export class AgentControls {
   }
 
   select(run,tab,cards=[]) {
+    const before = this.path;
     this.run = run;
     this.tab = tab;
     this.reports.clear();
@@ -56,6 +66,13 @@ export class AgentControls {
         this.reports.set(JSON.stringify([run,agent]),{ts,state,note});
       }
     }
+    // route() can select a destination before the board becomes visible again.
+    if (this.path !== before) {
+      this.items = [];
+      this.unavailable = [];
+      this.loaded = this.online = false;
+      this.refresh();
+    }
     this.render();
   }
 
@@ -63,21 +80,24 @@ export class AgentControls {
     if (!this.visible) return;
     this.request?.abort();
     clearTimeout(this.timer);
+    if (!this.path) return;
     const request = this.request = new AbortController();
-    const timeout = setTimeout(()=>request.abort("timeout"),6000);
+    const timeout = setTimeout(()=>request.abort("timeout"),12000);
     try {
-      const items = await this.feed.request("/controls",null,request.signal);
-      if (request.signal.aborted) return;
+      const data = await this.feed.request(this.path,null,request.signal);
+      request.signal.throwIfAborted();
       const active = this.activeLocals();
-      this.items = items;
+      this.items = Array.isArray(data) ? data : data.items;
+      this.unavailable = data.unavailable || [];
       this.online = true;
       if (active.some(row=>!this.activeLocals().some(item=>item.id===row.id))) this.feed.onLocalResult?.();
-      for (const item of items) if (item.state!=="unavailable") this.errors.delete(item.id);
+      for (const item of this.items) if (item.state!=="unavailable") this.errors.delete(item.id);
     } catch {
       if (!request.signal.aborted || request.signal.reason==="timeout") this.online = false;
     } finally {
       clearTimeout(timeout);
-      if (this.visible && this.request === request) {
+      if (this.visible && this.path && this.request === request && (!request.signal.aborted || request.signal.reason==="timeout")) {
+        this.loaded = true;
         this.render();
         const delay = this.online && this.activeLocals().length ? 800 : 4000;
         this.timer = setTimeout(()=>this.refresh(),delay);
@@ -90,8 +110,9 @@ export class AgentControls {
   }
 
   async change(item, body, path = "") {
-    if (!this.visible || !this.online || this.busy.has(item.id) ||
-        !this.items.some(row=>row.id===item.id && row.state===item.state)) return;
+    const current = this.items.find(row=>row.id===item.id && row.state===item.state);
+    if (!this.visible || !this.manual || !this.online || !item.id || this.busy.has(item.id) ||
+        !current || (!path && !current.actions?.includes(body.action))) return;
     this.busy.add(item.id);
     this.errors.delete(item.id);
     this.request?.abort();
@@ -100,7 +121,7 @@ export class AgentControls {
     try {
       const updated = await this.feed.request("/controls/"+encodeURIComponent(item.id)+path,
         body,AbortSignal.timeout(15000));
-      this.items = this.items.map(row=>row.id===updated.id ? updated : row);
+      this.items = this.items.map(row=>row.id===updated.id ? {...row,...updated} : row);
     } catch {
       this.errors.add(item.id);
     } finally {
@@ -120,14 +141,16 @@ export class AgentControls {
 
   render() {
     const list = this.get("agentControls");
-    const rows = this.items.filter(item=>(!this.run || item.run===this.run) &&
-      (item.type!=="delegate" || ["starting","running","stopping"].includes(item.state)));
-    list.hidden = !["board","agents"].includes(this.tab) || !rows.length;
+    const browsing = this.catalog && this.tab==="agents";
+    const rows = this.items.filter(item=>(!this.run || item.run===this.run) && (browsing ||
+      (item.id && (item.type!=="delegate" || ["starting","running","stopping"].includes(item.state)))));
+    if (browsing) this.catalog.render(this,rows);
+    list.hidden = !!browsing || !["board","agents"].includes(this.tab) || !rows.length;
     if (!list.hidden) this.fill(list,rows);
     // Load private questions only in their channel, never in the global overview.
     const selected = new Map();
-    if (this.visible && !list.hidden && this.run) {
-      for (const item of rows.filter(row=>row.inbox)) {
+    if (this.visible && this.manual && (!list.hidden || browsing) && this.run) {
+      for (const item of rows.filter(row=>row.id && row.inbox)) {
         if (!this.inboxes.has(item.id)) {
           const box = new AgentInbox(this.feed,item);
           this.inboxes.set(item.id,box);
@@ -143,7 +166,7 @@ export class AgentControls {
     for (const [id,box] of this.inboxes) box.show(selected.has(id),selected.get(id));
     if (this.detail?.node.isConnected) {
       const {node,agent} = this.detail;
-      const selected = this.items.filter(item=>item.run===agent.run && item.agent===agent.agent);
+      const selected = this.items.filter(item=>item.id && item.run===agent.run && item.agent===agent.agent);
       if (selected.length) this.fill(node,selected);
     }
   }
@@ -175,6 +198,20 @@ export class AgentControls {
     info.append(el("small",this.errors.has(item.id) ?
       t("Изменение не подтверждено. Проверьте статус.","Change unconfirmed. Check the status.") : hint));
     section.append(info);
+    this.settings(section,item);
+    this.commands(section,item);
+    if (monitor && report) {
+      const details = el("details","","monitor-report");
+      const title = report.state==="working" && state==="running" ? t("В работе","In progress") : t("Последний отчёт","Latest report");
+      const summary = el("summary",title+" · "+date.format(report.ts));
+      details.append(summary,el("small",report.note));
+      section.append(details);
+    }
+    return section;
+  }
+
+  settings(section,item) {
+    if (!this.manual || !item.id) return;
     if (item.options) {
       const flags = el("div","","monitor-options");
       for (const option of item.options) {
@@ -182,7 +219,7 @@ export class AgentControls {
         toggle.type = "button";
         toggle.setAttribute("role","switch");
         toggle.setAttribute("aria-checked",String(option.enabled));
-        toggle.disabled = state==="unavailable" || this.busy.has(item.id);
+        toggle.disabled = !this.online || item.state==="unavailable" || this.busy.has(item.id);
         toggle.onclick = () => this.change(item,{key:option.key,enabled:!option.enabled},"/settings");
         flags.append(toggle);
       }
@@ -194,34 +231,27 @@ export class AgentControls {
       link.onclick = () => { this.openInbox = item.id; };
       section.append(link);
     }
-    if (item.actions?.includes("send")) {
-      const follow = el("button",t("Продолжить","Continue"));
-      follow.type = "button";
-      follow.disabled = !this.online || this.busy.has(item.id);
-      follow.onclick = () => this.followup(item);
-      section.append(follow);
-    }
-    const active = state==="running" || state==="enabled";
-    if (!["unavailable","stopping","starting"].includes(state) &&
-        (!item.actions || item.actions.includes(active?"stop":"start"))) {
-      const label = active ? (monitor?t("Пауза","Pause"):t("Стоп","Stop")) :
-        (monitor?t("Возобновить","Start"):item.type==="delegate"?t("Повторить","Retry"):t("Запустить","Start"));
-      const button = el("button",this.busy.has(item.id)?t("Подождите…","Please wait…"):label);
+  }
+
+  commands(section,item) {
+    if (!this.manual || !item.id || !this.online || item.state==="unavailable") return;
+    const names = new Map([
+      ["start",item.type==="delegate" ? t("Повторить","Retry") :
+        item.type==="local" ? t("Запустить","Run") : t("Запустить","Start")],
+      ["stop",t("Стоп","Stop")],["pause",t("Пауза","Pause")],
+      ["resume",t("Возобновить","Resume")],["send",t("Продолжить","Continue")]
+    ]);
+    for (const action of item.actions || []) {
+      const label = names.get(action);
+      if (!label || (action==="send" && !this.followup)) continue;
+      const button = el("button",label);
       button.type = "button";
       button.disabled = this.busy.has(item.id);
       button.setAttribute("aria-label",label+" · "+item.name);
-      button.dataset.action = active?"stop":"start";
-      button.onclick = () => this.change(item,{action:button.dataset.action});
+      button.dataset.action = action;
+      button.onclick = action==="send" ? () => this.followup(item) : () => this.change(item,{action});
       section.append(button);
     }
-    if (monitor && report) {
-      const details = el("details","","monitor-report");
-      const title = report.state==="working" && state==="running" ? t("В работе","In progress") : t("Последний отчёт","Latest report");
-      const summary = el("summary",title+" · "+date.format(report.ts));
-      details.append(summary,el("small",report.note));
-      section.append(details);
-    }
-    return section;
   }
 
   localRow(item,state,report) {
@@ -246,18 +276,7 @@ export class AgentControls {
     if (error || item.failed || report?.state==="blocked") outcome.dataset.error = "";
     section.append(info,badge,outcome);
     const actions = el("div","","local-actions");
-    function action(label,key,control) {
-      const button = el("button",label);
-      button.type = "button";
-      button.dataset.action = key;
-      button.disabled = control.busy.has(item.id);
-      button.setAttribute("aria-label",label+" · "+item.name);
-      button.onclick = () => control.change(item,{action:key});
-      actions.append(button);
-    }
-    if (state==="enabled") action(t("Запустить","Run"),"start",this);
-    if (["enabled","running","starting"].includes(state)) action(t("Пауза","Pause"),"pause",this);
-    if (state==="paused") action(t("Возобновить","Resume"),"resume",this);
+    this.commands(actions,item);
     if (state==="stopping") actions.append(el("small",t("Пауза после текущего запуска","Pausing after the current run")));
     if (state==="paused") actions.append(el("small",t("Возобновление разрешит будущие проверки. Для немедленной проверки нажмите «Запустить».","Resume allows future checks. Select Run for an immediate check.")));
     section.append(actions);

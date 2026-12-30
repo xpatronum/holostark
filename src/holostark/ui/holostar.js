@@ -1,6 +1,7 @@
 import {bind, label, locale, localize, onLanguageChange, t} from "./i18n.js";
 import {showArchive} from "./archive.js";
 import {AgentControls} from "./controls.js";
+import {AgentCatalogView} from "./catalog.js";
 import {Orbit} from "./orbit.js";
 import {BoardFeed} from "./workspace.js";
 import {badge, BoardError, boardMessage, channelPath, channelTitle, date, el, link, options, roleLabel, states} from "./board-view.js";
@@ -36,8 +37,9 @@ export class ProjectBoard {
       if (this.tab === "messages" && this.run) this.messages();
     };
     if (collaboration && MonitorPanel) this.monitors = new MonitorPanel($("agentMonitors"),this.feed);
+    this.catalog = new AgentCatalogView(this);
+    this.controls = new AgentControls($,this.feed,{manual:controls,catalog:this.catalog});
     if (controls) {
-      this.controls = new AgentControls($,this.feed);
       if (localAgents && $("newLocal")) {
         this.feed.onLocalResult = () => this.feed.start();
         $("newLocal").hidden = false;
@@ -66,7 +68,10 @@ export class ProjectBoard {
       $("homeTab").dataset.en = "Map";
     }
     $("sheet").onclose = () => {
-      if (!$("sheet").open) this.executions.close();
+      if (!$("sheet").open) {
+        this.catalog.close();
+        this.executions.close();
+      }
     };
     this.map = new Orbit($,agent => this.details(agent));
     this.key = native ? "holostar.native.favorites" : "holostar.favorites";
@@ -103,8 +108,8 @@ export class ProjectBoard {
       $("openHistory").dataset.en = "Runs";
       $("openHistory").onclick = () => showArchive(this.modal(() => t("Запуски","Runs")),this.feed,this.agents,badge,this.run);
     }
-    $("cards").onclick = () => { this.kanban = false; this.members(); };
-    $("lanes").onclick = () => { this.kanban = true; this.members(); };
+    $("cards").onclick = () => { this.kanban = false; this.render(); };
+    $("lanes").onclick = () => { this.kanban = true; this.render(); };
     $("close").onclick = () => $("sheet").close();
     $("channel").onchange = () => this.navigate("messages",$("channel").value);
     $("message").oninput = () => this.drafts.set(this.run,$("message").value);
@@ -170,7 +175,7 @@ export class ProjectBoard {
       if (["questions","map"].includes(this.tab) && !this.native) this.tab = "board";
       if (this.localAgents && this.tab === "tasks") this.tab = "agents";
       this.run = args.get("run") || "";
-      if (this.native && this.run && args.get("trace")) this.pendingTrace = args.get("trace");
+      if (this.editable && this.run && args.get("trace")) this.pendingTrace = args.get("trace");
       if (this.tab === "messages" && !this.editable) this.tab = "board";
       this.$("recipient").replaceChildren();
       label(this.$("copy"),"Скопировать ID канала","Copy channel ID");
@@ -182,7 +187,7 @@ export class ProjectBoard {
       this.openPendingTrace();
     }
     if (changed) this.sync();
-    else this.monitors?.select(visible && !document.hidden,this.run,this.tab);
+    else this.monitors?.select(visible && !document.hidden && this.tab!=="agents",this.run,this.tab);
   }
 
   openPendingTrace() {
@@ -194,7 +199,7 @@ export class ProjectBoard {
   }
 
   sync() {
-    this.monitors?.select(!this.host.hidden && !document.hidden,this.run,this.tab);
+    this.monitors?.select(!this.host.hidden && !document.hidden && this.tab!=="agents",this.run,this.tab);
     this.controls?.show(!this.host.hidden && !document.hidden);
     if (this.host.hidden || document.hidden) {
       this.feed.stop();
@@ -269,9 +274,12 @@ export class ProjectBoard {
     $("total").textContent = active.length;
     const inbox = this.tab === "questions";
     const overview = this.tab === "board" && this.native;
-    const empty = this.localAgents && !this.data.cards.length && ["board","agents"].includes(this.tab);
-    $("firstAgent").hidden = !empty;
+    const empty = this.localAgents && !this.data.cards.length && this.tab === "board";
     const map = !empty && (this.tab === "map" || (this.tab === "board" && !this.native));
+    if (this.tab!=="agents") {
+      $("firstAgent").hidden = !empty;
+      $("team").hidden = !!this.localAgents || !map;
+    }
     $("title").textContent = channel?.project.title || (overview ? t("Проекты","Projects") : tabs()[this.tab]);
     $("channelName").hidden = !this.native || !channel || this.project.chats.length === 1;
     $("channelName").textContent = channelTitle(channel) || "";
@@ -297,11 +305,10 @@ export class ProjectBoard {
     }
     this.controls?.select(this.run,this.tab,this.data.cards);
     this.sidebar(projects);
-    this.summary();
+    if (this.tab!=="agents" || this.kanban) this.summary();
     $("overview").hidden = !overview;
     if (overview) this.overview.render();
     $("board").hidden = !map;
-    $("team").hidden = !!this.localAgents || (!map && this.tab !== "agents");
     $("history").hidden = this.tab !== "history";
     $("tasks").hidden = this.tab !== "tasks";
     $("questions").hidden = !inbox;
@@ -319,7 +326,7 @@ export class ProjectBoard {
         t(" из "," of ") + this.agents.length;
       this.history($("timeline"),timeline.slice(0,30));
     }
-    if (!$("team").hidden) this.members();
+    if (this.tab==="agents" || !$("team").hidden) this.members();
     if (this.tab === "history") this.history($("history"),timeline);
     if (this.tab === "tasks") this.columns($("tasks"),this.tasks);
     if (messages && channel && !localizing) this.messages();
@@ -408,9 +415,13 @@ export class ProjectBoard {
 
   members() {
     const $ = this.$;
-    $("size").textContent = String(this.agents.length).padStart(2,"0");
+    const catalog = this.tab==="agents" && !this.kanban;
+    $("catalog").hidden = !catalog;
+    $("members").hidden = catalog;
+    $("size").textContent = String(catalog ? this.catalog.count : this.agents.length).padStart(2,"0");
     $("cards").setAttribute("aria-pressed",String(!this.kanban));
     $("lanes").setAttribute("aria-pressed",String(!!this.kanban));
+    if (catalog) return;
     if (this.kanban) this.columns($("members"),this.agents);
     else {
       $("members").className = "grid";
@@ -453,6 +464,7 @@ export class ProjectBoard {
 
   modal(title, save, label=() => t("Сохранить","Save")) {
     const $ = this.$;
+    this.catalog?.close();
     this.executions?.close();
     bind($("caption"),typeof title === "function" ? title : () => title);
     bind($("error"),() => "");

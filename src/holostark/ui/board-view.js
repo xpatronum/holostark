@@ -19,6 +19,7 @@ export function formatter(Format, options) {
   const cache = new Map();
   return {
     format(value) {
+      if (Format === Intl.DateTimeFormat && !Number.isFinite(new Date(value).getTime())) return "—";
       const key = locale();
       if (!cache.has(key)) cache.set(key,new Format(key,options));
       return cache.get(key).format(value);

@@ -1,0 +1,50 @@
+/* Scoped to the All agents view. The console owns the theme and font tokens. */
+.catalog-tools {display:flex;align-items:center;gap:12px;margin:12px 0 16px;font-size:14px}
+.catalog-tools label {flex:1;min-width:0;position:relative}
+.catalog-tools .icon {position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--soft)}
+#catalogSearch {padding-left:39px}
+#catalogFilter {width:auto;max-width:100%}
+#catalogNotice {margin:14px 0;color:var(--soft);font-size:14px}
+#catalogItems {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px}
+.context:not(:has(> :not([hidden]))) {display:none}
+.catalog-card {display:flex;flex-flow:column nowrap;justify-content:start;align-items:stretch;min-width:0;gap:10px;padding:17px 18px;overflow-wrap:anywhere}
+.catalog-identity {display:flex;align-items:baseline;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.catalog-card .catalog-identity strong {color:var(--bright);font-size:17px;letter-spacing:-.02em}
+.catalog-card .catalog-identity strong:before {display:none}
+.catalog-card button.catalog-profile {padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;text-align:left;overflow-wrap:anywhere;max-width:100%}
+.catalog-profile:hover {text-decoration:underline;text-underline-offset:3px}
+.catalog-card:is([data-state=working],[data-state=done],[data-state=blocked]) .local-state {color:var(--tone)}
+.catalog-error,.catalog-card:is([data-state=unavailable],[data-state=failed]) .local-state {color:var(--danger)}
+.catalog-card .catalog-meta small {margin-top:-7px}
+.catalog-sources {display:flex;gap:6px;flex-wrap:wrap}
+.catalog-sources span {padding:2px 7px;font-size:12px;border-radius:5px;color:var(--text);background:var(--selected)}
+.catalog-sources .observer {background:none;border:1px solid var(--rule);padding:1px 6px;color:var(--soft)}
+.catalog-result {border-top:1px solid var(--rule);padding-top:7px}
+.catalog-result p {font-size:14px;white-space:pre-wrap;max-height:8.5em;overflow:auto;margin-top:3px;padding:0}
+.catalog-card .local-actions {gap:6px;margin-top:auto;padding-top:5px}
+.catalog-card .local-actions button {font-size:13px;padding:7px 10px}
+.catalog-card .local-actions .catalog-link {background:none;border-color:transparent;color:var(--soft)}
+.catalog-card .catalog-link:hover:not(:disabled) {background:var(--selected);color:var(--bright)}
+.catalog-card .catalog-link:first-of-type,.catalog-card [data-action]+.catalog-link {margin-left:auto}
+.catalog-card .catalog-health {font-size:13px;color:var(--text)}
+.catalog-health summary {cursor:pointer;display:flex;gap:7px;flex-wrap:wrap}
+.catalog-health summary strong {display:none}
+.catalog-health summary time {margin-left:auto}
+.catalog-health .watch-state {color:var(--amber)}
+.catalog-health[data-level=ok] .watch-state {color:var(--green)}
+.catalog-health .watch-state:before {content:"▸ ";color:var(--soft)}
+.catalog-health[open] .watch-state:before {content:"▾ "}
+.catalog-health .watch-summary {order:1;flex-basis:100%}
+.catalog-health .watch-info {padding-top:5px}
+.catalog-health dl div {display:flex;justify-content:space-between;gap:12px}
+.catalog-health dt {color:var(--soft)}
+.catalog-history {display:grid;gap:14px;font-size:14px}
+.catalog-history > div {border-top:1px solid var(--rule);padding-top:12px}
+.catalog-history p {margin-top:5px}
+.catalog-history button {margin-top:8px}
+@media (max-width:560px) {
+  .catalog-tools {flex-direction:column;align-items:stretch;gap:8px}
+  .catalog-card {padding:14px}
+  .catalog-card .local-actions button {padding:6px 8px}
+  #team:has(#catalog:not([hidden])) .team-head {flex-wrap:wrap;row-gap:7px}
+}
