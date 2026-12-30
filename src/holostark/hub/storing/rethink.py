@@ -47,6 +47,9 @@ def snapshot(run: str, runs: list[str], documents: list[dict]) -> dict:
         if doc.get("scheduled"):
             current.update(scheduled=True, next_steps=doc.get("next_steps", []))
         card = {**identity, **current, "id": doc["event_id"]}
+        invocation = doc.get("invocation")
+        if invocation and invocation.get("mode") == "sdk":
+            card["sdk_execution"] = invocation["execution_id"]
         cards.append(card)
         events.append(card)
         events.extend({**item, **identity} for item in doc["history"])

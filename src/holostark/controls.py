@@ -448,7 +448,8 @@ def install_controls(app: FastAPI, token: str):
 
     @app.get("/api/workspace/controls")
     async def list_controls(request: Request):
-        return await require_console(request).list()
+        require_console(request)
+        return await app.state.catalog.controls()
 
     @app.post("/api/workspace/local-agents", status_code=201)
     async def create_local(body: NewLocalAgent, request: Request):

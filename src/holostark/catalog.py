@@ -9,7 +9,7 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .agents import IAgentRuntime
-from .board import AgentFrame, ExecutionHead
+from .board import AgentFrame, DetailedAgent, ExecutionHead, ScreenAgent
 from .errors import ProviderError
 from .hub.monitoring import MonitorReport
 
@@ -95,6 +95,21 @@ class AgentCatalog:
             # A disconnected workspace must not disable independent local controls.
             return None
 
+    async def controls(self) -> list[dict]:
+        """Supply attached SDK reports without polling workspace or health on every control refresh."""
+        controls = await self.runtime.list()
+        local = self.sources.get("local")
+        if local is None or len(self.sources) == 1:
+            # A standalone SDK board already sends these cards in its normal screen feed.
+            return controls
+        frame = await self._optional(local.screen())
+        if frame is not None:
+            targets = {(row["run"], row["agent"]): row for row in controls if row["type"] == "local"}
+            for card in frame.cards:
+                if row := targets.get((card.run, card.agent)):
+                    self._observe(row, "local", card)
+        return controls
+
     async def list(self, run: str | None = None) -> dict:
         # Discovery can attach new SDK bindings. Snapshot them before reading their history.
         controls = await self.runtime.list()
@@ -120,13 +135,7 @@ class AgentCatalog:
                     continue
                 row = self._entry(rows, name, card.run, card.agent)
                 row["callsign"] = card.callsign
-                # LocalBoard synthesizes a queued card before the first SDK pass.
-                if name == "local" and card.state == "queued":
-                    continue
-                report = {"title": card.title, "ts": card.ts, "state": card.state}
-                if note := getattr(card, "note", ""):
-                    report["note"] = note
-                self._latest(row, report)
+                self._observe(row, name, card)
             for job in frame.activity:
                 if run and job.run != run:
                     continue
@@ -163,11 +172,30 @@ class AgentCatalog:
             row["sources"].append(source)
         return row
 
+    @classmethod
+    def _observe(cls, row: dict, source: str, card: ScreenAgent):
+        # LocalBoard synthesizes a queued card before the first SDK pass.
+        if source == "local" and card.state == "queued":
+            return
+        report = {"title": card.title, "ts": card.ts, "state": card.state}
+        if isinstance(card, DetailedAgent):
+            if card.note:
+                report["note"] = card.note
+            if card.sdk_execution:
+                report["sdk_execution"] = card.sdk_execution
+        cls._latest(row, report)
+
     @staticmethod
     def _latest(row, report):
         current = row.get("report")
-        if current and current["ts"] >= report["ts"]:
-            return
+        if current:
+            # The hub timestamps SDK updates on receipt. A delayed progress event
+            # from the same pass cannot supersede a local result or a released lock.
+            execution = current.get("sdk_execution")
+            if execution and report["state"] == "working" and report.get("sdk_execution") == execution:
+                return
+            if current["ts"] >= report["ts"]:
+                return
         row["report"] = report
         if row["type"] == "observer":
             row["state"] = report["state"]

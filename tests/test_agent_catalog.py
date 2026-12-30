@@ -152,6 +152,15 @@ def test_disconnected_workspace_keeps_local_reports_available(tmp_path):
         assert item["actions"] == ["start", "pause"]
         assert client.get("/api/board", headers=headers).status_code == 503
 
+        def unexpected_request(request):
+            pytest.fail(f"Overview polled the disconnected source: {request.url.path}")
+
+        client.app.state.board._transport = httpx.MockTransport(unexpected_request)
+        assert client.get(CONTROLS).status_code == 403
+        (control,) = client.get(CONTROLS, headers=headers).json()
+        assert control["report"] == item["report"]
+        assert control["actions"] == item["actions"]
+
 
 def test_catalog_is_off_without_a_board():
     with console(settings(None)) as (client, headers):
@@ -201,7 +210,7 @@ def test_rethink_directory_merges_card_and_parallel_executions_by_channel(tmp_pa
                     body = dict(event, execution=execution, kind="status", seq=0, text="Last public step")
                     assert client.post(path + "/activity", json=body, headers=headers).is_success
                 wait_for(client, CATALOG, headers, lambda d: len(d["items"]) == 1)
-            create(tmp_path / "agents", "poll", channel, "News", "basic")
+            spec = create(tmp_path / "agents", "poll", channel, "News", "basic")
             with console(config) as (client, headers):
                 batch = wait_for(client, CATALOG, headers, lambda d: not d["unavailable"])
                 (row,) = batch["items"]
@@ -209,9 +218,15 @@ def test_rethink_directory_merges_card_and_parallel_executions_by_channel(tmp_pa
                 assert set(row["sources"]) == {"local", "rethinkdb"}
                 assert {job["execution"] for job in row["executions"]} == {"one", "two"}
                 assert row["actions"] == ["start", "pause"]
+                assert "report" not in client.get(CONTROLS, headers=headers).json()[0]
                 assert client.post(CONTROLS + "/poll", headers=headers, json={"action": "pause"}).is_success
                 assert client.get(CATALOG, headers=headers).json()["items"][0]["actions"] == ["resume"]
                 assert not list((tmp_path / "agents").glob("*/.history.json"))
+                spec.resume()
+                load_agent(spec).run()
+                (control,) = client.get(CONTROLS, headers=headers).json()
+                assert control["report"]["note"] == "Hello from poll"
+                assert control["report"] == client.get(CATALOG, headers=headers).json()["items"][0]["report"]
                 assert (
                     client.post(
                         path + "/local-agents",

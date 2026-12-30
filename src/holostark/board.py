@@ -105,6 +105,7 @@ class ScreenAgent(Agent):
 
 class DetailedAgent(ScreenAgent):
     note: str | None = None
+    sdk_execution: str | None = None
 
 
 class ExecutionHead(Entry):

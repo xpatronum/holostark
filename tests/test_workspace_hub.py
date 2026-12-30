@@ -140,6 +140,55 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
         assert all("local" in r["sources"] for r in published)
 
 
+def test_interrupted_sdk_pass_beats_its_delayed_workspace_echo_only(hub, tmp_path):
+    from unittest.mock import patch
+
+    from fastapi.testclient import TestClient
+
+    from src.holostark.app import create_app
+    from src.holostark.config import ConsoleConfig
+    from src.holostark.sdk import load_agent
+    from src.holostark.sdk.catalog import create
+
+    client, socket = hub
+    spec = create(tmp_path, "poll", "channel", "Poll", "basic")
+    outbox = []
+
+    def interrupt(event):
+        outbox.append(event)
+        raise ConnectionError
+
+    worker = load_agent(spec, interrupt)
+    with patch("src.holostark.sdk.runtime.time") as clock, pytest.raises(ConnectionError):
+        clock.time_ns.return_value = 1_000_000
+        worker.run()
+    with pytest.raises(ValueError, match="no longer owns"):
+        worker.progress("Too late")
+    # The hub receives the queued start after the SDK already released the lock.
+    start, = outbox
+    assert client.post("/api/status", json=start).json()["updated"]
+    config = ConsoleConfig.model_validate({
+        "board": {"type": "workspace", "interactive": True, "socket": str(socket),
+                  "agent_directory": str(tmp_path)},
+        "microphone": {"enabled": False},
+    })
+    with TestClient(create_app(native=False, console_config=config), base_url="http://127.0.0.1:8097") as console:
+        headers = {"x-voice-token": re.search('name="voice-token" content="([^"]+)', console.get("/").text)[1]}
+        catalog = "/api/workspace/catalog"
+        row, = console.get(catalog + "?run=channel", headers=headers).json()["items"]
+        run, = console.get(catalog + "/history?run=channel&agent=poll", headers=headers).json()["items"]
+        assert set(run["sources"]) == {"workspace", "local"}
+        assert row["report"]["state"] == run["state"] == "stopped"
+        assert row["report"]["note"] == run["note"] == "Run ended without a final report"
+
+        other = dict(start, delivery_id=uuid4().hex, note="Restarted elsewhere")
+        assert client.post("/api/status", json=other).json()["updated"]
+        console.app.state.board.invalidate()
+        row, = console.get(catalog + "?run=channel", headers=headers).json()["items"]
+        assert row["report"]["state"] == "working"
+        assert row["report"]["note"] == "Restarted elsewhere"
+
+
 def test_native_hub(hub):
     client, _ = hub
     identity = {"run": "demo", "agent": "research"}

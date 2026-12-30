@@ -19,16 +19,17 @@ def _card(spec: AgentSpec, events: list[dict]) -> dict:
         "role": "Python",
     }
     try:
-        state = spec.status()
-        history, _ = spec.journal()
+        history, runs = spec.journal()
         if not history:
             timestamp = (spec.directory / "agent.json").stat().st_mtime_ns // 1_000_000
             result = {"state": "queued", "ts": timestamp, "note": "Ready for the first run"}
         else:
             result = history[0]
-            if result["state"] == "working" and state not in (AgentState.RUNNING, AgentState.STOPPING):
+            if result["state"] == "working" and spec.status() not in (AgentState.RUNNING, AgentState.STOPPING):
                 result.update(state="stopped", note="Run ended without a final report")
             events.extend(base | entry for entry in history)
+            if runs:
+                result = dict(result, sdk_execution=runs[0]["execution"])
     except (OSError, ValueError):
         result = {"state": "blocked", "ts": 0, "note": "Check the agent's local files"}
     return base | result
@@ -58,8 +59,8 @@ class LocalBoard:
             return []
 
         def load():
-            state = spec.status()
             _, rows = spec.journal()
+            state = spec.status()
             for index, row in enumerate(rows):
                 if row["state"] == "working" and (index or state not in (AgentState.RUNNING, AgentState.STOPPING)):
                     row.update(state="stopped", note="Run ended without a final report")

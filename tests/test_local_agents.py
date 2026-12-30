@@ -6,6 +6,8 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -185,6 +187,56 @@ def test_untrusted_files_and_changed_binding_are_rejected(tmp_path, commands, mo
     (spec.directory / "agent.json").write_text('{"run": "demo", "title": "hi", "command": ["whoami"]}')
     with pytest.raises(ValueError):
         AgentSpec.load(root, "check")
+
+
+def test_progress_outside_a_pass_cannot_replace_or_republish_its_result(tmp_path):
+    spec = create(tmp_path, "one", "run", "Check", "basic")
+    events = []
+    worker = load_agent(spec, events.append)
+    assert worker.run() == RunResult.OK
+    before = spec.journal()
+    published = list(events)
+    for sender in (worker, load_agent(spec, events.append)):
+        with pytest.raises(ValueError, match="no longer owns"):
+            sender.progress("Late result")
+    assert spec.journal() == before
+    assert events == published
+    assert events[-1]["state"] == "done"
+
+
+def test_in_flight_progress_cannot_overtake_the_final_report(tmp_path, monkeypatch):
+    from src.holostark.sdk import runtime
+
+    writing, finished = Event(), Event()
+    save = runtime.write_json
+    states = []
+
+    def delayed_write(path, data):
+        if data["events"][0]["note"] == "Partial":
+            writing.set()
+            finished.wait(timeout=0.2)
+        save(path, data)
+
+    def publish(event):
+        states.append(event["state"])
+        if event["state"] == "done":
+            finished.set()
+
+    class Concurrent(LocalAgent):
+        def check(self):
+            self.pending = pool.submit(self.progress, "Partial")
+            assert writing.wait(timeout=3)
+            return "Complete"
+
+    monkeypatch.setattr(runtime, "write_json", delayed_write)
+    spec = create(tmp_path, "poll", "run", "Poll", "basic")
+    worker = Concurrent(spec, publish)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert worker.run() == RunResult.OK
+        worker.pending.result()
+    assert states == ["working", "working", "done"]
+    events, runs = spec.journal()
+    assert events[0]["state"] == runs[0]["state"] == "done"
 
 
 def test_failed_pass_does_not_publish_exception_data_and_history_is_bounded(tmp_path):
