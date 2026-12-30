@@ -110,6 +110,8 @@ The catalog joins reports, health checks, recorded executions and controls by ch
 
 The status beside the name describes the control when present. The last report below it can still say **Done** while the schedule is **Paused**. If a source disconnects, a notice identifies it and other available controls stay usable. The private inbox loads only in its channel.
 
+**Overview** and **All agents** can show local SDK results even when the workspace is offline or the agent has never published a report. Hover over the project and channel to see the channel and agent IDs. If a check exits without a final report, the local catalog marks it **Stopped**. A delayed progress update for that execution cannot reopen it.
+
 **History** shows up to 50 recent executions per agent. The SDK keeps the last 16 runs and 16 events locally. An SDK check keeps its execution ID when published to the workspace, so a replay or a second source does not add another run. Older event-only histories remain readable as reports. **Calls** opens a recorded execution tree when a producer sends [activity and trace events](agent-tracing.md#connect-a-source).
 
 ### Integrating a source

@@ -61,9 +61,9 @@ export class AgentControls {
     this.run = run;
     this.tab = tab;
     this.reports.clear();
-    for (const {run,agent,ts,state,note} of cards) {
-      if (note && Number.isFinite(ts) && Number.isFinite(new Date(ts).getTime())) {
-        this.reports.set(JSON.stringify([run,agent]),{ts,state,note});
+    for (const {run,agent,ts,state,note,title,sdk_execution} of cards) {
+      if ((note || title) && Number.isFinite(ts) && Number.isFinite(new Date(ts).getTime())) {
+        this.reports.set(JSON.stringify([run,agent]),{ts,state,note,title,sdk_execution});
       }
     }
     // route() can select a destination before the board becomes visible again.
@@ -134,9 +134,6 @@ export class AgentControls {
   details(node,agent) {
     this.detail = {node,agent};
     this.render();
-    if (!node.childElementCount) node.append(el("small",() => t(
-      "Только отчёты · управление агентом не подключено",
-      "Reports only · agent controls unavailable")));
   }
 
   render() {
@@ -167,19 +164,35 @@ export class AgentControls {
     if (this.detail?.node.isConnected) {
       const {node,agent} = this.detail;
       const selected = this.items.filter(item=>item.id && item.run===agent.run && item.agent===agent.agent);
-      if (selected.length) this.fill(node,selected);
+      this.fill(node,selected);
     }
   }
 
-  fill(list,rows) {
-    const reports = rows.map(item=>["local","monitor"].includes(item.type) && this.reports.get(JSON.stringify([item.run,item.agent])));
-    const signature = JSON.stringify([language(),this.run,rows,reports,this.online,[...this.busy],[...this.errors]]);
-    if (list.dataset.current === signature) return;
-    list.dataset.current = signature;
-    list.replaceChildren(...rows.map((item,index)=>this.row(item,reports[index])));
+  report(item) {
+    const card = this.reports.get(JSON.stringify([item.run,item.agent]));
+    if (item.type==="monitor") return card?.note ? card : null;
+    if (item.type!=="local") return null;
+    const local = item.report;
+    if (!local || !card) return local || card;
+    // The hub may receive progress for this SDK pass after the local worker has stopped.
+    if (local.sdk_execution && card.sdk_execution===local.sdk_execution && card.state==="working") return local;
+    return card.ts>local.ts ? card : local;
   }
 
-  row(item,report) {
+  fill(list,rows) {
+    const paths = this.catalog?.paths;
+    const display = rows.map(item=>({...item,report:this.report(item),path:paths?.get(item.run)}));
+    const signature = JSON.stringify([language(),this.run,display,this.online,[...this.busy],[...this.errors]]);
+    if (list.dataset.current === signature) return;
+    list.dataset.current = signature;
+    list.replaceChildren(...display.map(item=>this.row(item)));
+    if (!rows.length) list.append(el("small",() => t(
+      "Только отчёты · управление агентом не подключено",
+      "Reports only · agent controls unavailable")));
+  }
+
+  row(item) {
+    const {report} = item;
     const state = this.online ? item.state : "unavailable";
     if (item.type === "local") return this.localRow(item,state,report);
     const monitor = item.type==="monitor";
@@ -259,21 +272,26 @@ export class AgentControls {
     section.dataset.local = "";
     section.dataset.state = state;
     const info = el("div","","local-identity");
-    info.append(el("strong",item.name),el("small",item.run+" / "+item.agent));
+    const location = el("small",(item.path || item.run)+" / "+item.agent);
+    location.title = item.run+" / "+item.agent;
+    info.append(el("strong",item.name),location);
     const badge = el("span",state==="enabled"?t("Готов","Ready"):labels()[state],"local-state");
     const outcome = el("div","","local-result");
-    const error = this.errors.has(item.id) ? t("Изменение не подтверждено. Проверьте статус.",
-      "Change unconfirmed. Check the status.") : "";
-    const label = report?.state==="working" ? t("В работе","In progress") : t("Последний отчёт","Latest report");
-    if (report && report.state!=="queued") {
-      outcome.append(el("small",label+" · "+date.format(report.ts)));
+    const hasReport = report && report.state!=="queued";
+    if (hasReport) {
+      const label = report.state==="working" ? t("В работе","In progress") : t("Последний отчёт","Latest report");
+      outcome.append(el("small",label+" · "+date.format(report.ts)),el("p",report.note || report.title));
     }
-    const hint = item.failed && report?.state!=="blocked" ?
-      t("Не удалось запустить агента. Проверьте agent.py.","Could not start the agent. Check agent.py.") :
-      report?.note && report.state!=="queued" ? report.note :
-      t("Нажмите «Запустить» для первой проверки.","Select Run to start the first check.");
-    outcome.append(el("p",error || hint));
-    if (error || item.failed || report?.state==="blocked") outcome.dataset.error = "";
+    if (this.errors.has(item.id)) {
+      outcome.append(el("p",t("Изменение не подтверждено. Проверьте статус.","Change unconfirmed. Check the status.")));
+    } else if (item.failed && report?.state!=="blocked" && report?.state!=="stopped") {
+      outcome.append(el("p",hasReport ? t("Проверьте состояние агента","Check the agent status") :
+        t("Не удалось запустить агента. Проверьте agent.py.","Could not start the agent. Check agent.py.")));
+    } else if (!hasReport) {
+      outcome.append(el("p",state==="enabled" ? t("Нажмите «Запустить» для проверки.","Select Run to start a check.") :
+        t("Нет отчёта","No report yet")));
+    }
+    if (this.errors.has(item.id) || item.failed || report?.state==="blocked") outcome.dataset.error = "";
     section.append(info,badge,outcome);
     const actions = el("div","","local-actions");
     this.commands(actions,item);

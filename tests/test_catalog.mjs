@@ -10,6 +10,7 @@ class Node {
   setAttribute(key,value) { this[key]=value; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children=nodes; }
+  replaceChild(node,old) { this.children[this.children.indexOf(old)]=node; }
   get firstElementChild() { return this.children[0]; }
   get lastElementChild() { return this.children.at(-1); }
   get text() { return [this.textContent,...this.children.map(n=>n.text)].join(' '); }
@@ -113,6 +114,8 @@ test('the run list targets the exact pair and opens calls for recorded execution
   board.modal=()=>fields;
   await catalog.history(first);
   assert.equal(calls.at(-1),'/catalog/history?run=team&agent=worker');
+  assert.match(fields.text,/Alpha \/ General \/ worker/);
+  assert.equal(fields.firstElementChild.title,'team / worker');
   assert.match(fields.text,/Indexed/);
   assert.match(fields.text,/Published/);
   const trace=fields.all.filter(b=>b.className==='trace-link');
@@ -158,6 +161,87 @@ test('returning from the assistant clears control rows before opening the catalo
   assert.match($('catalogItems').text,/Delivered/);
 });
 
+
+test('overview uses the local SDK result without masking a newer independent report',async t=>{
+  const sdk={...first,report:{...first.report,sdk_execution:'a'.repeat(32)}};
+  const {$,control,board}=await setup(t,path=>path==='/controls'?[sdk]:{items:[sdk],unavailable:[]});
+  setLanguage('en',false);
+  control.select('','board');
+  await new Promise(resolve=>setImmediate(resolve));
+  const list=$('agentControls');
+  assert.match(list.text,/Alpha \/ General \/ worker/);
+  assert.equal(list.firstElementChild.firstElementChild.lastElementChild.title,'team / worker');
+  board.channels[0].project.title='Renamed';
+  control.render();
+  assert.match(list.text,/Renamed \/ General \/ worker/);
+  board.channels=[];
+  control.render();
+  assert.match(list.text,/team \/ worker/);
+  assert.match(list.text,/Delivered/);
+  assert.doesNotMatch(list.text,/first check/);
+  const card={run:'team',agent:'worker',state:'working',ts:3100,note:'Old progress'};
+  control.select('','board',[{...card,sdk_execution:sdk.report.sdk_execution}]);
+  assert.match(list.text,/Delivered/);
+  control.select('','board',[{...card,run:'archive'},{...card,ts:1999}]);
+  assert.match(list.text,/Delivered/);
+  control.select('','board',[{...card,sdk_execution:'b'.repeat(32),note:'New pass'}]);
+  assert.match(list.text,/New pass/);
+  control.items=[{...sdk,failed:true,report:{...sdk.report,state:'stopped',note:'Interrupted'}}];
+  control.select('','board');
+  assert.match(list.text,/Interrupted/);
+  assert.doesNotMatch(list.text,/Could not start/);
+});
+
+test('an open profile loses its commands when the runtime releases the worker',async t=>{
+  const delegate={...first,type:'delegate',state:'done',actions:['start','send'],provider:'demo'};
+  const observer={...second,run:delegate.run};
+  let item=delegate;
+  const {control}=await setup(t,()=>({items:[item],unavailable:[]}));
+  setLanguage('en',false);
+  control.followup=()=>{};
+  const profile=new Node();
+  profile.isConnected=true;
+  const actions=()=>profile.all.map(n=>n.dataset.action).filter(Boolean);
+  control.details(profile,delegate);
+  assert.deepEqual(actions(),['start','send']);
+  item=observer;
+  await control.refresh();
+  assert.deepEqual(actions(),[]);
+  assert.match(profile.text,/Reports only/);
+  item=delegate;
+  await control.refresh();
+  assert.deepEqual(actions(),['start','send']);
+  assert.doesNotMatch(profile.text,/Reports only/);
+});
+
+test('a failed refresh marks the last monitor sample as stale until recovery',async t=>{
+  const health={name:'Monitor',run:'team',agent:'worker',checked_ms:2000,
+    observation:{observed_ms:2000,summary:'All good',metrics:[],findings:[]}};
+  let online=true;
+  const {$,control}=await setup(t,()=>{
+    if(!online)throw new Error('Offline');
+    return {items:[{...first,health}],unavailable:[]};
+  });
+  const level=()=>$('catalogItems').all.find(n=>n.dataset.level).dataset.level;
+  assert.equal(level(),'ok');
+  online=false;
+  await control.refresh();
+  assert.equal(level(),'stale');
+  online=true;
+  await control.refresh();
+  assert.equal(level(),'ok');
+});
+
+test('a changed report leaves neighboring buttons mounted',async t=>{
+  const {$,control}=await setup(t,()=>({items:[first,second],unavailable:[]}));
+  const list=$('catalogItems');
+  const original=list.firstElementChild;
+  list.replaceChildren=()=>assert.fail('Unchanged controls lost keyboard focus');
+  control.items=[first,{...second,report:{...second.report,title:'New result'}}];
+  control.render();
+  assert.equal(list.firstElementChild,original);
+  assert.match(list.text,/New result/);
+});
 
 test('a configured process is visible with zero SDK folders and filters do not trigger onboarding',async t=>{
   const process={...first,type:'process',state:'running',sources:['process'],actions:['stop']};

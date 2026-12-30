@@ -47,6 +47,10 @@ export class AgentCatalogView {
     this.update();
   }
 
+  get paths() {
+    return new Map(this.board.channels.map(row=>[row.run,channelPath(row)]));
+  }
+
   update() {
     if (!this.controls) return;
     const {board,controls,rows} = this;
@@ -55,9 +59,10 @@ export class AgentCatalogView {
     const empty = !!board.localAgents && controls.loaded && controls.online && !rows.length && !controls.run;
     $("firstAgent").hidden = !empty;
     $("team").hidden = empty;
-    const channels = new Map(board.channels.map(row=>[row.run,channelPath(row)]));
+    const channels = this.paths;
     const profiles = new Set(board.data.cards.filter(row=>row.callsign).map(row=>JSON.stringify([row.run,row.agent])));
     const cards = new Map();
+    const list = $("catalogItems");
     let managed = 0;
     for (const item of rows) {
       const mode = item.id ? "managed" : "observer";
@@ -72,6 +77,7 @@ export class AgentCatalogView {
       const old = this.cards.get(key);
       // Leave focused buttons and expanded observations alone on an unchanged poll.
       const card = old?.signature===signature ? old : this.card(item,path,sources,profiles.has(key),old);
+      if (old && old.node!==card.node) list.replaceChild(card.node,old.node);
       cards.set(key,{...card,signature});
     }
     this.count = cards.size;
@@ -84,7 +90,6 @@ export class AgentCatalogView {
           el("small",t("Только наблюдение","Observe only")+" · "+(this.count-managed)));
       }
     }
-    const list = $("catalogItems");
     const nodes = [...cards.values()].map(({node})=>node);
     if (list.children.length!==nodes.length || nodes.some((node,i)=>list.children[i]!==node)) {
       list.replaceChildren(...nodes);
@@ -140,7 +145,8 @@ export class AgentCatalogView {
       health = el("details",null,"catalog-health");
       health.append(el("summary"),el("div",null,"watch-info"));
       health.open = old?.health?.open || false;
-      renderObservation(item.health,health);
+      const sample = !controls.online && item.health.observation ? {...item.health,error:"stale"} : item.health;
+      renderObservation(sample,health);
       node.append(health);
     }
     controls.settings(node,item);
@@ -167,7 +173,9 @@ export class AgentCatalogView {
     const fields = this.board.modal(() => t("Запуски · ","Runs · ")+name);
     const host = el("div",null,"catalog-history");
     host.append(el("small",() => t("Загружаю историю…","Loading history…")));
-    fields.append(el("small",run+" / "+agent),host);
+    const location = el("small",() => (this.paths.get(run) || run)+" / "+agent);
+    location.title = run+" / "+agent;
+    fields.append(location,host);
     this.request = new AbortController();
     const {signal} = this.request;
     try {
