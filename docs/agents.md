@@ -4,7 +4,7 @@
 
 ## Your first agent
 
-Run the commands from a HoloStark checkout on macOS or Linux with [uv](https://docs.astral.sh/uv/getting-started/installation/). The first run installs the Python dependencies. Both templates work offline after that. If you already built `queue` in the [README](../README.md#build-your-first-agent), skip to [API adapters](#connect-an-api).
+The [base installation](../README.md#choose-an-installation) includes the Python SDK, local board and workspace CLI. Use Linux, WSL or macOS for file locks and Unix sockets. Both templates work offline. In an activated environment, run `holostark-agent` directly. The commands below use [uv](https://docs.astral.sh/uv/getting-started/installation/) from a checkout. If you already built `queue` in the [README](../README.md#build-your-first-agent), skip to [API adapters](#connect-an-api).
 
 ```sh
 uv run --locked holostark-agent new queue
@@ -22,7 +22,7 @@ agents/queue/
 Replace `agents/queue/agent.py` with a check that counts pending jobs.
 
 ```python
-from src.holostark.sdk import LocalAgent
+from holostark.agents import LocalAgent
 
 
 class Agent(LocalAgent):
@@ -155,17 +155,17 @@ On macOS or Linux, install Docker Compose, uv and a signed-in Codex CLI. Run the
 
 ```sh
 docker compose -f docker-compose.rethinkdb.yaml up -d --wait
-uv run --extra board holostark-workspace
+uv run --locked holostark-workspace
 ```
 
 In a second terminal, check the socket and start the console.
 
 ```sh
 curl --unix-socket "$HOME/.local/share/holostark/board/api.sock" http://127.0.0.1/readyz
-uv run --extra board holostark run --no-mic --config configs/agents.example.yaml
+uv run --locked holostark run --no-mic --config configs/agents.example.yaml
 ```
 
-Remove `--no-mic` for voice. To preserve your existing configuration, copy the `board` and `delegation` sections from [the example](../configs/agents.example.yaml) into `configs/console.local.yaml` and restart the console normally. Keep your existing speech, wake word and monitor settings. Web search is enabled explicitly in the example and can be disabled independently for each Codex harness. Provider requests can consume subscription or API limits.
+To use voice input, run `uv run --locked --extra stt holostark run --config configs/agents.example.yaml`. To preserve your existing configuration, copy the `board` and `delegation` sections from [the example](../configs/agents.example.yaml) into `configs/console.local.yaml` and restart the console normally. Keep your existing speech, wake word and monitor settings. Web search is enabled explicitly in the example and can be disabled independently for each Codex harness. Provider requests can consume subscription or API limits.
 
 ## Assign work
 
@@ -185,9 +185,9 @@ The [runtime](../src/holostark/agents.py) separates execution (`IAgentRuntime`) 
 3. For manual controls, configure a [process or monitor](workspace.md#manual-agent-controls) with the matching IDs. Keep executables and personal settings outside the public repository. Private monitor endpoints and callsign overrides can be supplied by a trusted module implementing [IWorkspaceExtension](../src/holostark/hub/extension.py) through `HOLOSTARK_HUB_EXTENSION` on the workspace process. This module runs as the workspace owner.
 
 ```sh
-uv run --extra board holostark-agent update analyst working 'Reading sources' --title 'Compare tools' --run demo
-uv run --extra board holostark-agent messages --agent analyst --run demo
-uv run --extra board holostark-agent update analyst done 'Comparison complete' --run demo
+uv run --locked holostark-agent update analyst working 'Reading sources' --title 'Compare tools' --run demo
+uv run --locked holostark-agent messages --agent analyst --run demo
+uv run --locked holostark-agent update analyst done 'Comparison complete' --run demo
 ```
 
 The client posts to `/api/status`. The workspace updates the card and retains up to 250 events per card. RethinkDB changefeeds notify the workspace. The browser reads the board through the local console. Agents need no database credentials. For an assigned queue task, claim it before work and finish or release it separately. Use `holostark-agent --help` for task, discussion and report commands.
@@ -290,7 +290,7 @@ When reusing an existing HoloStar workspace, back up the data and stop the old w
 To test delivery and lifecycle in a disposable database, run the following against a local test instance. The optional `HOLOSTARK_TEST_CODEX=yes` also sends a sample arithmetic request through the signed-in Codex provider.
 
 ```sh
-HOLOSTARK_TEST_DB_PORT=28015 uv run --extra board --group dev python -m pytest -q tests/test_workspace_hub.py tests/test_delegation.py
+HOLOSTARK_TEST_DB_PORT=28015 uv run --locked --group dev python -m pytest -q tests/test_workspace_hub.py tests/test_delegation.py
 ```
 
 ## Paged discovery and review queues
