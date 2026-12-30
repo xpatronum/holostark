@@ -1,10 +1,10 @@
 # HoloStark tracing for Python
 
-Use the native RethinkDB workspace to follow one execution, see its children, and inspect calls. This Python 3.11+ client posts to the local console. It needs no database credentials and creates no projects or channels.
+Follow an execution, see its children and inspect calls in **Screen → Projects → All agents → Calls**. This Python 3.11+ client posts to the local console. It needs no database credentials and creates no projects or channels.
 
 ## Report from a Python agent
 
-From this directory, install the package with `python -m pip install .`. Start the console with its [native workspace](../../docs/workspace.md#local-rethinkdb) enabled. Set `run` to an existing channel ID. The default console port is 8097.
+From this directory, install the package with `python -m pip install .`. Start the console with the [interactive workspace service](../../docs/agents.md#start-a-workspace) or the [direct RethinkDB adapter](../../docs/workspace.md#local-rethinkdb). Set `run` to an existing channel ID. The default console port is 8097. The client supplies the console token and the matching loopback origin. The local-only SDK dashboard has no trace storage.
 
 ```python
 import asyncio
