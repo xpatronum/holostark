@@ -331,3 +331,114 @@ def test_decimal_point_across_deltas():
     assert not list(p.push("Версия 3."))
     assert list(p.push("14 вышла.")) == ["Версия 3.14 вышла."]
     assert list(p.push("Итог 4.", final=True)) == ["Итог 4."]
+
+
+@pytest.mark.parametrize("outcome", ["before_tool", "after_tool", "timer", "fast_answer", "timeout",
+                                    "interrupted", "error", "unmarked", "too_long", "invalid"])
+def test_parallel_model_lifecycle(outcome):
+    from src.holostark.cues import ParallelVoiceCues
+
+    async def check():
+        started, closed, tool, release = (asyncio.Event() for _ in range(4))
+        out, voice = Output(), CueVoice()
+
+        class Model:
+            async def stream(self, messages):
+                assert [m["role"] for m in messages] == ["system", "user"]
+                assert "Пошути." in messages[0]["content"] and messages[1]["content"] == "Сводка."
+                started.set()
+                try:
+                    if outcome == "after_tool":
+                        await tool.wait()
+                    if outcome in ("fast_answer", "timeout", "interrupted"):
+                        await asyncio.Event().wait()
+                    if outcome == "error":
+                        raise OSError("private")
+                    if outcome == "unmarked":
+                        yield "Ответ без метки."
+                        return
+                    yield "VOI"
+                    yield "CE: "
+                    if outcome == "too_long":
+                        yield "а" * 73
+                        await asyncio.Event().wait()
+                    yield "https://example.org" if outcome == "invalid" else "Перепись задач."
+                finally:
+                    closed.set()
+
+        class Agent(IAgentHarness):
+            supports_voice_cues = True
+
+            async def stream(self, request):
+                assert request.cue_prompt is None
+                yield VoiceCue("Лишняя реплика.")
+                if outcome == "before_tool":
+                    await closed.wait()
+                if outcome != "timer":
+                    yield ToolStarted("web")
+                    tool.set()
+                await release.wait()
+                yield TextDelta("Готово.")
+                yield TurnCompleted()
+
+        settings = SpeechSettings(model_cues={"joke": 1}, cue_prompts={"joke": "Пошути."},
+                                  waiting_delay=.01 if outcome == "timer" else 60)
+        source = ParallelVoiceCues(Model(), "Задание.", .05 if outcome == "timeout" else 10)
+        chat = Conversation(out, Agent(), voice, lambda _: None, speech_settings=settings, cue_provider=source)
+        await chat.ask("Сводка.")
+        await asyncio.wait_for(started.wait(), 1)
+        if outcome == "interrupted":
+            await asyncio.wait_for(chat.cancel(), 1)
+            assert closed.is_set() and not voice.phrases and not chat.history
+        else:
+            audible = outcome in ("before_tool", "after_tool", "timer")
+            if audible:
+                await asyncio.wait_for(voice.playing.wait(), 1)
+            elif outcome != "fast_answer":
+                await asyncio.wait_for(closed.wait(), 1)
+            release.set()
+            await asyncio.wait_for(chat.task, 1)
+            assert closed.is_set() and out.events[-1] == "done"
+            assert voice.phrases == (["Перепись задач.", "Готово."] if audible else ["Готово."])
+            assert [m["content"] for m in chat.history] == ["Сводка.", "Готово."]
+        await chat.close()
+
+    asyncio.run(check())
+
+
+def test_disabled_mode_suppresses_generated_and_explicit_progress_but_keeps_wake_reply():
+    async def check():
+        voice, lookup = CueVoice(), ContextualLookup()
+        settings = SpeechSettings(cue_provider={"mode": "disabled"}, board_reply="Доска.", model_cues={"joke": 1})
+        chat = Conversation(Output(), lookup, voice, lambda _: None, speech_settings=settings)
+        await chat.ask("Джарвис", acknowledge=True)
+        await chat.task
+        await chat.ask("Проверь.")
+        await chat.task
+        assert [req.cue_prompt for req in lookup.requests] == [None]
+        assert voice.phrases == [settings.wake_reply, "Готово."]
+        await chat.close()
+
+    asyncio.run(check())
+
+
+def test_silent_draw_and_bare_wake_never_start_the_secondary_model():
+    from unittest.mock import Mock
+    from src.holostark.cues import ParallelVoiceCues
+
+    async def check():
+        model = Mock()
+        lookup, voice = ContextualLookup(), CueVoice()
+        settings = SpeechSettings(model_cues={"silence": 1})
+        chat = Conversation(Output(), lookup, voice, lambda _: None, speech_settings=settings,
+                            cue_provider=ParallelVoiceCues(model, "Style", 1))
+        await chat.ask("Джарвис", acknowledge=True)
+        await chat.task
+        await chat.ask("Проверь.")
+        await chat.task
+        assert voice.phrases == [settings.wake_reply, "Готово."]
+        assert [q.cue_prompt for q in lookup.requests] == [None]
+        model.stream.assert_not_called()
+        await chat.close()
+
+    asyncio.run(check())
