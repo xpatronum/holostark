@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {HoloStar} from '../src/holostark/ui/display.js';
+import {renderAnswer} from '../src/holostark/ui/answer.js';
 
 class Element {
   children=[];
@@ -29,7 +30,7 @@ function setup(){
   }
   Object.assign(globalThis,{
     document:{
-      createElement:()=>new Element(),
+      createElement:tag=>Object.assign(new Element(),{tag}),
       createTextNode:()=>({appendData(){}}),
       head:{append:script=>script.onload()}
     },
@@ -64,6 +65,37 @@ function chart(name,series=[{type:'bar',name:'A',x:[1,2,3],y:[2,null,6]}]){
   const layout={title:{text:name},annotations:[],xaxis:axis,yaxis:axis};
   return {view:'report',report:{kind:'python',source:'<source>',figure:{data:series,layout}}};
 }
+
+test('inline and expanded chart titles preserve the subtitle through Plotly redraws',()=>{
+  const {event,get,complete,observers}=setup();
+  const title=String.raw`Запросы \<br\>\<sup\>Время | Задержка\</sup\>`;
+  event('turn');
+  event('display',chart(title));
+  const [head,,,foot]=complete('Результат').children[0].children;
+  function check(node){
+    const [label,br,caption]=node.children;
+    assert.equal(label,'Запросы ');
+    assert.equal(br.tag,'br');
+    assert.equal(caption.tag,'small');
+    assert.deepEqual(caption.children,['Время | Задержка']);
+  }
+  check(head.children[0]);
+  observers[0].show(true);
+  check(head.children[0]);
+  foot.children[1].onclick();
+  check(get('pythonTitle'));
+});
+
+test('only plain formatting markers produce nodes and inline powers stay superscripts',()=>{
+  setup();
+  const node=new Element();
+  const literal='<img src=x><sup style="color:red">text</sup>';
+  renderAnswer(node,'x<sup>2</sup>&lt;br/&gt;`<br>` '+literal);
+  const tags=node.children.filter(x=>typeof x!=='string').map(x=>x.tag);
+  assert.deepEqual(tags,['sup','br']);
+  assert.deepEqual(node.children[1].children,['2']);
+  assert.equal(node.children.slice(3).join(''),'`<br>` '+literal);
+});
 
 test('a report stays in chat and the expanded view uses the selected turn',async()=>{
   const {get,event,complete,display,observers}=setup();

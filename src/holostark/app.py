@@ -36,6 +36,12 @@ from src.tts.mask import ISpeechProvider
 
 UI = PROJECT / "src/asr/live_ui"
 CONSOLE = PROJECT / "src/holostark/ui"
+BOARD_ASSETS = {
+    "workspace.js", "holostar.js", "holostar.css", "board-view.js", "board-tasks.js",
+    "activity.js", "activity.css", "executions.js", "orbit.js", "controls.js", "inbox.js",
+    "trace.js", "trace-log.js", "trace-timeline.js", "trace-data.js", "trace.css",
+    "archive.js", "analytics.js", "monitors.js",
+}
 OUTPUT = ROOT / "outputs/live_voice"
 LIMITS = {"enroll": 25, "listen": 120, "noise": 20}
 log = logging.getLogger("uvicorn.error")
@@ -92,7 +98,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             try:
                 from src.holostark.rethink import RethinkWorkspace
             except ModuleNotFoundError as exc:
-                if exc.name != "rethinkdb":
+                if exc.name not in {"rethinkdb", "filelock"}:
                     raise
                 raise RuntimeError("Install the board extra with uv run --extra board holostark run") from exc
             store = RethinkWorkspace(config.board)
@@ -219,9 +225,10 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         if name == "plotly.min.js" and app.state.plotly:
             from importlib.resources import files
             return FileResponse(files("plotly").joinpath("package_data", name), media_type="text/javascript")
-        if name in {"console.js", "console.css", "theme.css", "reactor.js", "prism.svg", "mark.svg", "capture.js",
-                    "display.js", "display.css", "workspace.js", "holostar.js", "holostar.css", "analytics.js",
-                    "monitors.js", "orbit.js", "controls.js", "inbox.js", "archive.js"}:
+        if name in BOARD_ASSETS or name in {
+            "console.js", "console.css", "theme.css", "reactor.js", "prism.svg", "mark.svg", "capture.js",
+            "display.js", "display.css", "answer.js", "i18n.js", "system-messages.js",
+        }:
             return FileResponse(CONSOLE / name)
         if name == "response.wav" and (OUTPUT / name).is_file():
             return FileResponse(OUTPUT / name, media_type="audio/wav")
@@ -266,6 +273,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             return Response(status_code=404)
         if request.headers.get("x-voice-token") != token:
             return Response(status_code=403)
+        if app.state.workspace is not None:
+            return BoardAnalytics.native_report(await app.state.workspace.page(), project)
         return BoardAnalytics.capture(await app.state.board.snapshot()).report(project)
 
     @app.post("/api/board/backlog")

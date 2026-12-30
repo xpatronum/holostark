@@ -42,7 +42,7 @@ body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-d
 #screenText ol,#screenAgents {margin:0;padding-left:1.4em}
 #screenAgents li {font-size:14px;color:var(--soft);padding:7px 0}
 #screenAgents strong {margin-right:10px;color:var(--bright)}
-#screenAgents time {font-size:12px}
+#screenAgents time {font-size:12px;margin-left:10px}
 #screenEmpty {margin:15vh auto;max-width:38ch;text-align:center;color:var(--soft)}
 #screenEmpty h3 {color:var(--bright);margin-bottom:10px}
 .insightHeading,.chartControls {justify-content:space-between;gap:10px;margin-bottom:12px}
@@ -104,7 +104,9 @@ body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-d
 .inline-heading,.inline-foot,.inline-switch {display:flex;align-items:center;gap:8px}
 .inline-heading,.inline-foot {justify-content:space-between;flex-wrap:wrap}
 .inline-heading {margin-bottom:5px}
-.inline-heading strong {flex:1 1 124px;color:var(--bright);font-size:15px}
+.inline-heading > strong {flex:1 1 auto;min-width:0;color:var(--bright);font-size:15px}
+.inline-heading > strong,#pythonTitle {text-wrap:balance}
+.answer-note {color:var(--soft);font-size:max(.86em,13px);font-weight:400;line-height:1.45}
 .inline-switch {gap:2px;background:var(--control);border-radius:8px;padding:3px}
 .inline-switch button {font-size:12px;padding:5px 10px;border-radius:6px}
 .inline-switch [aria-pressed=true] {background:var(--selected);color:var(--bright)}

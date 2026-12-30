@@ -28,7 +28,7 @@ holostark-workspace = "src.holostark.hub.__main__:run"
 holostark-agent = "src.holostark.hub.cli:main"
 
 [project.optional-dependencies]
-board = ["rethinkdb==2.4.10.post1"]
+board = ["rethinkdb==2.4.10.post1", "filelock>=4,<5"]
 lab = ["soundfile>=0.13,<1", "huggingface-hub==0.36.2"]
 evaluation = ["scipy>=1.15,<2", "faster-whisper==1.2.1", "ctranslate2==4.8.1", "av==18.0.0"]
 mic = ["torch==2.9.1", "torchaudio==2.9.1", "onnxruntime>=1.20,<2"]

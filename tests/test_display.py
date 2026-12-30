@@ -105,6 +105,8 @@ def test_console_and_voice_profile_share_navigation_and_theme(runtime, start, ac
             assert header.count('aria-current="page"') == 1
             assert f'id="{current}Nav" aria-current="page"' in header
             assert all(f'href="{url}"' in header for url in ("/#voice", "/#board", "/profile"))
+            for language in ("en", "ru"):
+                assert header.count(f'data-language="{language}"') == 1
             headers.append(header.replace(' aria-current="page"', ''))
             for name in ("clock", "linkState", "linkDot"):
                 assert page.count(f'id="{name}"') == 1
@@ -129,7 +131,7 @@ def test_screen_belongs_to_the_console(runtime):
         assert client.get("/board/", follow_redirects=False).headers["location"] == "/#board"
         assert client.get("/board/api/board").status_code == 404
         assert client.get("/assets/display.py").status_code == 404
-        for asset in ("display.js", "display.css", "console.js"):
+        for asset in ("display.js", "display.css", "console.js", "answer.js", "i18n.js", "system-messages.js"):
             response = client.get("/assets/" + asset)
             assert response.status_code == 200 and "/board/api/" not in response.text
 

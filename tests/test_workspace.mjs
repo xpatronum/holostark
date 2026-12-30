@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {setLanguage} from '../src/holostark/ui/i18n.js';
 import {Backlog} from '../src/holostark/ui/workspace.js';
 
 class Node {
@@ -154,6 +155,10 @@ test('pause and start follow the monitor even when its last task was blocked',as
                {run:'two',agent:'a',state:'done',ts:1100,note:'Other channel'}];
   control.select('one','board',cards);
   const button=()=>host.children[0].children.find(node=>node.dataset.action);
+  assert.equal(button().textContent,'Пауза');
+  setLanguage('en',false);
+  t.after(()=>setLanguage('ru',false));
+  control.select('one','board',cards);
   assert.equal(button().textContent,'Pause');
   assert.equal(host.children[0].children.at(-1).children[1].textContent,'Pending form');
   await Promise.all([button().onclick(),control.change(item,{action:'stop'})]);
@@ -164,6 +169,22 @@ test('pause and start follow the monitor even when its last task was blocked',as
   control.select('one','board',cards);
   assert.equal(button(),undefined);
   assert.equal(host.children[0].dataset.state,'stopping');
+});
+
+test('only the built-in SDK project label follows the interface language', async t=>{
+  const {ProjectBoard}=await import('../src/holostark/ui/holostar.js');
+  const board=Object.create(ProjectBoard.prototype);
+  board.data={projects:[{id:'local',title:'Local agents',chats:[{run:'demo',title:'My channel'}]}]};
+  board.updateProjects();
+  assert.equal(board.channels[0].project.title,'Local agents');
+  board.localAgents=true;
+  board.updateProjects();
+  assert.equal(board.channels[0].project.title,'Локальные агенты');
+  setLanguage('en',false);
+  t.after(()=>setLanguage('ru',false));
+  board.updateProjects();
+  assert.equal(board.channels[0].project.title,'Local agents');
+  assert.equal(board.channels[0].title,'My channel');
 });
 
 test('local controls keep running once distinct from resuming the schedule',async t=>{
@@ -186,6 +207,10 @@ test('local controls keep running once distinct from resuming the schedule',asyn
   const buttons=()=>host.children[0].children.at(-1).children.filter(b=>b.dataset.action);
   assert.equal(host.children[0].children[2].children.at(-1).textContent,'2 matches');
   assert.deepEqual(buttons().map(b=>b.dataset.action),['start','pause']);
+  assert.deepEqual(buttons().map(b=>b.textContent),['Запустить','Пауза']);
+  setLanguage('en',false);
+  t.after(()=>setLanguage('ru',false));
+  control.select('demo','agents',reports);
   assert.deepEqual(buttons().map(b=>b.textContent),['Run','Pause']);
   await buttons()[1].onclick();
   assert.deepEqual(buttons().map(b=>b.dataset.action),['resume']);

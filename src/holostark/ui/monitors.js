@@ -1,17 +1,14 @@
 // The panel reads only public, aggregate observations. Control and inbox permissions stay separate.
-const labels = {
-  ok:"Healthy", owner:"Needs input", warning:"Warning", error:"Error",
-  unavailable:"Unavailable", timeout:"Timed out", invalid:"Invalid data", stale:"Outdated"
-};
-const stamp = new Intl.DateTimeFormat("en-US",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
-const number = new Intl.NumberFormat("en-US",{maximumSignificantDigits:12});
+import {t} from "./i18n.js";
+import {date, el, formatter} from "./board-view.js";
 
-function node(tag,text,cls) {
-  const item = document.createElement(tag);
-  if (text != null) item.textContent = text;
-  if (cls) item.className = cls;
-  return item;
-}
+const labels = {
+  ok:() => t("В норме","Healthy"), owner:() => t("Нужен ответ","Needs input"),
+  warning:() => t("Есть замечания","Warning"), error:() => t("Ошибка","Error"),
+  unavailable:() => t("Нет связи","Unavailable"), timeout:() => t("Время ожидания истекло","Timed out"),
+  invalid:() => t("Некорректные данные","Invalid data"), stale:() => t("Данные устарели","Outdated")
+};
+const number = formatter(Intl.NumberFormat,{maximumSignificantDigits:12});
 
 export function condition(report) {
   if (report.error) return report.error;
@@ -24,29 +21,29 @@ function render(report,detail) {
   const level = condition(report);
   detail.dataset.level = level;
   const summary = detail.firstElementChild;
-  const status = node("span",labels[level],"watch-state");
-  const text = error && error!=="stale" ? "Could not refresh data" :
-    error ? "Last available data" : sample.summary;
-  const time = node("time",stamp.format(sample?.observed_ms ?? checked));
+  const status = el("span",labels[level](),"watch-state");
+  const text = error && error!=="stale" ? t("Не удалось обновить данные","Could not refresh data") :
+    error ? t("Последние доступные данные","Last available data") : sample.summary;
+  const time = el("time",date.format(sample?.observed_ms ?? checked));
   time.dateTime = new Date(sample?.observed_ms ?? checked).toISOString();
-  summary.replaceChildren(node("strong",name),status,node("span",text,"watch-summary"),time);
+  summary.replaceChildren(el("strong",name),status,el("span",text,"watch-summary"),time);
   const body = detail.lastElementChild;
-  body.replaceChildren(node("small",run+" / "+agent));
+  body.replaceChildren(el("small",run+" / "+agent));
   if (!sample) return;
   if (!error && sample.findings.length) {
-    const list = node("ul");
+    const list = el("ul");
     for (const finding of sample.findings) {
-      const row = node("li",finding.title);
+      const row = el("li",finding.title);
       row.dataset.level = finding.level;
       list.append(row);
     }
     body.append(list);
   }
   if (sample.metrics.length) {
-    const metrics = node("dl");
+    const metrics = el("dl");
     for (const {label,value} of sample.metrics) {
-      const pair = node("div");
-      pair.append(node("dt",label),node("dd",typeof value==="number" ? number.format(value) : value));
+      const pair = el("div");
+      pair.append(el("dt",label),el("dd",typeof value==="number" ? number.format(value) : value));
       metrics.append(pair);
     }
     body.append(metrics);
@@ -96,6 +93,10 @@ export class MonitorPanel {
     }
   }
 
+  localize() {
+    for (const {report,detail} of this.rows.values()) render(report,detail);
+  }
+
   update(data) {
     const keep = new Set();
     for (const report of data) {
@@ -104,8 +105,8 @@ export class MonitorPanel {
       keep.add(key);
       let row = this.rows.get(key);
       if (!row) {
-        const detail = node("details");
-        detail.append(node("summary"),node("div",null,"watch-info"));
+        const detail = el("details");
+        detail.append(el("summary"),el("div",null,"watch-info"));
         this.root.append(detail);
         row = {detail};
         this.rows.set(key,row);

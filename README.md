@@ -32,7 +32,9 @@ Microphone setup enables voice **input**. To hear replies, [enable speech output
 uv run --locked holostark run --no-mic
 ```
 
-Open **[Ассистент](http://127.0.0.1:8097/)** and type a message. This skips microphone setup and model downloads. You can still use speech output. The interface and enrollment prompts are currently in Russian.
+Open **[Ассистент](http://127.0.0.1:8097/)** and type a message. This skips microphone setup and model downloads. You can still use speech output.
+
+Choose **EN** or **RU** at the top right of the console. The assistant, screen and voice profile share this preference. During voice enrollment, read the Russian sample phrases as written. [Preview the English interface](docs/images/jarvis-en.png).
 
 To check the environment, run `uv run --locked holostark doctor` and `codex login status`.
 
@@ -59,6 +61,8 @@ Select **Drama 3** in the speaker menu. For longer answers, Codex can write a sh
 
 Click **На экран** below a reply or say “Джарвис, выведи на экран план выпуска”. Switch between **Ассистент** and **[Экран](http://127.0.0.1:8097/#board)** without losing the conversation or changing microphones.
 
+The Prism reactor responds to microphone input and speech playback. Click it for a closer look and press Escape to return to your draft. The console respects the reduced motion preference on your device.
+
 The screen is included by default. `--board` opens it first. It does not start a database or enable agents. Use `--no-board` to disable the screen.
 
 ![The Prism voice console with an inline GPU utilization chart](docs/images/prism-console.png)
@@ -70,6 +74,8 @@ The screen is included by default. `--board` opens it first. It does not start a
 For persistent projects, tasks and agent reports, follow the [workspace setup guide](docs/agents.md#start-a-workspace). On macOS and Linux, the bundled workspace API runs on a private Unix socket and stores its data in RethinkDB. Keep using the same browser tab on port 8097.
 
 Once delegation is configured, open **Экран → Проекты → + Агент** or ask Codex to assign a task. [Manage jobs](docs/agents.md#assign-work) from their cards. The [agent example](configs/agents.example.yaml) enables live web search and Codex workers. Hermes workers are optional.
+
+Use the [agent tracing guide](docs/agent-tracing.md) to follow tool calls, check token usage or answer a question on the board. Detailed traces use the [Python client](clients/python/README.md) and the [direct RethinkDB adapter](docs/workspace.md#local-rethinkdb). Give this adapter its own database. The workspace service above uses a different schema.
 
 ## Build your first agent
 

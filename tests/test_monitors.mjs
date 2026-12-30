@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {setLanguage} from "../src/holostark/ui/i18n.js";
 import {condition, MonitorPanel} from "../src/holostark/ui/monitors.js";
 
 class Node {
@@ -45,7 +46,11 @@ test("data stays scoped, text-only and independent of permission to launch work"
     await next();
     assert.deepEqual(calls,[["/monitors?run=a",null]]);
     assert.equal(root.children.length,1);
+    assert.match(root.words,/Нужен ответ/);
+    setLanguage("en",false);
+    panel.localize();
     assert.match(root.words,/Needs input/);
+    assert.equal(calls.length,1);
     assert.ok(root.words.includes(danger));
     assert.ok(!root.words.includes("Report b"));
     const item = root.firstElementChild;
@@ -62,7 +67,7 @@ test("data stays scoped, text-only and independent of permission to launch work"
     panel.update([]);
     assert.equal(root.hidden,true);
     assert.equal(root.children.length,0);
-  } finally {panel.select(false,"a","board")}
+  } finally {setLanguage("ru",false); panel.select(false,"a","board")}
 });
 
 test("changing channels cancels the previous request and hiding the board stops reads", async()=>{
@@ -99,8 +104,11 @@ test("a late response after the deadline never leaves the previous good state on
     finish([row("a")]);
     await next();
     assert.equal(root.firstElementChild.dataset.level,"timeout");
+    assert.match(root.words,/Время ожидания истекло/);
+    setLanguage("en",false);
+    panel.localize();
     assert.match(root.words,/Timed out/);
     assert.doesNotMatch(root.words,/Report a/);
     assert.doesNotMatch(root.words,/Count/);
-  } finally {panel.select(false,"a","board")}
+  } finally {setLanguage("ru",false); panel.select(false,"a","board")}
 });

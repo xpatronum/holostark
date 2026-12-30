@@ -1,5 +1,8 @@
+import {bind, t} from "./i18n.js";
+
 // WASAPI runs on the server. Browser capture depends on the current page.
-export function configureSources(select, {profile, devices}) {
+export function configureSources(select, {profile, devices}, name) {
+  const browser = () => t("Браузер", "Browser");
   select.replaceChildren();
   if (profile && devices?.mic && devices.loopback) {
     const native = new Option("Windows · AEC", "windows");
@@ -7,9 +10,16 @@ export function configureSources(select, {profile, devices}) {
     select.add(native);
   }
   if (profile && navigator.mediaDevices?.getUserMedia) {
-    select.add(new Option("Браузер", "browser"));
+    select.add(bind(new Option("", "browser"), browser));
   }
   select.hidden = select.options.length < 2;
+  if (!name) return;
+  name.hidden = !select.hidden;
+  if (select.hidden) {
+    const [only] = select.options;
+    bind(name, only?.value === "browser" ? browser : () => only?.text ?? t("Недоступен", "Unavailable"));
+    name.title = only?.title ?? "";
+  }
 }
 
 // Browser input uses the same PCM framing and worklet as the profile page.

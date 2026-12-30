@@ -1,8 +1,9 @@
+import {bind, label, locale, onLanguageChange, serverMessage, t} from "./i18n.js";
 import {capture, configureSources} from "./capture.js";
 const $ = id => document.getElementById(id);
 const token = document.querySelector("meta[name=voice-token]").content;
-const score = n => n == null ? "—" : n.toFixed(3).replace(".", ",");
-const seconds = n => Math.ceil(n) + " с";
+const score = n => n == null ? "—" : n.toFixed(3).replace(".", t(",", "."));
+const seconds = n => Math.ceil(n) + t(" с", " s");
 let profile, info, session, addSample = false, output, replyAudio, playing;
 let history = Array(80).fill(0);
 const canvas = $("wave"), paint = canvas.getContext("2d");
@@ -26,25 +27,26 @@ function wave(db = -90) {
     paint.fillRect(i * w, (h - size) / 2, Math.max(1, w * .55), size);
   });
 }
-function message(text, kind = "") {
-  $("message").textContent = text;
+function message(ru, en, kind = "") {
+  bind($("message"), () => en ? t(ru,en) : serverMessage(ru));
   $("message").className = kind;
 }
 function similarity(n, cutoff = profile.threshold) {
-  $("score").textContent = score(n);
+  bind($("score"), () => score(n));
   $("fill").style.width = (Math.max(0, n || 0) * 100) + "%";
   $("cut").style.left = cutoff * 100 + "%";
   $("fill").style.background = n >= cutoff ? "var(--ice)" : "var(--amber)";
 }
 function threshold(value) {
-  $("value").textContent = score(value);
+  bind($("value"), () => score(value));
   $("cut").style.left = value * 100 + "%";
 }
 function sourceLabel() {
   const source = $("source").value;
-  if (source === "windows") $("device").textContent = info.devices.mic.name + " · звук ПК · SpeexDSP";
-  else if (source === "browser") $("device").textContent = "Микрофон браузера по умолчанию · встроенное эхоподавление";
-  else $("device").textContent = "Нет доступного источника звука";
+  if (source === "windows") bind($("device"), () => info.devices.mic.name + t(" · звук ПК · SpeexDSP"," · PC audio · SpeexDSP"));
+  else if (source === "browser") label($("device"), "Микрофон браузера по умолчанию · встроенное эхоподавление",
+    "Default browser microphone · built-in echo cancellation");
+  else label($("device"), "Нет доступного источника звука","No audio source available");
 }
 function draw() {
   const p = profile, recording = Boolean(session);
@@ -58,15 +60,17 @@ function draw() {
   $("reply").disabled = !info.reply || recording;
   $("noise").disabled = !canStart || !p.ready;
   $("add").hidden = !p.ready || p.count >= p.limit;
-  $("add").textContent = addSample ? "К проверке" : "Добавить фразу";
+  bind($("add"), () => addSample ? t("К проверке","Back to testing") : t("Добавить фразу","Add a phrase"));
   $("add").disabled = !canStart;
   $("threshold").disabled = recording || !p.ready;
   $("threshold").value = p.threshold;
   $("auto").disabled = recording || !p.manual;
   threshold(p.threshold);
-  $("thresholdMode").textContent = p.manual ? "Ручной порог для всех фраз" : "Авто · порог для длинных фраз";
-  $("status").textContent = recording ? (session.live ? "Микрофон включён" : "Подключение") :
-    (p.ready ? "Профиль готов" : "Настройка");
+  bind($("thresholdMode"), () => p.manual ? t("Ручной порог для всех фраз","Manual threshold for all phrases") :
+    t("Авто · порог для длинных фраз","Auto · long phrase threshold"));
+  bind($("status"), () => recording ?
+    (session?.live ? t("Микрофон включён","Microphone on") : t("Подключение","Connecting")) :
+    (p.ready ? t("Профиль готов","Profile ready") : t("Настройка","Setup")));
   $("status").classList.toggle("active", recording);
   $("status").classList.toggle("ready", p.ready);
   $("count").textContent = p.count + " / " + Math.max(p.required, p.count);
@@ -75,16 +79,25 @@ function draw() {
     if (i < p.count) node.className = "done";
     return node;
   }));
-  $("guide").textContent = p.ready ?
-    "Профиль готов. Можно добавить ещё одну фразу с другого расстояния или с другой интонацией." :
-    "Запишите три фразы в тишине, по одной за раз. Говорите с обычного расстояния до микрофона.";
-  $("start").textContent = enroll ? "Записать фразу " + (p.count + 1) : "Включить микрофон";
+  if (p.ready) label($("guide"),
+    "Профиль готов. Можно добавить ещё одну фразу с другого расстояния или с другой интонацией.",
+    "Your profile is ready. Try adding a phrase from a different distance or in a different tone.");
+  else label($("guide"),
+    "Запишите три фразы в тишине, по одной за раз. Говорите с обычного расстояния до микрофона.",
+    "Record three phrases in a quiet room, one at a time. Stay at your usual distance from the microphone.");
+  bind($("start"), () => enroll ? t("Записать фразу ","Record phrase ") + (p.count + 1) :
+    t("Включить микрофон","Turn on microphone"));
+  const prompt = $("prompt");
   if (session?.mode === "noise") {
-    $("label").textContent = "Проверка фона";
-    $("prompt").textContent = "Включите фильм и помолчите 20 секунд.";
+    label($("label"),"Проверка фона","Background noise test");
+    label(prompt,"Включите фильм и помолчите 20 секунд.","Play a movie and stay silent for 20 seconds.");
+    prompt.removeAttribute("lang");
   } else {
-    $("label").textContent = enroll ? "Прочитайте вслух после старта" : "Скажите, например";
-    $("prompt").textContent = enroll ? info.phrases[p.count] : "Джарвис, ты меня слышишь? Проверь связь.";
+    bind($("label"), () => enroll ? t("Прочитайте вслух после старта","Read aloud in Russian when recording starts") :
+      t("Скажите, например","Try saying this in Russian"));
+    // The recognizer checks the exact enrollment phrase supplied by the server.
+    prompt.lang = "ru";
+    bind(prompt, () => enroll ? info.phrases[p.count] : "Джарвис, ты меня слышишь? Проверь связь.");
   }
   $("partial").hidden = true;
   sourceLabel();
@@ -102,11 +115,11 @@ async function change(data) {
     if (data.reset) {
       addSample = false;
       $("list").replaceChildren();
-      $("noiseResult").textContent = "";
+      label($("noiseResult"),"","");
       similarity(null);
-    }
-    message(data.reset ? "Профиль удалён." : "Новый порог сохранён.");
-  } catch (e) { message(e.message,"warn"); }
+      message("Профиль удалён.","Profile deleted.");
+    } else message("Новый порог сохранён.","Threshold saved.");
+  } catch (e) { message(e.message,null,"warn"); }
   draw();
 }
 async function loadReply() {
@@ -123,7 +136,10 @@ async function play() {
     playing.buffer = replyAudio;
     playing.connect(output.destination);
     playing.start();
-  } catch { message("Не удалось воспроизвести ответ. Проверьте разрешение на звук.","warn"); }
+  } catch {
+    message("Не удалось воспроизвести ответ. Проверьте разрешение на звук.",
+      "Couldn’t play the reply. Check audio permissions.","warn");
+  }
 }
 function result(s, event) {
   s.results++;
@@ -136,14 +152,15 @@ function result(s, event) {
   const row = document.createElement("div");
   row.className = "event";
   const time = document.createElement("time");
-  time.textContent = new Date().toLocaleTimeString("ru-RU");
+  const now = new Date(), noise = s.mode === "noise";
+  bind(time, () => now.toLocaleTimeString(locale(),{hourCycle:"h23"}));
   const mark = document.createElement("b");
-  mark.className = event.matched && s.mode !== "noise" ? "ok" : "warn";
-  mark.textContent = (s.mode === "noise" ? (event.matched ? "Ложное" : "Фон") :
-    (event.matched ? "Мой голос" : "Отклонено")) + " · " + score(event.score);
+  mark.className = event.matched && !noise ? "ok" : "warn";
+  bind(mark, () => (noise ? (event.matched ? t("Ложное","False match") : t("Фон","Noise")) :
+    (event.matched ? t("Мой голос","My voice") : t("Отклонено","Rejected"))) + " · " + score(event.score));
   const text = document.createElement("span");
-  const cutoff = event.score == null ? "" : " · порог " + score(event.threshold);
-  text.textContent = (event.text || event.reason) + cutoff;
+  bind(text, () => (event.text || serverMessage(event.reason)) +
+    (event.score == null ? "" : t(" · порог "," · threshold ") + score(event.threshold)));
   row.append(time,mark,text);
   if (!$("list").querySelector(".event")) $("list").replaceChildren();
   $("list").prepend(row);
@@ -152,14 +169,15 @@ function result(s, event) {
   if (s.mode === "noise") return;
   if (event.wake) {
     s.answer = $("reply").checked;
-    message("Голос совпал. Джарвис услышал обращение.", "ok");
-  } else if (event.matched) message("Голос совпал. Начните фразу со слова «Джарвис», чтобы услышать ответ.", "ok");
-  else message(event.reason, "warn");
+    message("Голос совпал. Джарвис услышал обращение.", "Voice matched. Jarvis heard the wake word.", "ok");
+  } else if (event.matched) message("Голос совпал. Начните фразу со слова «Джарвис», чтобы услышать ответ.",
+    "Voice matched. Start with “Jarvis” to hear a reply.", "ok");
+  else message(event.reason, null, "warn");
 }
-function noiseStats(s) {
-  $("noiseResult").textContent = "Фраз — " + s.results + ". Ложных совпадений — " + s.falseHits +
-    ". Максимальное сходство — " + score(s.max) + "." +
-    (s.falseHits > 0 ? " Повысьте порог и повторите тест." : "");
+function noiseStats({results,falseHits,max}) {
+  bind($("noiseResult"), () => t("Фраз — ","Phrases — ") + results + t(". Ложных совпадений — ",". False matches — ") +
+    falseHits + t(". Максимальное сходство — ",". Highest similarity — ") + score(max) + "." +
+    (falseHits > 0 ? t(" Повысьте порог и повторите тест."," Raise the threshold and test again.") : ""));
 }
 function cleanup(s) {
   clearTimeout(s.timer);
@@ -169,18 +187,22 @@ function cleanup(s) {
     s.ws.close();
   } else if (s.ws?.readyState === WebSocket.CONNECTING) s.ws.close();
 }
-function end(s, error) {
+function resetMeters() {
+  label($("level"), "Вход · —", "Input · —");
+  label($("render"), "Фон · —", "Noise · —");
+  label($("vad"), "Ожидание", "Idle");
+  label($("timer"), "16 кГц", "16 kHz");
+}
+function end(s, error, en) {
   if (s !== session) return;
   session = null;
   cleanup(s);
   if (s.mode === "noise") noiseStats(s);
-  $("level").textContent = "Вход · —";
-  $("render").textContent = "Фон · —";
-  $("vad").textContent = "Ожидание";
-  $("timer").textContent = "16 кГц";
-  if (error) message(error,"warn");
-  else if (!s.results) message("Речь не обнаружена. Проверьте микрофон и повторите запись.");
-  else if (s.mode === "noise") message("Проверка фона закончена.");
+  resetMeters();
+  if (error) message(error,en,"warn");
+  else if (!s.results) message("Речь не обнаружена. Проверьте микрофон и повторите запись.",
+    "No speech detected. Check the microphone and try recording again.");
+  else if (s.mode === "noise") message("Проверка фона закончена.","Background noise test complete.");
   history.fill(0);
   wave();
   draw();
@@ -189,9 +211,10 @@ function end(s, error) {
 async function browserCapture(s) {
   s.closeCapture = await capture(data => {
     if (session !== s || !s.accept || s.ws.readyState !== WebSocket.OPEN) return;
-    if (s.ws.bufferedAmount > 64000) return end(s,"Обработка не успевает за микрофоном. Повторите запись.");
+    if (s.ws.bufferedAmount > 64000) return end(s,"Обработка не успевает за микрофоном. Повторите запись.",
+      "Audio processing fell behind. Try recording again.");
     s.ws.send(data);
-  }, () => end(s,"Микрофон отключён."));
+  }, () => end(s,"Микрофон отключён.","Microphone disconnected."));
   if (session !== s) s.closeCapture();
 }
 function meter(s,e) {
@@ -199,14 +222,18 @@ function meter(s,e) {
     s.started = performance.now();
     s.live = true;
     draw();
-    message(s.mode === "noise" ? "Не говорите во время проверки." :
-      (s.mode === "enroll" ? "Говорите. После фразы помолчите секунду." : "Слушаю. Скажите фразу целиком."),"ok");
+    if (s.mode === "noise") message("Не говорите во время проверки.","Stay silent during the test.","ok");
+    else if (s.mode === "enroll") message("Говорите. После фразы помолчите секунду.",
+      "Speak now. Pause for a second after the phrase.","ok");
+    else message("Слушаю. Скажите фразу целиком.","Listening. Say the full phrase.","ok");
   }
   const elapsed = (performance.now()-s.started)/1000;
-  $("timer").textContent = seconds(Math.max(0,info.limits[s.mode]-elapsed));
-  $("level").textContent = "Вход " + Math.round(e.db) + " дБ";
-  $("render").textContent = "Фон " + (e.ref == null ? "—" : Math.round(e.ref) + " дБ");
-  $("vad").textContent = e.speech ? "Речь · " + e.seconds.toFixed(1) + " с" : "Слушаю";
+  const left = Math.max(0,info.limits[s.mode]-elapsed);
+  bind($("timer"), () => seconds(left));
+  bind($("level"), () => t("Вход ","Input ") + Math.round(e.db) + t(" дБ"," dB"));
+  bind($("render"), () => t("Фон ","Noise ") + (e.ref == null ? "—" : Math.round(e.ref) + t(" дБ"," dB")));
+  bind($("vad"), () => e.speech ? t("Речь · ","Speech · ") + e.seconds.toFixed(1).replace(".",t(",",".")) +
+    t(" с"," s") : t("Слушаю","Listening"));
   wave(e.db);
   if (e.speech) {
     similarity(e.score);
@@ -215,8 +242,9 @@ function meter(s,e) {
   }
   if (e.db > -70) s.hasSignal = true;
   if (!s.hasSignal && elapsed > 4 && !s.results && s.mode !== "noise") {
-    message("Очень тихо. Если вы говорите, проверьте микрофон или выберите другой источник.","warn");
-  } else if (s.hasSignal && !s.results && $("message").className === "warn") message("Сигнал есть, говорите.");
+    message("Очень тихо. Если вы говорите, проверьте микрофон или выберите другой источник.",
+      "The signal is very quiet. If you’re speaking, check your microphone or select another source.","warn");
+  } else if (s.hasSignal && !s.results && $("message").className === "warn") message("Сигнал есть, говорите.","Signal detected. Speak now.");
 }
 async function start(mode) {
   if (session) return;
@@ -225,11 +253,12 @@ async function start(mode) {
   const s = session = {mode,results:0,falseHits:0};
   draw();
   similarity(null);
-  message("Подключаю микрофон. Дождитесь сигнала «Слушаю»…");
+  message("Подключаю микрофон. Дождитесь сигнала «Слушаю»…","Connecting microphone. Wait for “Listening”…");
   if (mode === "listen" && $("reply").checked) loadReply().catch(()=>{});
-  if (mode === "noise") $("noiseResult").textContent = "";
+  if (mode === "noise") label($("noiseResult"),"","");
   try {
-    s.timer = setTimeout(()=>end(s, "Микрофон не отвечает. Повторите запись."),18000);
+    s.timer = setTimeout(()=>end(s, "Микрофон не отвечает. Повторите запись.",
+      "Microphone not responding. Try recording again."),18000);
     if (source === "browser") await browserCapture(s);
     if (session !== s) return;
     const ws = s.ws = new WebSocket("ws://" + location.host + "/listen");
@@ -241,7 +270,7 @@ async function start(mode) {
         case "ready":
           s.accept = true;
           clearTimeout(s.timer);
-          s.timer = setTimeout(()=>end(s,"Запись завершена по таймеру."), (info.limits[mode]+8)*1000);
+          s.timer = setTimeout(()=>end(s,"Запись завершена по таймеру.","Recording time is up."), (info.limits[mode]+8)*1000);
           break;
         case "meter": meter(s,e); break;
         case "result": result(s,e); break;
@@ -249,64 +278,77 @@ async function start(mode) {
           profile = e.profile;
           addSample = false;
           s.results++;
-          message(profile.ready ? "Профиль сохранён. Теперь проверьте обращение к Джарвису." :
-                  "Образец принят. Запишите следующую фразу.","ok");
+          if (profile.ready) message("Профиль сохранён. Теперь проверьте обращение к Джарвису.",
+            "Profile saved. Try addressing Jarvis now.","ok");
+          else message("Образец принят. Запишите следующую фразу.","Sample accepted. Record the next phrase.","ok");
           break;
         case "error": end(s,e.message); break;
         case "end": end(s); break;
       }
     };
-    ws.onclose = () => end(s,"Соединение прервано. Обновите страницу.");
-    ws.onerror = () => end(s,"Сервер недоступен. Обновите страницу.");
+    ws.onclose = () => end(s,"Соединение прервано. Обновите страницу.","Connection lost. Reload the page.");
+    ws.onerror = () => end(s,"Сервер недоступен. Обновите страницу.","Server unavailable. Reload the page.");
   } catch (e) {
-    end(s,e.name === "NotAllowedError" ? "Разрешите доступ к микрофону в настройках сайта." : e.message);
+    if (e.name === "NotAllowedError") end(s,"Разрешите доступ к микрофону в настройках сайта.",
+      "Allow microphone access in site settings.");
+    else end(s,e.message);
   }
 }
 $("start").onclick = () => start(!profile.ready || addSample ? "enroll" : "listen");
-$("stop").onclick = () => session && end(session, "Запись остановлена.");
+$("stop").onclick = () => session && end(session, "Запись остановлена.","Recording stopped.");
 $("noise").onclick = () => start("noise");
 $("source").onchange = sourceLabel;
 $("sample").onclick = play;
 $("add").onclick = () => {
   addSample = !addSample;
   draw();
-  message(addSample ? "Нажмите кнопку под фразой для начала записи." : "Включите микрофон и произнесите команду.");
+  if (addSample) message("Нажмите кнопку под фразой для начала записи.","Press the button below the phrase to start recording.");
+  else message("Включите микрофон и произнесите команду.","Turn on the microphone and say a command.");
 };
-$("reset").onclick = () => { if (confirm("Удалить все образцы голосового профиля и сбросить порог?")) change({reset:true}); };
+$("reset").onclick = () => {
+  if (confirm(t("Удалить все образцы голосового профиля и сбросить порог?",
+    "Delete all voice samples and reset the threshold?"))) change({reset:true});
+};
 $("auto").onclick = () => change({threshold:null});
 $("threshold").oninput = e => threshold(Number(e.target.value));
 $("threshold").onchange = e => change({threshold:Number(e.target.value)});
 $("clear").onclick = () => $("list").replaceChildren();
 window.addEventListener("pagehide",()=>{ if (session) cleanup(session); });
 function clock() {
-  $("clock").textContent = new Date().toLocaleTimeString("ru-RU");
+  $("clock").textContent = new Date().toLocaleTimeString(locale(),{hourCycle:"h23"});
 }
+onLanguageChange(clock);
+resetMeters();
 clock();
 setInterval(clock,1000);
 new ResizeObserver(()=>wave()).observe(canvas);
 request("/api/status").then(r=>{
   info=r;
   $("linkDot").classList.add("on");
-  $("linkState").textContent = "На связи";
+  label($("linkState"),"На связи","Connected");
   configureSources($("source"), r);
   if (!r.reply) $("reply").checked=false;
   if (!r.profile) {
-    document.querySelectorAll("button,select,input").forEach(el => el.disabled = true);
-    $("status").textContent = "Микрофон отключён";
-    $("label").textContent = "Микрофон недоступен";
-    $("guide").textContent = "Настройка голоса доступна после подключения микрофона.";
-    return message("Для настройки профиля установите модели и зависимости микрофона.","warn");
+    document.querySelectorAll("main :is(button,select,input)").forEach(el => el.disabled = true);
+    label($("status"),"Микрофон отключён","Microphone off");
+    label($("label"),"Микрофон недоступен","Microphone unavailable");
+    label($("guide"),"Настройка голоса доступна после подключения микрофона.","Connect a microphone to set up your voice.");
+    return message("Для настройки профиля установите модели и зависимости микрофона.",
+      "Install the microphone models and dependencies to set up your profile.","warn");
   }
   profile=r.profile;
   draw();
-  if (!$("source").value) return message("Этот браузер не поддерживает доступ к микрофону. Откройте профиль в другом браузере.","warn");
-  message(r.busy ? "Микрофон уже используется в другой вкладке." :
-    (profile.ready ? "Нажмите «Включить микрофон» и произнесите команду." :
-      "Выключите фильм на время настройки. Дождитесь «Слушаю» и прочитайте фразу."));
+  if (!$("source").value) return message("Этот браузер не поддерживает доступ к микрофону. Откройте профиль в другом браузере.",
+    "Microphone access is unavailable in this browser. Open your profile in another browser.","warn");
+  if (r.busy) message("Микрофон уже используется в другой вкладке.","Another tab is using the microphone.");
+  else if (profile.ready) message("Нажмите «Включить микрофон» и произнесите команду.",
+    "Click “Turn on microphone” and say a command.");
+  else message("Выключите фильм на время настройки. Дождитесь «Слушаю» и прочитайте фразу.",
+    "Pause any background audio. Wait for “Listening”, then read the phrase.");
 }).catch(()=>{
   $("linkDot").classList.remove("on");
-  $("linkState").textContent = "Нет связи";
-  $("status").textContent = "Профиль недоступен";
-  $("label").textContent = "Микрофон недоступен";
-  message("Нет соединения с сервером. Обновите страницу.","warn");
+  label($("linkState"),"Нет связи","Offline");
+  label($("status"),"Профиль недоступен","Profile unavailable");
+  label($("label"),"Микрофон недоступен","Microphone unavailable");
+  message("Нет соединения с сервером. Обновите страницу.","Can’t reach the server. Reload the page.","warn");
 });

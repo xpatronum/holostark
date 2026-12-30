@@ -1,45 +1,44 @@
-// A private mailbox belongs to one configured monitor. Drafts never leave this tab until submission.
-const states = {
-  open:"Нужен ваш ответ", queued:"В очереди", sending:"Проверка диалога и отправка",
-  sent:"Доставка подтверждена", stale:"Вопрос изменился или закрыт",
-  uncertain:"Доставка не подтверждена. Проверьте чат вручную, повторной отправки не будет.",
-  unavailable:"Нет доступа к чату. Ответ не отправлен."
-};
+import {bind, t} from "./i18n.js";
+import {el} from "./board-view.js";
 
-function text(tag, value = "") {
-  const node = document.createElement(tag);
-  node.textContent = value;
-  return node;
-}
+// A private mailbox belongs to one configured monitor. Drafts never leave this tab until submission.
+const states = () => ({
+  open:t("Нужен ваш ответ","Your reply needed"), queued:t("В очереди","Queued"),
+  sending:t("Проверка диалога и отправка","Checking conversation and sending"),
+  sent:t("Доставка подтверждена","Delivery confirmed"), stale:t("Вопрос изменился или закрыт","Question changed or closed"),
+  uncertain:t("Доставка не подтверждена. Проверьте чат вручную, повторной отправки не будет.",
+    "Delivery unconfirmed. Check the chat manually. The agent will not send it again."),
+  unavailable:t("Нет доступа к чату. Ответ не отправлен.","Chat unavailable. Reply unsent.")
+});
 
 class AnswerCard {
   constructor(box, item) {
     this.box = box;
     this.item = item;
-    this.node = text("article");
-    const title = text("header");
-    this.status = text("strong");
+    this.node = el("article");
+    const title = el("header");
+    this.status = el("strong");
     this.status.setAttribute("role","status");
-    title.append(this.status,text("span",item.sender + " · " + item.subject));
+    title.append(this.status,el("span",item.sender + " · " + item.subject));
     if (item.link) {
-      const link = text("a","№ " + item.reference + " ↗");
+      const link = el("a",() => t("№ ","#") + item.reference + " ↗");
       link.href = item.link;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       title.append(link);
     }
-    const channel = text("small",item.channel + " · " + item.received);
-    const quote = this.quote = text("p");
-    const input = this.input = text("textarea");
-    input.setAttribute("aria-label","Ответ · " + item.channel + " · " + item.subject);
+    const channel = el("small",item.channel + " · " + item.received);
+    const quote = this.quote = el("p");
+    const input = this.input = el("textarea");
+    bind(input,() => t("Ответ · ","Reply · ") + item.channel + " · " + item.subject,"aria-label");
     input.rows = 3;
     input.maxLength = 2000;
-    input.placeholder = "Напишите ответ от своего имени…";
+    bind(input,() => t("Напишите ответ от своего имени…","Write your reply…"),"placeholder");
     input.autocomplete = "off";
-    input.oninput = () => { this.error = ""; this.render(); };
-    const footer = this.footer = text("div");
-    this.hint = text("small");
-    this.send = text("button","Отправить · " + item.channel);
+    input.oninput = () => { this.error = false; this.render(); };
+    const footer = this.footer = el("div");
+    this.hint = el("small");
+    this.send = el("button",() => t("Отправить · ","Send · ") + item.channel);
     this.send.type = "button";
     this.send.onclick = () => this.submit();
     footer.append(this.hint,this.send);
@@ -51,16 +50,17 @@ class AnswerCard {
     const open = status === "open" && Boolean(question);
     const paused = this.box.paused;
     this.node.dataset.status = status;
-    this.status.textContent = status==="queued" && paused ? "В очереди до возобновления" : states[status];
+    bind(this.status,() => status==="queued" && paused ? t("В очереди до возобновления","Queued until resumed") : states()[status]);
     this.quote.textContent = question;
     this.quote.hidden = !question;
     this.input.hidden = this.footer.hidden = !open;
     if (!open) this.input.value = "";
     this.input.readOnly = Boolean(this.busy);
     this.send.disabled = !open || !this.box.loaded || paused || this.busy || !this.input.value.trim();
-    this.hint.textContent = this.busy ? "Передаю ответ…" : this.error ||
-      (paused ? "Отправка доступна после возобновления." :
-        "Агент отправит ответ без правок · " + this.input.value.length + " / 2000");
+    bind(this.hint,() => this.busy ? t("Передаю ответ…","Sending reply…") : this.error ?
+      t("Ответ не подтверждён. Проверьте статус перед повтором.","Reply unconfirmed. Check the status before trying again.") :
+      (paused ? t("Отправка доступна после возобновления.","Resume to send a reply.") :
+        t("Агент отправит ответ без правок · ","The agent will send this reply unchanged · ") + this.input.value.length + " / 2000"));
   }
 
   async submit() {
@@ -72,7 +72,7 @@ class AnswerCard {
       if (result.status !== "queued") throw Error();
       if (this.item.status === "open") this.item.status = "queued";
     } catch {
-      this.error = "Ответ не подтверждён. Проверьте статус перед повтором.";
+      this.error = true;
     } finally {
       this.busy = false;
       this.box.loaded = false;
@@ -88,8 +88,8 @@ export class AgentInbox {
     this.feed = feed;
     this.id = item.id;
     this.name = item.name;
-    this.node = text("details");
-    this.summary = text("summary",this.name + " · Проверяю вопросы…");
+    this.node = el("details");
+    this.summary = el("summary",() => this.name + t(" · Проверяю вопросы…"," · Checking questions…"));
     this.node.append(this.summary);
   }
 
@@ -139,13 +139,15 @@ export class AgentInbox {
         card.item = item;
         card.render();
       }
-      const label = count ? "Вопросы без ответа · " + count : pending ? "Есть ответы в очереди"
-        : items.length ? "История ответов · " + items.length : "Новых вопросов нет";
-      this.summary.textContent = this.name + " · " + label;
+      const total = items.length;
+      const label = () => count ? t("Вопросы без ответа · ","Unanswered questions · ") + count :
+        pending ? t("Есть ответы в очереди","Replies queued")
+        : total ? t("История ответов · ","Reply history · ") + total : t("Новых вопросов нет","No new questions");
+      bind(this.summary,() => this.name + " · " + label());
     } catch {
       if (this.controller !== controller) return;
       this.loaded = false;
-      this.summary.textContent = this.name + " · Очередь ответов недоступна";
+      bind(this.summary,() => this.name + t(" · Очередь ответов недоступна"," · Reply queue unavailable"));
       for (const card of this.cards.values()) card.render();
     } finally {
       clearTimeout(timeout);

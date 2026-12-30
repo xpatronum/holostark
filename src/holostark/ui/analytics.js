@@ -1,3 +1,6 @@
+import {label, locale, onLanguageChange, t} from "./i18n.js";
+import {renderAnswer} from "./answer.js";
+
 // Plotly is supplied by the installed Python package, loaded only on first use.
 let library;
 function plotly() {
@@ -12,10 +15,17 @@ function plotly() {
 }
 
 const states = new Map([
-  ["working",["В работе","ice"]], ["queued",["В очереди","amber"]],
-  ["blocked",["Перепроверка","blocked"]], ["done",["Готово","green"]],
-  ["stopped",["Остановлено","stopped"]],
+  ["working",["В работе","In progress","ice"]], ["queued",["В очереди","Queued","amber"]],
+  ["blocked",["Перепроверка","Needs review","blocked"]], ["done",["Готово","Done","green"]],
+  ["stopped",["Остановлено","Stopped","stopped"]],
 ]);
+function state(key) {
+  const [ru,en,color] = states.get(key) || ["Другие","Other","soft"];
+  return [t(ru,en),color];
+}
+const metricName = key => key==="agents"?t("Агенты","Agents"):t("Задачи","Tasks");
+const emptyMetric = key => key==="agents"?t("Пока нет агентов","No agents yet"):t("Пока нет задач","No tasks yet");
+const sampleTime = report => new Date(report.sampled_ms).toLocaleTimeString(locale(),{hourCycle:"h23"});
 const total = counts => Object.values(counts).reduce((sum,n) => sum+n,0);
 const config = {displayModeBar:false, displaylogo:false, scrollZoom:false, showTips:false};
 // Titles come from projects. Plotly accepts markup, so use only escaped tick text.
@@ -26,8 +36,9 @@ function tick(title) {
 
 function boardStats(report) {
   return [
-    ["Задачи",total(report.tasks)], ["Выполнено",report.completed_percent===null?"—":report.completed_percent+"%"],
-    ["Агенты",total(report.agents)], ["В работе",report.agents.working||0]
+    [metricName("tasks"),total(report.tasks)],
+    [t("Выполнено","Completed"),report.completed_percent===null?"—":report.completed_percent.toLocaleString(locale())+"%"],
+    [metricName("agents"),total(report.agents)], [t("В работе","In progress"),report.agents.working||0]
   ];
 }
 
@@ -42,6 +53,9 @@ export class Analytics {
     get("reportProject").onchange = () => this.filter(get("reportProject").value);
     get("taskMetric").onclick = () => this.select("tasks");
     get("agentMetric").onclick = () => this.select("agents");
+    onLanguageChange(() => {
+      if (this.report && this.visible) this.render();
+    });
     new ResizeObserver(() => {
       if (!this.visible || !window.Plotly || get("plots").hidden) return;
       for (const id of ["statusPlot","projectPlot"]) {
@@ -64,7 +78,7 @@ export class Analytics {
     this.pending = this.report = null;
     this.get("reportProject").value = "";
     this.get("numbers").hidden = this.get("plots").hidden = true;
-    this.get("reportState").textContent = "";
+    label(this.get("reportState"),"","");
   }
 
   filter(id) {
@@ -78,7 +92,7 @@ export class Analytics {
     this.clear();
     $("reportProject").value = project;
     const request = this.pending = new AbortController();
-    $("reportState").textContent = "Считаю показатели…";
+    label($("reportState"),"Считаю показатели…","Calculating metrics…");
     try {
       const response = await fetch("/api/board/report?project="+encodeURIComponent(project),{
         headers:{"X-Voice-Token":this.token},signal:request.signal
@@ -89,7 +103,7 @@ export class Analytics {
     } catch {
       if (request.signal.aborted) return;
       this.pending = null;
-      $("reportState").textContent = "Не удалось получить сводку. Обновите данные.";
+      label($("reportState"),"Не удалось получить сводку. Обновите данные.","Couldn’t load the summary. Refresh to try again.");
     }
   }
 
@@ -107,7 +121,7 @@ export class Analytics {
     const value = select.value;
     if (reset) this.projects.clear();
     for (const p of projects) this.projects.set(p.id,p.title);
-    select.replaceChildren(new Option("Все проекты",""));
+    select.replaceChildren(label(new Option("",""),"Все проекты","All projects"));
     for (const [id,title] of this.projects) select.add(new Option(title,id));
     select.value = value;
   }
@@ -122,18 +136,23 @@ export class Analytics {
   async render() {
     const $ = this.get, report = this.report, metric = this.metric;
     const counts = report[metric], n = total(counts);
-    const time = new Date(report.sampled_ms).toLocaleTimeString("ru-RU");
-    $("reportState").textContent = "Снимок в "+time+" · Каналов "+report.channels;
+    const language = locale();
+    $("reportState").textContent = t("Снимок в ","As of ")+sampleTime(report)+t(" · Каналов "," · Channels ")+report.channels;
+    if (report.usage?.measured) {
+      const {input_tokens,output_tokens,measured,executions} = report.usage;
+      $("reportState").textContent += t(" · Токенов "," · Tokens ") + (input_tokens + output_tokens).toLocaleString(language) +
+        t(" · Учтено запусков "," · Runs measured ") + measured + t(" из "," of ") + executions;
+    }
     $("numbers").hidden = false;
     $("numbers").replaceChildren(...boardStats(report).map(([label,value]) => {
       const card = document.createElement("div"), count = document.createElement("strong");
-      count.textContent = value;
+      count.textContent = value.toLocaleString(language);
       card.append(label,count);
       return card;
     }));
     $("plots").hidden = !n;
     if (!n) {
-      $("reportState").textContent += metric==="tasks"?" · Пока нет задач":" · Пока нет агентов";
+      $("reportState").textContent += " · "+emptyMetric(metric);
       return;
     }
     const style = getComputedStyle($("plots"));
@@ -145,12 +164,12 @@ export class Analytics {
     };
     const keys = [...new Set([...states.keys(),...Object.keys(counts)])].filter(k => counts[k]);
     const segments = keys.map(k => {
-      const [label,color] = states.get(k) || ["Другие","soft"];
+      const [label,color] = state(k);
       return {key:k,label,color:theme(color),value:counts[k]};
     });
-    const name = metric==="tasks"?"Задачи":"Агенты";
-    $("statusHeading").textContent = name+" по статусам";
-    $("projectHeading").textContent = report.project ? report.title : name+" по проектам";
+    const name = metricName(metric);
+    $("statusHeading").textContent = name+t(" по статусам"," by status");
+    $("projectHeading").textContent = report.project ? report.title : name+t(" по проектам"," by project");
     const rows = report.projects.filter(p => total(p[metric])).sort((a,b) => total(b[metric])-total(a[metric]));
     const ids = rows.map((_,i) => String(i));
     const bars = segments.map(s => ({
@@ -166,7 +185,7 @@ export class Analytics {
     };
     try {
       const Plotly = await plotly();
-      if (!this.visible || report!==this.report || metric!==this.metric) return;
+      if (!this.visible || report!==this.report || metric!==this.metric || language!==locale()) return;
       await Promise.all([
         Plotly.react($("statusPlot"),[pie],{
           ...layout,showlegend:true,height:240,margin:{t:5,r:10,b:5,l:10},
@@ -187,9 +206,9 @@ export class Analytics {
         if (row) this.filter(report.project ? "" : row.id);
       });
     } catch {
-      if (report!==this.report) return;
+      if (report!==this.report || metric!==this.metric || language!==locale()) return;
       $("plots").hidden = true;
-      $("reportState").textContent = "Графики недоступны. "+segments.map(s => s.label+" · "+s.value).join(", ");
+      $("reportState").textContent = t("Графики недоступны. ","Charts unavailable. ")+segments.map(s => s.label+" · "+s.value).join(", ");
     }
   }
 }
@@ -223,6 +242,11 @@ export class PythonChart {
   constructor(get, compact=false) {
     this.get = get;
     this.compact = compact;
+    if (!compact) onLanguageChange(() => {
+      if (!this.current) return;
+      if (!this.current.figure.layout.title.text) get("pythonTitle").textContent = t("Результат расчёта","Calculation result");
+      if (this.withStats) seriesStats(this.stats,this.current.figure);
+    });
     const plot = get("pythonPlot");
     this.resize = new ResizeObserver(() => {
       if (plot.data && plot.clientWidth) window.Plotly.Plots.resize(plot);
@@ -246,6 +270,7 @@ export class PythonChart {
   async draw(report,withStats=false) {
     const $ = this.get, plot = $("pythonPlot");
     this.current = report;
+    this.withStats = withStats;
     const {data,layout} = report.figure;
     $("pythonChart").hidden = false;
     this.stats?.replaceChildren();
@@ -256,7 +281,7 @@ export class PythonChart {
       }
       seriesStats(this.stats,report.figure);
     }
-    $("pythonTitle").textContent = layout.title.text || "Результат расчёта";
+    renderAnswer($("pythonTitle"),layout.title.text || t("Результат расчёта","Calculation result"));
     $("pythonSource").textContent = report.source;
     $("pythonSource").hidden = !report.source;
     $("pythonError").hidden = true;
@@ -321,31 +346,34 @@ function numbers(container, stats) {
 // Python's validated traces can have different units, missing values or pie slices.
 // Never combine separate series or treat a missing value as zero.
 function seriesStats(summary, figure) {
-  const format=new Intl.NumberFormat("ru-RU",{maximumSignificantDigits:6});
+  summary.replaceChildren();
+  const format=new Intl.NumberFormat(locale(),{maximumSignificantDigits:6});
   figure.data.forEach((series,i)=>{
     const values=(series.y||series.values).filter(Number.isFinite);
     const unit=series.type==="pie"?"":figure.layout.yaxis.title.text;
     const label=[...new Set([series.name,unit].filter(Boolean))].join(" · ");
-    if(label || figure.data.length>1)summary.append(element("strong",label||"Ряд "+(i+1)));
+    if(label || figure.data.length>1)summary.append(element("strong",label||t("Ряд ","Series ")+(i+1)));
     if(!values.length){
-      summary.append(element("div","Нет числовых значений"));
+      summary.append(element("div",t("Нет числовых значений","No numeric values")));
       return;
     }
     const mean=values.reduce((sum,n)=>sum+n/values.length,0);
     numbers(summary,[
-      ["Среднее",format.format(mean)],
-      ["Минимум",format.format(Math.min(...values))],
-      ["Максимум",format.format(Math.max(...values))]
+      [t("Среднее","Mean"),format.format(mean)],
+      [t("Минимум","Minimum"),format.format(Math.min(...values))],
+      [t("Максимум","Maximum"),format.format(Math.max(...values))]
     ]);
   });
 }
 
 function boardPreview(report,graph,summary) {
   const counts=report[report.metric||"tasks"],n=total(counts);
-  if(!n)graph.textContent=report.metric==="agents"?"Пока нет агентов":"Пока нет задач";
+  graph.replaceChildren();
+  summary.replaceChildren();
+  if(!n)graph.textContent=emptyMetric(report.metric);
   for(const [key,value] of Object.entries(counts)){
     if(!value)continue;
-    const [label,color]=states.get(key)||["Другие","soft"];
+    const [label,color]=state(key);
     const row=element("div",null,"inline-bar");
     const bar=element("progress");
     bar.max=n;
@@ -364,8 +392,9 @@ export function inlineReport(message,report,show,onPresent) {
   const title=element("strong");
   const switches=element("div",null,"inline-switch");
   switches.setAttribute("role","group");
-  switches.setAttribute("aria-label","Вид отчёта");
-  const plotButton=element("button","График"), statsButton=element("button","Отчёт");
+  label(switches,"Вид отчёта","Report view","aria-label");
+  const plotButton=label(element("button"),"График","Chart");
+  const statsButton=label(element("button"),"Отчёт","Report");
   const graph=element("div"), summary=element("div",null,"inline-summary");
   const foot=element("div",null,"inline-foot"), source=element("span");
   switches.append(plotButton,statsButton);
@@ -386,17 +415,23 @@ export function inlineReport(message,report,show,onPresent) {
   select(false);
 
   if(report.kind!=="python"){
-    title.textContent=(report.metric==="agents"?"Агенты":"Задачи")+" · "+report.title;
-    source.textContent="HoloStark · "+new Date(report.sampled_ms).toLocaleTimeString("ru-RU");
-    boardPreview(report,graph,summary);
-    return;
+    const render=()=>{
+      const project=report.project?report.title:t("Все проекты","All projects");
+      title.textContent=metricName(report.metric)+" · "+project;
+      source.textContent="HoloStark · "+sampleTime(report);
+      boardPreview(report,graph,summary);
+    };
+    render();
+    return onLanguageChange(render);
   }
 
-  title.textContent=report.figure.layout.title.text||"Результат расчёта";
+  if(report.figure.layout.title.text)renderAnswer(title,report.figure.layout.title.text);
+  else label(title,"Результат расчёта","Calculation result");
   source.textContent=report.source;
   seriesStats(summary,report.figure);
+  const off=onLanguageChange(()=>seriesStats(summary,report.figure));
   const plot=element("div",null,"plot");
-  const error=element("div","График недоступен. Откройте «Отчёт».");
+  const error=label(element("div"),"График недоступен. Откройте «Отчёт».","Chart unavailable. Open the report.");
   error.hidden=true;
   graph.append(plot,error);
   const nodes={pythonChart:card,pythonTitle:title,pythonPlot:plot,pythonSource:source,pythonError:error};
@@ -408,6 +443,7 @@ export function inlineReport(message,report,show,onPresent) {
   });
   visible.observe(graph);
   return ()=>{
+    off();
     visible.disconnect();
     chart.resize.disconnect();
     chart.release();
