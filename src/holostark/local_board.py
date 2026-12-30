@@ -21,14 +21,14 @@ def _card(spec: AgentSpec, events: list[dict]) -> dict:
         history = spec.history()
         if not history:
             timestamp = (spec.directory / "agent.json").stat().st_mtime_ns // 1_000_000
-            result = {"state": "queued", "ts": timestamp, "note": "Готов к первому запуску"}
+            result = {"state": "queued", "ts": timestamp, "note": "Ready for the first run"}
         else:
             result = history[0]
             if result["state"] == "working" and state not in (AgentState.RUNNING, AgentState.STOPPING):
-                result.update(state="stopped", note="Проход завершился без итогового отчёта")
+                result.update(state="stopped", note="Run ended without a final report")
             events.extend(base | entry for entry in history)
     except (OSError, ValueError):
-        result = {"state": "blocked", "ts": 0, "note": "Проверьте локальные файлы агента"}
+        result = {"state": "blocked", "ts": 0, "note": "Check the agent's local files"}
     return base | result
 
 
@@ -43,7 +43,7 @@ class LocalBoard:
         events = []
         cards = [_card(spec, events) for spec in specs]
         chats = [{"run": run, "title": run} for run in sorted({card["run"] for card in cards})]
-        projects = [{"id": "local", "title": "Локальные агенты", "chats": chats}] if chats else []
+        projects = [{"id": "local", "title": "Local agents", "chats": chats}] if chats else []
         events.sort(key=lambda event: event["ts"], reverse=True)
         return {"projects": projects, "cards": cards, "events": events, "tasks": []}
 

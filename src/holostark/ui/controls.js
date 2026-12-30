@@ -2,16 +2,16 @@ import {AgentInbox} from "./inbox.js";
 
 // Process lifecycle and the last reported work status are independent.
 const labels = {
-  starting:"Запускается", enabled:"Расписание включено", running:"Работает", stopping:"Завершает проход", paused:"На паузе",
-  stopped:"Остановлен", failed:"Ошибка запуска или работы", done:"Завершён", unavailable:"Нет связи"
+  starting:"Starting", enabled:"Schedule enabled", running:"Running", stopping:"Finishing run", paused:"Paused",
+  stopped:"Stopped", failed:"Failed", done:"Completed", unavailable:"Unavailable"
 };
-const reportTime = new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const reportTime = new Intl.DateTimeFormat("en-US",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 
 function monitorHint(state,item) {
-  if (state==="paused") return "«Старт» возобновит выбранные задачи при ближайшей проверке расписания.";
-  if (state==="running") return "По кнопке «Пауза» агент завершит текущую проверку и остановится.";
-  if (item.options && !item.options.some(o=>o.enabled)) return "Все задачи выключены. Выберите нужные задачи.";
-  return "Агент ждёт следующего запуска. Пауза сохранится до нажатия «Старт».";
+  if (state==="paused") return "Start resumes the selected tasks at the next scheduled check.";
+  if (state==="running") return "Select Pause to stop after the current check.";
+  if (item.options && !item.options.some(o=>o.enabled)) return "All tasks are off. Select the tasks to run.";
+  return "Waiting for the next scheduled run. Select Pause to suspend the schedule.";
 }
 
 function element(name,text,cls) {
@@ -101,7 +101,7 @@ export class AgentControls {
         body,AbortSignal.timeout(15000));
       this.items = this.items.map(row=>row.id===updated.id ? updated : row);
     } catch {
-      this.errors.set(item.id,"Изменение не подтверждено. Проверьте статус.");
+      this.errors.set(item.id,"Could not confirm the change. Check the agent status.");
     } finally {
       this.busy.delete(item.id);
       this.render();
@@ -112,7 +112,7 @@ export class AgentControls {
   details(node,agent) {
     this.detail = {node,agent};
     this.render();
-    if (!node.childElementCount) node.append(element("small","Только отчёты · управление агентом не подключено"));
+    if (!node.childElementCount) node.append(element("small","Reports only · Agent controls are unavailable"));
   }
 
   render() {
@@ -163,11 +163,11 @@ export class AgentControls {
     const info = element("div","");
     info.append(element("strong",item.name+" · "+labels[state]));
     const hint = item.type==="delegate" ?
-      (item.synced ? item.provider+" · "+item.run : "Статус на доске не подтверждён") :
-      state==="stopping" ? "Новые запуски отключены. Текущий проход завершается." :
-      state==="unavailable" ? "Управление недоступно" :
+      (item.synced ? item.provider+" · "+item.run : "Board status unconfirmed") :
+      state==="stopping" ? "New runs are disabled. The current run is finishing." :
+      state==="unavailable" ? "Controls unavailable" :
       monitor ? monitorHint(state,item) :
-      "Процесс HoloStark";
+      "HoloStark process";
     info.append(element("small",this.errors.get(item.id)||hint));
     section.append(info);
     if (item.options) {
@@ -184,13 +184,13 @@ export class AgentControls {
       section.append(flags);
     }
     if (item.inbox && !this.run) {
-      const link = element("a","Вопросы и ответы");
+      const link = element("a","Questions and answers");
       link.href = "#board?run="+encodeURIComponent(item.run);
       link.onclick = () => { this.openInbox = item.id; };
       section.append(link);
     }
     if (item.actions?.includes("send")) {
-      const follow = element("button","Продолжить");
+      const follow = element("button","Continue");
       follow.type = "button";
       follow.disabled = !this.online || this.busy.has(item.id);
       follow.onclick = () => this.followup(item);
@@ -199,8 +199,8 @@ export class AgentControls {
     const active = state==="running" || state==="enabled";
     if (!["unavailable","stopping","starting"].includes(state) &&
         (!item.actions || item.actions.includes(active?"stop":"start"))) {
-      const label = active ? (monitor?"Пауза":"Стоп") : (monitor?"Старт":item.type==="delegate"?"Повторить":"Запустить");
-      const button = element("button",this.busy.has(item.id)?"Подождите…":label);
+      const label = monitor ? (active ? "Pause" : "Start") : active ? "Stop" : item.type==="delegate" ? "Retry" : "Run";
+      const button = element("button",this.busy.has(item.id)?"Please wait…":label);
       button.type = "button";
       button.disabled = this.busy.has(item.id);
       button.setAttribute("aria-label",label+" · "+item.name);
@@ -210,7 +210,7 @@ export class AgentControls {
     }
     if (monitor && report) {
       const details = element("details","","monitor-report");
-      const title = report.state==="working" && state==="running" ? "Ход работы" : "Последний отчёт";
+      const title = report.state==="working" && state==="running" ? "In progress" : "Latest report";
       const summary = element("summary",title+" · "+reportTime.format(report.ts));
       details.append(summary,element("small",report.note));
       section.append(details);
@@ -224,15 +224,15 @@ export class AgentControls {
     section.dataset.state = state;
     const info = element("div","","local-identity");
     info.append(element("strong",item.name),element("small",item.run+" / "+item.agent));
-    const badge = element("span",state==="enabled"?"Готов к запуску":labels[state],"local-state");
+    const badge = element("span",state==="enabled"?"Ready":labels[state],"local-state");
     const outcome = element("div","","local-result");
     const error = this.errors.get(item.id);
-    const label = report?.state==="working" ? "Ход работы" : "Последний отчёт";
+    const label = report?.state==="working" ? "In progress" : "Latest report";
     if (report && report.state!=="queued") {
       outcome.append(element("small",label+" · "+reportTime.format(report.ts)));
     }
-    const hint = item.failed && report?.state!=="blocked" ? "Ошибка запуска. Проверьте agent.py." :
-      report?.note || "Нажмите «Запустить» для первой проверки.";
+    const hint = item.failed && report?.state!=="blocked" ? "Could not start the agent. Check agent.py." :
+      report?.note || "Select Run to start the first check.";
     outcome.append(element("p",error || hint));
     if (error || item.failed || report?.state==="blocked") outcome.dataset.error = "";
     section.append(info,badge,outcome);
@@ -246,11 +246,11 @@ export class AgentControls {
       button.onclick = () => control.change(item,{action:key});
       actions.append(button);
     }
-    if (state==="enabled") action("Запустить","start",this);
-    if (["enabled","running","starting"].includes(state)) action("Пауза","pause",this);
-    if (state==="paused") action("Снять с паузы","resume",this);
-    if (state==="stopping") actions.append(element("small","Завершает текущий проход перед паузой"));
-    if (state==="paused") actions.append(element("small","Снятие паузы не запускает проверку"));
+    if (state==="enabled") action("Run","start",this);
+    if (["enabled","running","starting"].includes(state)) action("Pause","pause",this);
+    if (state==="paused") action("Resume","resume",this);
+    if (state==="stopping") actions.append(element("small","Pausing after the current run"));
+    if (state==="paused") actions.append(element("small","Resume allows future checks. Select Run for an immediate check."));
     section.append(actions);
     return section;
   }

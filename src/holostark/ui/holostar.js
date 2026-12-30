@@ -50,7 +50,7 @@ class BoardFeed {
     });
     if (response.status === 204) return null;
     const value = await response.json();
-    if (!response.ok) throw Error(value.error || "Проверьте поля формы и подключение.");
+    if (!response.ok) throw Error(value.error || "Check the form fields and your connection.");
     return value;
   }
 
@@ -311,7 +311,7 @@ export class ProjectBoard {
     this.controls?.select(this.run,this.tab,cards);
     this.sidebar(projects);
     $("summary").replaceChildren();
-    for (const [state,label] of [["working","в работе"],["blocked",this.localAgents?"с ошибкой":"перепроверка"],["done","готово"]]) {
+    for (const [state,label] of [["working","working"],["blocked",this.localAgents?"blocked":"in review"],["done","done"]]) {
       const metric = el("span",this.agents.filter(a => a.state === state).length + " " + label,"status");
       metric.dataset.state = state;
       $("summary").append(metric);
@@ -428,6 +428,7 @@ export class ProjectBoard {
 
   modal(title, save, label="Сохранить") {
     const $ = this.$;
+    $("sheet").removeAttribute("lang");
     $("caption").textContent = title;
     $("error").textContent = "";
     $("fields").replaceChildren();
@@ -466,22 +467,23 @@ export class ProjectBoard {
   }
 
   newLocal(initial="basic") {
-    const fields = this.modal("Свой агент", async () => {
+    const fields = this.modal("New agent", async () => {
       const body = {name:id.value,run:run.value,title:title.value.trim() || id.value,template:template.value};
       const created = await this.feed.request("/local-agents",body,AbortSignal.timeout(10000));
       this.controls.refresh();
       return created.run;
-    },"Создать агента");
-    const template = this.field("Шаблон","select");
-    options(template,[["basic","Python · свой код"],["telegram","Telegram · мониторинг каналов"]],initial);
-    const id = this.field("ID агента","input",80);
-    const title = this.field("Название на доске","input",80);
-    const run = this.field("Канал проекта (RUN)","input",80);
+    },"Create agent");
+    this.$("sheet").lang = "en";
+    const template = this.field("Template","select");
+    options(template,[["basic","Custom Python"],["telegram","Telegram channels"]],initial);
+    const id = this.field("Agent ID","input",80);
+    const title = this.field("Display name","input",80);
+    const run = this.field("Project channel (RUN)","input",80);
     run.value = this.run || "demo";
     for (const input of [id,run]) {
       input.required = true;
       input.pattern = "[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,79}";
-      input.title = "Латиница, цифры и подчёркивания. Точки и дефисы допустимы после первого символа.";
+      input.title = "Use letters A–Z, digits or underscores. Dots and hyphens are allowed after the first character.";
       input.spellcheck = false;
     }
     const preview = el("div",null,"local-preview");
@@ -494,8 +496,8 @@ export class ProjectBoard {
       title.placeholder = id.value || id.placeholder;
       path.textContent = (id.value || id.placeholder) + "/agent.py";
       help.textContent = telegram ?
-        "Первый запуск проверит тестовые посты. Для своих каналов настройте channels.json и положите токен отдельного бота в bot.token." :
-        "Шаблон выведет приветствие. Замените метод check() своей логикой. Кнопка «Запустить» выполнит один проход.";
+        "The first run checks sample posts. For live channels, configure channels.json and save a dedicated bot token in bot.token." :
+        "The sample prints a greeting. Edit check() to add your own logic. Select Run for one check.";
     };
     template.onchange = id.oninput = refresh;
     refresh();

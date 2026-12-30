@@ -97,7 +97,7 @@ class HoloStarCollaboration:
         rows = await self.reader.request_json("monitors", params={"run": run} if run else {}, expected=list)
         items = self._parse(rows, MonitorReport, run)
         if len(items) > MAX_SOURCES or len({(item.run, item.agent) for item in items}) != len(items):
-            raise ProviderError("Не удалось подтвердить список наблюдений.")
+            raise ProviderError("Could not validate the list of monitors.")
         return items
 
     async def messages(self, run: str):

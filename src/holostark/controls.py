@@ -227,7 +227,7 @@ class LocalControl:
         try:
             state = (await asyncio.to_thread(self.spec.status)).value
         except OSError as exc:
-            raise ProviderError("Не удалось прочитать состояние агента.") from exc
+            raise ProviderError("Could not read the agent status.") from exc
         process = (await self.process.status())["state"]
         if process == "running" and state == "enabled":
             state = "starting"
@@ -243,9 +243,9 @@ class LocalControl:
             elif action == "resume" and state == "paused":
                 await asyncio.to_thread(self.spec.resume)
             else:
-                raise Conflict("Состояние локального агента изменилось.")
+                raise Conflict("The local agent's status changed. Refresh and try again.")
         except OSError as exc:
-            raise ProviderError("Не удалось изменить состояние агента.") from exc
+            raise ProviderError("Could not change the agent status.") from exc
 
     async def close(self):
         await self.process.close()
@@ -293,14 +293,16 @@ class AgentControls(IAgentRuntime):
 
         async with self.create_lock:
             if len(self.targets) >= MAX_AGENTS:
-                raise Conflict("В одном каталоге доступно до 24 агентов.")
+                raise Conflict(f"This board supports up to {MAX_AGENTS} agents.")
             try:
                 spec = AgentSpec(self.directory / body.name, body.run, body.title)
                 if self._duplicate(spec):
-                    raise Conflict("ID или название уже занято. Выберите другое.")
+                    raise Conflict("This agent ID or display name is already in use. Choose another.")
                 await asyncio.to_thread(create, self.directory, body.name, body.run, body.title, body.template)
             except (OSError, ValueError) as exc:
-                raise Conflict("Проверьте имя и права на папку агента. Существующие файлы сохранены.") from exc
+                raise Conflict(
+                    "Check the agent folder name and permissions. Existing files are unchanged."
+                ) from exc
             self._attach(spec)
             return await self.describe(body.name)
 

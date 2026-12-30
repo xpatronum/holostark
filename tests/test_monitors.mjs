@@ -45,15 +45,18 @@ test("data stays scoped, text-only and independent of permission to launch work"
     await next();
     assert.deepEqual(calls,[["/monitors?run=a",null]]);
     assert.equal(root.children.length,1);
+    assert.match(root.words,/Needs input/);
     assert.ok(root.words.includes(danger));
     assert.ok(!root.words.includes("Report b"));
     const item = root.firstElementChild;
     item.open=true;
     panel.update([row("a")]);
     assert.equal(item.dataset.level,"ok");
+    assert.match(root.words,/Healthy/);
     assert.equal(root.firstElementChild,item);
     assert.equal(item.open,true);
     panel.update([{...row("a",["error"]),error:"stale"}]);
+    assert.match(root.words,/Last available data/);
     assert.ok(!root.words.includes(danger));
     assert.ok(!root.words.includes("Report a"));
     panel.update([]);
@@ -96,6 +99,7 @@ test("a late response after the deadline never leaves the previous good state on
     finish([row("a")]);
     await next();
     assert.equal(root.firstElementChild.dataset.level,"timeout");
+    assert.match(root.words,/Timed out/);
     assert.doesNotMatch(root.words,/Report a/);
     assert.doesNotMatch(root.words,/Count/);
   } finally {panel.select(false,"a","board")}

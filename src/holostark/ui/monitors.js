@@ -1,10 +1,10 @@
 // The panel reads only public, aggregate observations. Control and inbox permissions stay separate.
 const labels = {
-  ok:"В норме", owner:"Нужно участие", warning:"Есть замечания", error:"Сбой",
-  unavailable:"Нет связи", timeout:"Нет ответа", invalid:"Ошибка данных", stale:"Данные устарели"
+  ok:"Healthy", owner:"Needs input", warning:"Warning", error:"Error",
+  unavailable:"Unavailable", timeout:"Timed out", invalid:"Invalid data", stale:"Outdated"
 };
-const stamp = new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
-const number = new Intl.NumberFormat("ru-RU",{maximumSignificantDigits:12});
+const stamp = new Intl.DateTimeFormat("en-US",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const number = new Intl.NumberFormat("en-US",{maximumSignificantDigits:12});
 
 function node(tag,text,cls) {
   const item = document.createElement(tag);
@@ -25,8 +25,8 @@ function render(report,detail) {
   detail.dataset.level = level;
   const summary = detail.firstElementChild;
   const status = node("span",labels[level],"watch-state");
-  const text = error && error!=="stale" ? "Не удалось получить свежие данные" :
-    error ? "Последние доступные данные" : sample.summary;
+  const text = error && error!=="stale" ? "Could not refresh data" :
+    error ? "Last available data" : sample.summary;
   const time = node("time",stamp.format(sample?.observed_ms ?? checked));
   time.dateTime = new Date(sample?.observed_ms ?? checked).toISOString();
   summary.replaceChildren(node("strong",name),status,node("span",text,"watch-summary"),time);

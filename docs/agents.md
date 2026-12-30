@@ -1,6 +1,6 @@
 # HoloStark agent SDK
 
-[Quickstart](#your-first-agent) · [API adapters](#connect-an-api) · [Telegram](#monitor-telegram-channels) · [Workspace](#start-a-workspace) · [IAgent](#native-python-agents) · [IMonitor](#monitor-a-worker-or-an-external-result) · [RU](agents.ru.md)
+[Quickstart](#your-first-agent) · [API adapters](#connect-an-api) · [Telegram](#monitor-telegram-channels) · [Workspace](#start-a-workspace) · [IAgent](#native-python-agents) · [IMonitor](#monitor-a-worker-or-an-external-result)
 
 ## Your first agent
 

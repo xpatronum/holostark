@@ -154,10 +154,10 @@ test('pause and start follow the monitor even when its last task was blocked',as
                {run:'two',agent:'a',state:'done',ts:1100,note:'Other channel'}];
   control.select('one','board',cards);
   const button=()=>host.children[0].children.find(node=>node.dataset.action);
-  assert.equal(button().textContent,'Пауза');
+  assert.equal(button().textContent,'Pause');
   assert.equal(host.children[0].children.at(-1).children[1].textContent,'Pending form');
   await Promise.all([button().onclick(),control.change(item,{action:'stop'})]);
-  assert.equal(button().textContent,'Старт');
+  assert.equal(button().textContent,'Start');
   await button().onclick();
   assert.deepEqual(calls,[['/controls/watch',{action:'stop'}],['/controls/watch',{action:'start'}]]);
   control.items=[{...item,state:'stopping'}];
@@ -186,8 +186,10 @@ test('local controls keep running once distinct from resuming the schedule',asyn
   const buttons=()=>host.children[0].children.at(-1).children.filter(b=>b.dataset.action);
   assert.equal(host.children[0].children[2].children.at(-1).textContent,'2 matches');
   assert.deepEqual(buttons().map(b=>b.dataset.action),['start','pause']);
+  assert.deepEqual(buttons().map(b=>b.textContent),['Run','Pause']);
   await buttons()[1].onclick();
   assert.deepEqual(buttons().map(b=>b.dataset.action),['resume']);
+  assert.equal(buttons()[0].textContent,'Resume');
   await buttons()[0].onclick();
   assert.deepEqual(calls.map(c=>c[1]),['pause','resume']);
   await buttons()[0].onclick();

@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX agent controls
 BASE = "http://127.0.0.1:8097"
 CREATE = "/api/workspace/local-agents"
 CONTROLS = "/api/workspace/controls"
-EXAMPLE = {"name": "news", "title": "Сводка", "run": "demo", "template": "telegram"}
+EXAMPLE = {"name": "news", "title": "Café news", "run": "demo", "template": "telegram"}
 
 
 def authorize(client):
@@ -68,7 +68,9 @@ def test_empty_dashboard_creates_but_does_not_run_code(local):
     ]
     assert (folder / "news/bot.token").stat().st_mode & 0o077 == 0
     assert (folder / "news/bot.token").read_bytes() == b""
-    assert client.post(CREATE, json=EXAMPLE, headers=headers).status_code == 409
+    duplicate = client.post(CREATE, json=EXAMPLE, headers=headers)
+    assert duplicate.status_code == 409
+    assert "already in use" in duplicate.json()["error"]
     assert client.post(CREATE, json=EXAMPLE | {"name": "other"}, headers=headers).status_code == 409
     assert not (folder / "other").exists()
     card = client.get("/api/board?timeline=true", headers=headers).json()["cards"][0]

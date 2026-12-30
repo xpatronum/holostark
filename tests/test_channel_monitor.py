@@ -25,7 +25,7 @@ def enable(agent, **overrides):
     token = agent.directory / "bot.token"
     token.write_text(TOKEN)
     token.chmod(0o600)
-    config = {"mode": "live", "channels": ["@News", "-101"], "keywords": ["СБОРКА"], "timeout_seconds": 2}
+    config = {"mode": "live", "channels": ["@News", "-101"], "keywords": ["CAFÉ"], "timeout_seconds": 2}
     write_json(agent.directory / "channels.json", config | overrides)
 
 
@@ -54,10 +54,10 @@ def test_filters_before_matching_and_acknowledges_only_a_committed_batch(telegra
     enable(spec)
     updates = [
         {"update_id": 1, "message": {"text": "private"}},
-        post(2, text="Сборка Linux"),
-        post(2, text="Сборка Linux"),
-        post(3, -101, username="private", caption="сборка macOS"),
-        post(4, -102, username="other", text="сборка"),
+        post(2, text="Café opens on Monday"),
+        post(2, text="Café opens on Monday"),
+        post(3, -101, username="private", caption="Visit the café on Friday"),
+        post(4, -102, username="other", text="café"),
         post(5, text="unrelated"),
         {"update_id": 6, "edited_channel_post": {}},
     ]

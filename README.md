@@ -89,7 +89,7 @@ uv run --locked holostark-agent run queue
 
 [`LocalAgent`](src/holostark/sdk/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. Run `uv run --locked holostark-agent board` to inspect both agents in a browser.
 
-[Agent guide](docs/agents.md#your-first-agent) · [Live Telegram setup](docs/agents.md#monitor-telegram-channels) · [Custom API](docs/agents.md#connect-an-api) · [RU](docs/agents.ru.md)
+[Agent guide](docs/agents.md#your-first-agent) · [Live Telegram setup](docs/agents.md#monitor-telegram-channels) · [Custom API](docs/agents.md#connect-an-api)
 
 ### Workspace and agents
 
