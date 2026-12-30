@@ -53,9 +53,12 @@ class BoardSettings(Settings):
     socket: str | None = None
     interactive: bool = False
     backlog: bool = False
+    agent_directory: str | None = None
 
     @model_validator(mode="after")
     def single_address(self):
+        if self.agent_directory and (self.type != "workspace" or not self.interactive):
+            raise ValueError("local agents require an interactive workspace")
         if self.type=="workspace":
             if "port" in self.model_fields_set or os.name != "posix":
                 raise ValueError("the workspace uses a local Unix socket")
@@ -64,6 +67,19 @@ class BoardSettings(Settings):
         if self.socket and ("port" in self.model_fields_set or not Path(self.socket).is_absolute()
                             or "\x00" in self.socket or os.name != "posix"):
             raise ValueError("use an absolute Unix socket path instead of a port")
+        return self
+
+
+class LocalBoardSettings(Settings):
+    """A trusted directory of Python agents, without a workspace service."""
+
+    type: Literal["local"]
+    agent_directory: str
+
+    @model_validator(mode="after")
+    def require_posix(self):
+        if os.name != "posix":
+            raise ValueError("local Python agents require macOS or Linux")
         return self
 
 
@@ -141,6 +157,23 @@ class Anthropic(Model):
     type: Literal["anthropic"]
 
 
+ModelSettings = Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")]
+
+
+class SameTurnCues(Settings):
+    mode: Literal["same_turn"] = "same_turn"
+
+
+class DisabledCues(Settings):
+    mode: Literal["disabled"]
+
+
+class ParallelCues(Settings):
+    mode: Literal["parallel"]
+    llm: ModelSettings
+    timeout: float = Field(default=3, gt=0, le=30)
+
+
 CuePrompt = Annotated[str, Field(max_length=300)]
 CueStyle = Literal["silence", "neutral", "detail", "joke"]
 CueWeight = Annotated[int, Field(ge=0, le=100)]
@@ -150,11 +183,19 @@ class CuePrompts(Settings):
     neutral: CuePrompt = "Коротко отреагируй на тему запроса, без шаблонных фраз."
     detail: CuePrompt = "Назови одну конкретную деталь запроса, которую стоит проверить."
     joke: CuePrompt = "Добавь лёгкую сухую иронию по теме, без насмешек над пользователем."
+    parallel: CuePrompt = (
+        "Ты пишешь вступление для Джарвиса, пока он только начинает работу. Результат ещё неизвестен. "
+        "Дай одну фразу до семи слов на языке собеседника без обращений, вопросов, обещаний и личных данных. "
+        "Не выполняй запрос, не сообщай факты и не отвечай на вопрос."
+    )
 
 
 class SpeechSettings(Settings):
     wake_reply: str = Field(default="Слушаю, сэр.", max_length=100)
     repeat_wake_reply: str = Field(default="Слушаю.", max_length=100)
+    cue_provider: Annotated[SameTurnCues | ParallelCues | DisabledCues, Field(discriminator="mode")] = Field(
+        default_factory=SameTurnCues
+    )
     model_cues: dict[CueStyle, CueWeight] | None = Field(
         default_factory=lambda: {"silence": 40, "neutral": 15, "detail": 20, "joke": 25}
     )
@@ -174,9 +215,8 @@ class SpeechSettings(Settings):
     @classmethod
     def preserve_local_cues(cls, data):
         # Older configs can explicitly disable an individual cue with null.
-        if isinstance(data, dict) and "model_cues" not in data and data.keys() & {
-            "web_reply", "board_reply", "waiting_reply"
-        }:
+        if (isinstance(data, dict) and not data.keys() & {"model_cues", "cue_provider"}
+                and data.keys() & {"web_reply", "board_reply", "waiting_reply"}):
             return {**data, "model_cues": None}
         return data
 
@@ -186,6 +226,12 @@ class SpeechSettings(Settings):
         if weights is not None and not any(weights.values()):
             raise ValueError("give at least one voice style or silence a positive weight")
         return weights
+
+    @model_validator(mode="after")
+    def check_parallel_cues(self):
+        if isinstance(self.cue_provider, ParallelCues) and self.model_cues is None:
+            raise ValueError("parallel voice cues require model_cues weights")
+        return self
 
 
 ControlId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}$")]
@@ -254,7 +300,7 @@ AgentControl = Annotated[MonitorSettings | ProcessSettings, Field(discriminator=
 class ConsoleConfig(Settings):
     delegation: DelegationSettings | None = None
     agent_controls: dict[ControlId, AgentControl] = Field(default_factory=dict, max_length=24)
-    board: Annotated[BoardSettings | RethinkSettings, Field(discriminator="type")] | None = None
+    board: Annotated[BoardSettings | LocalBoardSettings | RethinkSettings, Field(discriminator="type")] | None = None
     voice: VoicePolicy = Field(default_factory=VoicePolicy)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
     history_turns: int = Field(default=6, ge=0, le=50)
@@ -262,7 +308,7 @@ class ConsoleConfig(Settings):
         default_factory=lambda: Codex(type="codex")
     )
     microphone: MicrophoneSettings = Field(default_factory=MicrophoneSettings)
-    llm: Annotated[OpenAICompatible | Anthropic, Field(discriminator="type")] | None = None
+    llm: ModelSettings | None = None
 
     @model_validator(mode="after")
     def check_pair(self):
@@ -310,6 +356,9 @@ def load_config(path: str | Path | None = None) -> ConsoleConfig:
         if len(data) > 65536:
             raise ValueError("Console config exceeds 64 KiB.")
         config = ConsoleConfig.model_validate(yaml.load(data, Loader=_Loader))
+        board = config.board
+        if isinstance(board, (BoardSettings, LocalBoardSettings)) and board.agent_directory:
+            board.agent_directory = str((path.parent / Path(board.agent_directory).expanduser()).resolve())
         wake = config.microphone.wake_word
         if wake and not wake.source.startswith("hf://"):
             wake.source = str((path.parent / Path(wake.source).expanduser()).resolve())

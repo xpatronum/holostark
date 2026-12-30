@@ -83,6 +83,35 @@ def hub(monkeypatch):
             r.db_drop(name).run(conn)
 
 
+def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monkeypatch):
+    client, socket = hub
+    for key in ("RUN", "AGENT_ID"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOLOSTARK_AGENTS_DIR", str(tmp_path / "agents"))
+    command = [sys.executable, "-B", "-m", "src.holostark.hub.cli"]
+
+    def invoke(*args):
+        subprocess.run([*command, *args], check=True, timeout=8, capture_output=True)
+
+    invoke("new", "news", "--template", "telegram", "--run", "channel")
+    invoke("run", "news")
+    assert not client.get("/api/board?run=channel").json()["cards"]
+    invoke("run", "news", "--publish")
+    invoke("run", "news", "--publish")
+    for _ in range(60):
+        board = client.get("/api/board?run=channel").json()
+        if len(board["events"]) == 6:
+            break
+        time.sleep(.1)
+    assert not list((socket.parent / "events").glob("*.json"))
+    assert len(board["cards"]) == 1
+    assert len(board["events"]) == 6
+    card = board["cards"][0]
+    assert (card["run"], card["agent"], card["state"]) == ("channel", "news", "done")
+    assert "mode=sample posts=2 matches=1" in card["note"]
+    assert "Python release notes" not in str(board)
+
+
 def test_native_hub(hub):
     client, _ = hub
     identity = {"run": "demo", "agent": "research"}

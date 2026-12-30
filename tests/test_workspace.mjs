@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {setLanguage} from '../src/holostark/ui/i18n.js';
 import {Backlog} from '../src/holostark/ui/workspace.js';
 
 class Node {
@@ -134,6 +135,92 @@ test('Python charts omit absent marker objects and render only the latest valida
   chart.clear();
   assert.equal(get('pythonPlot').data,null);
   assert.equal(get('pythonChart').hidden,true);
+});
+
+test('pause and start follow the monitor even when its last task was blocked',async t=>{
+  const {AgentControls}=await import('../src/holostark/ui/controls.js');
+  globalThis.document={createElement:()=>new Node()};
+  const host=new Node(), calls=[];
+  let item={id:'watch',type:'monitor',name:'WATCH',agent:'a',run:'one',state:'enabled'};
+  const control=new AgentControls(()=>host,{request:async(path,body)=>{
+    if(path==='/controls')return [item];
+    calls.push([path,body]);
+    item={...item,state:body.action==='stop'?'paused':'enabled'};
+    return item;
+  }});
+  t.after(()=>control.show(false));
+  control.visible=control.online=true;
+  control.items=[item];
+  const cards=[{run:'one',agent:'a',state:'blocked',ts:1000,note:'Pending form'},
+               {run:'two',agent:'a',state:'done',ts:1100,note:'Other channel'}];
+  control.select('one','board',cards);
+  const button=()=>host.children[0].children.find(node=>node.dataset.action);
+  assert.equal(button().textContent,'Пауза');
+  setLanguage('en',false);
+  t.after(()=>setLanguage('ru',false));
+  control.select('one','board',cards);
+  assert.equal(button().textContent,'Pause');
+  assert.equal(host.children[0].children.at(-1).children[1].textContent,'Pending form');
+  await Promise.all([button().onclick(),control.change(item,{action:'stop'})]);
+  assert.equal(button().textContent,'Start');
+  await button().onclick();
+  assert.deepEqual(calls,[['/controls/watch',{action:'stop'}],['/controls/watch',{action:'start'}]]);
+  control.items=[{...item,state:'stopping'}];
+  control.select('one','board',cards);
+  assert.equal(button(),undefined);
+  assert.equal(host.children[0].dataset.state,'stopping');
+});
+
+test('only the built-in SDK project label follows the interface language', async t=>{
+  const {ProjectBoard}=await import('../src/holostark/ui/holostar.js');
+  const board=Object.create(ProjectBoard.prototype);
+  board.data={projects:[{id:'local',title:'Local agents',chats:[{run:'demo',title:'My channel'}]}]};
+  board.updateProjects();
+  assert.equal(board.channels[0].project.title,'Local agents');
+  board.localAgents=true;
+  board.updateProjects();
+  assert.equal(board.channels[0].project.title,'Локальные агенты');
+  setLanguage('en',false);
+  t.after(()=>setLanguage('ru',false));
+  board.updateProjects();
+  assert.equal(board.channels[0].project.title,'Local agents');
+  assert.equal(board.channels[0].title,'My channel');
+});
+
+test('local controls keep running once distinct from resuming the schedule',async t=>{
+  const {AgentControls}=await import('../src/holostark/ui/controls.js');
+  globalThis.document={createElement:()=>new Node()};
+  const host=new Node(), calls=[];
+  let item={id:'news',type:'local',name:'News',agent:'news',run:'demo',state:'enabled'};
+  const control=new AgentControls(()=>host,{request:async(path,body)=>{
+    if(path==='/controls')return [item];
+    calls.push([path,body.action]);
+    item={...item,state:{start:'running',pause:'paused',resume:'enabled'}[body.action]};
+    return item;
+  }});
+  t.after(()=>control.show(false));
+  control.visible=control.online=true;
+  control.items=[item];
+  const reports=[{run:'demo',agent:'news',state:'done',ts:4000,note:'2 matches'},
+                 {run:'archive',agent:'news',state:'blocked',ts:5000,note:'Wrong channel'}];
+  control.select('demo','agents',reports);
+  const buttons=()=>host.children[0].children.at(-1).children.filter(b=>b.dataset.action);
+  assert.equal(host.children[0].children[2].children.at(-1).textContent,'2 matches');
+  assert.deepEqual(buttons().map(b=>b.dataset.action),['start','pause']);
+  assert.deepEqual(buttons().map(b=>b.textContent),['Запустить','Пауза']);
+  setLanguage('en',false);
+  t.after(()=>setLanguage('ru',false));
+  control.select('demo','agents',reports);
+  assert.deepEqual(buttons().map(b=>b.textContent),['Run','Pause']);
+  await buttons()[1].onclick();
+  assert.deepEqual(buttons().map(b=>b.dataset.action),['resume']);
+  assert.equal(buttons()[0].textContent,'Resume');
+  await buttons()[0].onclick();
+  assert.deepEqual(calls.map(c=>c[1]),['pause','resume']);
+  await buttons()[0].onclick();
+  assert.deepEqual(buttons().map(b=>b.dataset.action),['pause']);
+  control.select('archive','agents',reports);
+  assert.equal(host.hidden,true);
 });
 
 test('monitor switches use fixed keys and inbox polling stays in the active channel', async t=>{

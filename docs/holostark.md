@@ -76,12 +76,19 @@ For each turn, `Conversation` builds a fresh snapshot of the system instruction,
 
 ### Spoken progress
 
-With speech enabled, Codex can write one short introduction in the same turn as the answer. The console picks a style and asks for a separate, marked `commentary` message before any tool runs. It sends the introduction to the speech provider and keeps it out of the transcript, screen and subsequent conversation history. A bare wake word still gets a local acknowledgement from `wake_reply` or `repeat_wake_reply`.
+With speech enabled, HoloStark can speak one short introduction while you wait for an answer. The introduction stays out of the transcript, screen and subsequent conversation history. A bare wake word always uses the local `wake_reply` or `repeat_wake_reply` and skips both models.
+
+| `speech.cue_provider.mode` | How the introduction is written |
+|---|---|
+| `same_turn` (default) | Codex writes a marked `commentary` message before using tools. The main turn includes this work. Harnesses without a cue channel stay quiet unless you configured fixed phrases. |
+| `parallel` | A separate text model runs alongside any main harness. This can consume a second provider's quota. |
+| `disabled` | Skip all progress speech, including older fixed phrases. Wake acknowledgements and answers still work. |
 
 The [default settings](../configs/codex.example.yaml) use relative weights. A draw of `silence` skips the request for an introduction. The other styles guide the wording. A weight of 25 out of 100 for `joke` means the model gets that prompt on a quarter of draws. It can still skip the introduction for simple or sensitive questions.
 
 ```yaml
 speech:
+  cue_provider: {mode: same_turn}
   model_cues: {silence: 40, neutral: 15, detail: 20, joke: 25}
   waiting_delay: 4.5
   # Override any of neutral, detail or joke with a style instruction.
@@ -89,11 +96,32 @@ speech:
     detail: "Коротко назови, какие данные стоит сверить."
 ```
 
-Playback starts when a tool starts or when `waiting_delay` seconds have passed since the request, whichever comes first. Missing, invalid or repeated introductions stay silent. A ready answer cancels a cue that has not produced audio yet. Interrupting the turn stops both streams. `cue_timeout` limits synthesis of the optional introduction in seconds.
+A tool start or the expiry of `waiting_delay` makes the introduction eligible for playback. The delay runs from the start of the request. If the second model is still working, its line can play when ready. The first answer text cancels unfinished generation and any cue that has not produced audio yet. An audible cue finishes before the answer audio so the voices do not overlap. Text continues streaming. Interrupting the turn cancels both. `cue_timeout` limits synthesis of the optional introduction in seconds.
 
-Set `model_cues: null` to disable generated introductions. Other harnesses are quiet by default. Older configurations with explicit `web_reply`, `board_reply` or `waiting_reply` keys and no `model_cues` keep using only their configured phrases. Remove those three keys to switch to the new defaults. If both are configured, a compatible harness uses the model settings exclusively.
+Older configurations with explicit `web_reply`, `board_reply` or `waiting_reply` keys and no `model_cues` or `cue_provider` keep their configured phrases. Remove those three keys to switch to the new defaults. In `same_turn` mode, `model_cues: null` selects only the configured fixed phrases. Local Drama 3 can preload wake acknowledgements and fixed phrases. Set `preload_cues: false` to skip this step. HoloStark never caches generated introductions.
 
-At startup the console warms local Drama 3 with the fixed wake acknowledgements in model mode and any explicitly configured phrases. Set `preload_cues: false` to skip this step. Generated introductions are never cached.
+#### Parallel voice cues
+
+Start an OpenAI-compatible server and replace the example URL and model ID below with its settings. Merge this section into `configs/console.local.yaml` and restart the console. Keep your main `harness` and any top-level `llm` unchanged.
+
+```yaml
+speech:
+  cue_provider:
+    mode: parallel
+    timeout: 3
+    llm:
+      type: openai_compatible
+      base_url: http://127.0.0.1:8000/v1
+      model: your-served-model
+      max_tokens: 48
+  waiting_delay: 0.5
+```
+
+The nested `llm` supports the same OpenAI-compatible and Anthropic protocols as [direct mode](#choose-an-assistant). For authentication, use `api_key: ${CUE_API_KEY}` in that block and supply the key in the server environment. A separate local endpoint can still compete with the main model for compute.
+
+When speech is on and the style draw selects an introduction, HoloStark sends **the current typed or verified spoken request** and a style instruction to the second model. This happens before the answer is ready, even for requests that finish quickly. The second model receives no prior turns, tool results or workspace snapshot. Cancellation cannot recall data already sent.
+
+`timeout` bounds model generation in seconds. A timeout, failed request, unmarked output or repeated line leaves the turn quiet. The console accepts a marked phrase of at most seven words and 72 characters. This format check cannot verify that a claim is true. Choose a model that can follow the instruction to avoid reporting results. Tune the writing instruction with `speech.cue_prompts.parallel`. The adapter adds the output format.
 
 ### Agent runtimes
 
@@ -154,6 +182,7 @@ A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The r
 - **Speech** (`"speech"`) implements [`ISpeechProvider`](../src/tts/mask.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. Voice Lab uses `IVoiceEngine` for synthesis jobs and reference comparisons.
 - **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
 - **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for the answer and ends a successful turn with one `TurnCompleted`. A harness with a separate user-facing commentary channel can set `supports_voice_cues = True`. When `request.cue_prompt` is present, emit at most one `VoiceCue` before tools or answer text. Never forward reasoning or tool output as a cue. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
+- **Spoken introductions** use [`IVoiceCueProvider`](../src/holostark/cues.py). Inject one through `Conversation(cue_provider=...)`. Its synchronous `plan(query, style)` returns a `CuePlan` with either a main-turn prompt, an async generation callback or neither. Keep network I/O inside the callback, bound its runtime and propagate cancellation.
 - **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../src/asr/mask.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. After speaker verification in the console the worker calls `start_verified()` for the initial address or `start_follow_up()` inside the conversation window. Both default to `start()`. Wake-aware plugins can retry a missed name locally in the first case and skip keyword detection in the second. The server enforces the [window and speaker checks](live-voice.md#continue-without-repeating-the-name).
 - **Wake word** (`"wake"`) implements [`IWakeDetector`](../src/asr/mask.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server uses the first registered detector and owns one instance per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser cannot select a detector or assert a match.
 
@@ -163,7 +192,7 @@ Release resources in a `finally` block inside each generator. Use `src.holostark
 
 ## Web search and board access
 
-Start the [bundled workspace API](agents.md#start-a-workspace). Web search and board access are independent. To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run`. The default setup already includes the Jarvis v2 detector.
+Web search works on its own. For board access, start the [bundled workspace API](agents.md#start-a-workspace). To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run`. The default setup already includes the Jarvis v2 detector.
 
 ```yaml
 harness:
@@ -244,4 +273,4 @@ An `audio` event gives the sample rate in `rate`. A progress cue has `cue: true`
 
 ## Data flow
 
-The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. The speech provider receives phrases from the answer. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.
+The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. [Parallel voice cues](#parallel-voice-cues) can send the current request to a second model. The speech provider receives spoken introductions and answer phrases. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.

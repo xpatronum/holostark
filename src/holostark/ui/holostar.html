@@ -62,6 +62,7 @@
           <button id="newProject" hidden data-en="Project"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Проект</button>
           <button id="newChannel" hidden data-en="Channel"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Канал</button>
           <button id="newAgent" hidden data-en="Agent"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Агент</button>
+          <button id="newLocal" class="primary" data-en="New agent" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Новый агент</button>
           <button id="newTask" class="primary" aria-label="Новая задача" data-en-aria-label="New task" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg><span data-en="Task">Задача</span></button>
         </div>
       </div>
@@ -74,9 +75,19 @@
       </div>
       <div class="context">
         <button id="copy" hidden data-en="Copy channel ID">Скопировать ID канала</button>
+        <span id="localHint" hidden data-en="Local agents · Python">Локальные агенты · Python</span>
         <span id="readonly" hidden data-en="Read only">Только чтение</span>
       </div>
       <div id="agentControls" role="region" aria-label="Управление агентами" data-en-aria-label="Agent controls" aria-live="polite" hidden></div>
+      <section id="firstAgent" class="panel" hidden>
+        <div>
+          <h2 data-en="Create your first agent">Создайте первого агента</h2>
+          <p data-en="Start with Python or try a Telegram example. Both templates work without API keys.">Выберите Python или пример для Telegram. Оба шаблона работают без ключей API.</p>
+        </div>
+        <button id="startPython"><strong data-en="Custom Python">Свой Python-агент</strong><small data-en="Add your logic to check() in agent.py">Добавьте свою проверку в метод check() в agent.py</small></button>
+        <button id="startTelegram"><strong data-en="Telegram channels">Каналы Telegram</strong><small data-en="Find keywords in sample posts">Найдите ключевые слова в примерах постов</small></button>
+      </section>
+      <section id="agentMonitors" aria-label="Состояние агентов" data-en-aria-label="Agent health" hidden></section>
       <div id="agentInboxes"></div>
       <section id="overview" aria-label="Агенты по проектам" data-en-aria-label="Agents by project" hidden>
         <div class="overview-tools">

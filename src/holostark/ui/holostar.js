@@ -22,11 +22,12 @@ export class ProjectBoard {
   drafts = new Map();
   data = {projects:[],cards:[],tasks:[],events:[]};
 
-  constructor(get, token, native, controls, collaboration) {
+  constructor(get, token, native, controls, collaboration, MonitorPanel, localAgents) {
     this.host = get("holostar");
     this.native = native;
     this.collaboration = collaboration;
     this.editable = native || collaboration;
+    this.localAgents = localAgents;
     this.root = this.host.attachShadow({mode:"open"});
     this.root.append(get("starTemplate").content.cloneNode(true));
     const $ = this.$ = id => this.root.getElementById(id);
@@ -34,8 +35,19 @@ export class ProjectBoard {
     if (collaboration) this.feed.onIdle = () => {
       if (this.tab === "messages" && this.run) this.messages();
     };
+    if (collaboration && MonitorPanel) this.monitors = new MonitorPanel($("agentMonitors"),this.feed);
     if (controls) {
       this.controls = new AgentControls($,this.feed);
+      if (localAgents && $("newLocal")) {
+        this.feed.onLocalResult = () => this.feed.start();
+        $("newLocal").hidden = false;
+        $("newLocal").onclick = () => this.newLocal();
+        $("localHint").hidden = false;
+        $("startPython").onclick = () => this.newLocal();
+        $("startTelegram").onclick = () => this.newLocal("telegram");
+        $("openTasks").hidden = true;
+        for (const button of this.root.querySelectorAll('[data-tab="tasks"]')) button.hidden = true;
+      }
       this.controls.followup = item => this.delegate(item);
       this.feed.request("/delegations",null,AbortSignal.timeout(6000)).then(config=>{
         if (!config.providers?.length) return;
@@ -117,7 +129,8 @@ export class ProjectBoard {
     label($("connection"),"Синхронизация","Syncing");
     onLanguageChange(() => {
       localize(this.root);
-      this.sortChannels();
+      this.monitors?.localize?.();
+      this.updateProjects();
       this.render(true);
     });
   }
@@ -155,6 +168,7 @@ export class ProjectBoard {
       const args = new URLSearchParams(query);
       this.tab = Object.hasOwn(tabs(),args.get("tab")) ? args.get("tab") : "board";
       if (["questions","map"].includes(this.tab) && !this.native) this.tab = "board";
+      if (this.localAgents && this.tab === "tasks") this.tab = "agents";
       this.run = args.get("run") || "";
       if (this.native && this.run && args.get("trace")) this.pendingTrace = args.get("trace");
       if (this.tab === "messages" && !this.editable) this.tab = "board";
@@ -168,6 +182,7 @@ export class ProjectBoard {
       this.openPendingTrace();
     }
     if (changed) this.sync();
+    else this.monitors?.select(visible && !document.hidden,this.run,this.tab);
   }
 
   openPendingTrace() {
@@ -179,6 +194,7 @@ export class ProjectBoard {
   }
 
   sync() {
+    this.monitors?.select(!this.host.hidden && !document.hidden,this.run,this.tab);
     this.controls?.show(!this.host.hidden && !document.hidden);
     if (this.host.hidden || document.hidden) {
       this.feed.stop();
@@ -209,9 +225,7 @@ export class ProjectBoard {
       if (this.tab === "board") this.overview.render(true);
       return;
     }
-    this.channels = data.projects.flatMap(p => p.chats.map(c => ({...c,project:p})));
-    this.sortChannels();
-    this.onProjects?.(data.projects);
+    this.updateProjects();
     if (this.pendingProject !== undefined) {
       this.focusProject(this.pendingProject);
       this.pendingProject = undefined;
@@ -224,8 +238,14 @@ export class ProjectBoard {
     this.openPendingTrace();
   }
 
-  sortChannels() {
+  updateProjects() {
+    const {projects} = this.data;
+    // Only the SDK's built-in local project has a generated name.
+    const local = this.localAgents && projects.find(p => p.id === "local");
+    if (local) local.title = t("Локальные агенты","Local agents");
+    this.channels = projects.flatMap(p => p.chats.map(c => ({...c,project:p})));
     this.channels.sort((a,b) => a.project.title.localeCompare(b.project.title,locale()));
+    this.onProjects?.(projects);
   }
 
   render(localizing = false) {
@@ -249,7 +269,9 @@ export class ProjectBoard {
     $("total").textContent = active.length;
     const inbox = this.tab === "questions";
     const overview = this.tab === "board" && this.native;
-    const map = this.tab === "map" || (this.tab === "board" && !this.native);
+    const empty = this.localAgents && !this.data.cards.length && ["board","agents"].includes(this.tab);
+    $("firstAgent").hidden = !empty;
+    const map = !empty && (this.tab === "map" || (this.tab === "board" && !this.native));
     $("title").textContent = channel?.project.title || (overview ? t("Проекты","Projects") : tabs()[this.tab]);
     $("channelName").hidden = !this.native || !channel || this.project.chats.length === 1;
     $("channelName").textContent = channelTitle(channel) || "";
@@ -265,7 +287,7 @@ export class ProjectBoard {
     $("newChannel").hidden = inbox || !this.editable || !channel;
     $("newTask").hidden = inbox || (!this.editable && !this.addTask) || !projects.length;
     $("copy").hidden = inbox || !channel;
-    $("readonly").hidden = this.editable || !!this.addTask;
+    $("readonly").hidden = this.editable || !!this.addTask || !!this.localAgents;
     for (const button of this.root.querySelectorAll("[data-tab]")) {
       const section = button.dataset.tab;
       if (section === "messages") button.hidden = !this.editable || !projects.length || (!this.native && button.id === "navMessages");
@@ -273,13 +295,13 @@ export class ProjectBoard {
       if (active) button.setAttribute("aria-current","page");
       else button.removeAttribute("aria-current");
     }
-    this.controls?.select(this.run,this.tab);
+    this.controls?.select(this.run,this.tab,this.data.cards);
     this.sidebar(projects);
     this.summary();
     $("overview").hidden = !overview;
     if (overview) this.overview.render();
     $("board").hidden = !map;
-    $("team").hidden = !map && this.tab !== "agents";
+    $("team").hidden = !!this.localAgents || (!map && this.tab !== "agents");
     $("history").hidden = this.tab !== "history";
     $("tasks").hidden = this.tab !== "tasks";
     $("questions").hidden = !inbox;
@@ -467,6 +489,47 @@ export class ProjectBoard {
     group.append(el("span",label),input);
     this.$("fields").append(group);
     return input;
+  }
+
+  newLocal(initial="basic") {
+    const fields = this.modal(() => t("Новый агент","New agent"), async () => {
+      const body = {name:id.value,run:run.value,title:title.value.trim() || id.value,template:template.value};
+      const created = await this.feed.request("/local-agents",body,AbortSignal.timeout(10000));
+      this.controls.refresh();
+      return created.run;
+    },() => t("Создать агента","Create agent"));
+    const template = this.field(() => t("Шаблон","Template"),"select");
+    options(template,[["basic",() => t("Свой Python-агент","Custom Python")],["telegram",() => t("Каналы Telegram","Telegram channels")]],initial);
+    const id = this.field(() => t("ID агента","Agent ID"),"input",80);
+    const title = this.field(() => t("Название","Display name"),"input",80);
+    const run = this.field(() => t("Канал проекта (RUN)","Project channel (RUN)"),"input",80);
+    run.value = this.run || "demo";
+    for (const input of [id,run]) {
+      input.required = true;
+      input.pattern = "[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,79}";
+      label(input,"Используйте латинские буквы, цифры и подчёркивания. Точки и дефисы допустимы после первого символа.",
+        "Use letters A–Z, digits or underscores. Dots and hyphens are allowed after the first character.","title");
+      input.spellcheck = false;
+    }
+    const preview = el("div",null,"local-preview");
+    const path = el("code"), help = el("p");
+    preview.append(path,help);
+    fields.append(preview);
+    const refresh = () => {
+      const telegram = template.value === "telegram";
+      id.placeholder = telegram ? "news" : "hello";
+      title.placeholder = id.value || id.placeholder;
+      path.textContent = (id.value || id.placeholder) + "/agent.py";
+      if (telegram) label(help,
+        "Первый запуск проверит примеры постов. Для работы с каналами настройте channels.json и сохраните токен отдельного бота в bot.token.",
+        "The first run checks sample posts. For live channels, configure channels.json and save a dedicated bot token in bot.token.");
+      else label(help,
+        "Пример выводит приветствие. Добавьте свою проверку в check(). Для одной проверки нажмите «Запустить».",
+        "The sample prints a greeting. Edit check() to add your own logic. Select Run for one check.");
+    };
+    template.onchange = id.oninput = refresh;
+    refresh();
+    id.focus();
   }
 
   delegate(item) {

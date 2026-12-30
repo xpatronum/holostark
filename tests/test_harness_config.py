@@ -47,6 +47,7 @@ def test_fresh_install_and_example_enable_the_same_contextual_speech(monkeypatch
     monkeypatch.setattr("src.holostark.config.ROOT", tmp_path)
     defaults = load_config().speech
     assert defaults == load_config(EXAMPLES / "codex.example.yaml").speech
+    assert defaults.cue_provider.mode == "same_turn"
     assert defaults.model_cues == {"silence": 40, "neutral": 15, "detail": 20, "joke": 25}
     assert defaults.web_reply is defaults.board_reply is defaults.waiting_reply is None
     assert defaults.waiting_delay == 4.5
@@ -84,6 +85,13 @@ def test_default_and_env(monkeypatch, tmp_path):
     "speech: {model_cues: {joke: 0, silence: 0}}",
     "speech: {model_cues: {unknown: 1}}",
     "speech: {model_cues: {joke: -1}}",
+    "speech: {cue_provider: {mode: unsupported}}",
+    "speech: {cue_provider: {mode: parallel}}",
+    "speech: {cue_provider: {mode: disabled, llm: {}}}",
+    "speech: {cue_provider: {mode: same_turn, timeout: 1}}",
+    "speech: {cue_provider: {mode: parallel, timeout: 0, llm: {type: anthropic, base_url: http://test, model: m}}}",
+    "speech: {model_cues: null, cue_provider: {mode: parallel, llm: {type: anthropic, base_url: http://test, model: m}}}",
+    "speech: {cue_provider: {mode: parallel, llm: {type: anthropic, base_url: http://test, model: m, api_key: private-value}}}",
     "speech: {cue_prompts: {detail: ''}}",
     "harness: {type: codex}\nspeech: {chunk_timeout: .inf}",
     "harness: {type: codex}\nspeech: {first_timeout: -1}",

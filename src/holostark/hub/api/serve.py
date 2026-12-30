@@ -16,7 +16,7 @@ from src.holostark.hub.storing.projects import Selection, Workspace
 from src.holostark.hub.storing.rethink import DB_ERRORS, RethinkStore
 
 from ..cli import ERRORS, HookOutbox
-from ..extension import plugin
+from ..extension import agents, monitors, plugin
 
 HEADERS = {
     "Cache-Control": "no-store",
@@ -75,6 +75,7 @@ def create_app(store: RethinkStore) -> FastAPI:
         try:
             yield
         finally:
+            observations.close()
             delivery.cancel()
             watcher.cancel()
             await asyncio.gather(delivery, watcher, return_exceptions=True)
@@ -112,6 +113,9 @@ def create_app(store: RethinkStore) -> FastAPI:
         detail = (field + " · " if field else "") + error["msg"].removeprefix("Value error, ")
         return JSONResponse({"detail": detail}, status_code=422)
 
+    # Resolve trusted instances once, before concurrent requests can access their controls.
+    agents()
+    observations = monitors()
     routers = [
         tasks.router(store),
         posts.router(store),
@@ -121,6 +125,17 @@ def create_app(store: RethinkStore) -> FastAPI:
     ]
     for router in routers:
         app.include_router(router, dependencies=[Depends(require_ready), Depends(require_local_write)])
+
+    @app.get("/api/monitors")
+    async def monitor_reports(
+        request: Request, run: Identifier | None = None, agent: Identifier | None = None
+    ):
+        # Keep diagnostics available when a database outage is the incident.
+        origin = request.headers.get("origin")
+        if origin is not None and origin != f"http://{request.headers['host']}":
+            raise HTTPException(403, "Cross-origin reads are disabled")
+        reports = await observations.read(run, agent)
+        return JSONResponse([report.model_dump(mode="json") for report in reports], headers=HEADERS)
 
     @app.get("/livez")
     async def live():

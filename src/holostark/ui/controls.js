@@ -1,5 +1,5 @@
 import {language, t} from "./i18n.js";
-import {el} from "./board-view.js";
+import {date, el} from "./board-view.js";
 import {AgentInbox} from "./inbox.js";
 
 // Process lifecycle and the last reported work status are independent.
@@ -10,11 +10,23 @@ const labels = () => ({
   done:t("Завершён","Finished"), unavailable:t("Нет связи","Offline")
 });
 
+function monitorHint(state,item) {
+  if (state==="paused") return t("После возобновления работа продолжится по расписанию.",
+    "Start resumes the selected tasks at the next scheduled check.");
+  if (state==="running") return t("Пауза вступит в силу после текущей проверки.",
+    "Select Pause to stop after the current check.");
+  if (item.options && !item.options.some(o=>o.enabled)) return t("Все задачи выключены. Выберите нужные задачи.",
+    "All tasks are off. Select the tasks to run.");
+  return t("Ожидание запуска по расписанию. Пауза отключит следующие запуски.",
+    "Waiting for the next scheduled run. Select Pause to suspend the schedule.");
+}
+
 export class AgentControls {
   items = [];
   inboxes = new Map();
   busy = new Set();
   errors = new Set();
+  reports = new Map();
   online = false;
 
   constructor(get,feed) {
@@ -35,9 +47,15 @@ export class AgentControls {
     this.refresh();
   }
 
-  select(run,tab) {
+  select(run,tab,cards=[]) {
     this.run = run;
     this.tab = tab;
+    this.reports.clear();
+    for (const {run,agent,ts,state,note} of cards) {
+      if (note && Number.isFinite(ts) && Number.isFinite(new Date(ts).getTime())) {
+        this.reports.set(JSON.stringify([run,agent]),{ts,state,note});
+      }
+    }
     this.render();
   }
 
@@ -50,8 +68,10 @@ export class AgentControls {
     try {
       const items = await this.feed.request("/controls",null,request.signal);
       if (request.signal.aborted) return;
+      const active = this.activeLocals();
       this.items = items;
       this.online = true;
+      if (active.some(row=>!this.activeLocals().some(item=>item.id===row.id))) this.feed.onLocalResult?.();
       for (const item of items) if (item.state!=="unavailable") this.errors.delete(item.id);
     } catch {
       if (!request.signal.aborted || request.signal.reason==="timeout") this.online = false;
@@ -59,9 +79,14 @@ export class AgentControls {
       clearTimeout(timeout);
       if (this.visible && this.request === request) {
         this.render();
-        this.timer = setTimeout(()=>this.refresh(),4000);
+        const delay = this.online && this.activeLocals().length ? 800 : 4000;
+        this.timer = setTimeout(()=>this.refresh(),delay);
       }
     }
+  }
+
+  activeLocals() {
+    return this.items.filter(item=>item.type==="local" && ["starting","running","stopping"].includes(item.state));
   }
 
   async change(item, body, path = "") {
@@ -124,17 +149,20 @@ export class AgentControls {
   }
 
   fill(list,rows) {
-    const signature = JSON.stringify([language(),this.run,rows,this.online,[...this.busy],[...this.errors]]);
+    const reports = rows.map(item=>["local","monitor"].includes(item.type) && this.reports.get(JSON.stringify([item.run,item.agent])));
+    const signature = JSON.stringify([language(),this.run,rows,reports,this.online,[...this.busy],[...this.errors]]);
     if (list.dataset.current === signature) return;
     list.dataset.current = signature;
-    list.replaceChildren(...rows.map(item=>this.row(item)));
+    list.replaceChildren(...rows.map((item,index)=>this.row(item,reports[index])));
   }
 
-  row(item) {
+  row(item,report) {
     const state = this.online ? item.state : "unavailable";
+    if (item.type === "local") return this.localRow(item,state,report);
     const monitor = item.type==="monitor";
     const section = el("section","","agent-control");
     section.dataset.state = state;
+    if (monitor) section.dataset.monitor = "";
     const info = el("div","");
     info.append(el("strong",item.name+" · "+labels()[state]));
     const hint = item.type==="delegate" ?
@@ -142,8 +170,7 @@ export class AgentControls {
       state==="stopping" ? t("Новые запуски отключены. Текущий проход завершается.",
         "New runs are disabled. The current run is finishing.") :
       state==="unavailable" ? t("Управление недоступно","Controls unavailable") :
-      item.options ? t("Изменения применятся со следующего запуска.","Changes take effect on the next run.") :
-      monitor ? (item.enabled?.length ? item.enabled.join(" · ") : t("Управление расписанием","Schedule controls")) :
+      monitor ? monitorHint(state,item) :
       t("Процесс HoloStark","HoloStark process");
     info.append(el("small",this.errors.has(item.id) ?
       t("Изменение не подтверждено. Проверьте статус.","Change unconfirmed. Check the status.") : hint));
@@ -174,11 +201,11 @@ export class AgentControls {
       follow.onclick = () => this.followup(item);
       section.append(follow);
     }
+    const active = state==="running" || state==="enabled";
     if (!["unavailable","stopping","starting"].includes(state) &&
-        (!item.actions || item.actions.includes(state==="running"?"stop":"start"))) {
-      const active = state==="running" || state==="enabled";
+        (!item.actions || item.actions.includes(active?"stop":"start"))) {
       const label = active ? (monitor?t("Пауза","Pause"):t("Стоп","Stop")) :
-        (monitor?t("Возобновить","Resume"):item.type==="delegate"?t("Повторить","Retry"):t("Запустить","Start"));
+        (monitor?t("Возобновить","Start"):item.type==="delegate"?t("Повторить","Retry"):t("Запустить","Start"));
       const button = el("button",this.busy.has(item.id)?t("Подождите…","Please wait…"):label);
       button.type = "button";
       button.disabled = this.busy.has(item.id);
@@ -187,6 +214,53 @@ export class AgentControls {
       button.onclick = () => this.change(item,{action:button.dataset.action});
       section.append(button);
     }
+    if (monitor && report) {
+      const details = el("details","","monitor-report");
+      const title = report.state==="working" && state==="running" ? t("В работе","In progress") : t("Последний отчёт","Latest report");
+      const summary = el("summary",title+" · "+date.format(report.ts));
+      details.append(summary,el("small",report.note));
+      section.append(details);
+    }
+    return section;
+  }
+
+  localRow(item,state,report) {
+    const section = el("section","","agent-control");
+    section.dataset.local = "";
+    section.dataset.state = state;
+    const info = el("div","","local-identity");
+    info.append(el("strong",item.name),el("small",item.run+" / "+item.agent));
+    const badge = el("span",state==="enabled"?t("Готов","Ready"):labels()[state],"local-state");
+    const outcome = el("div","","local-result");
+    const error = this.errors.has(item.id) ? t("Изменение не подтверждено. Проверьте статус.",
+      "Change unconfirmed. Check the status.") : "";
+    const label = report?.state==="working" ? t("В работе","In progress") : t("Последний отчёт","Latest report");
+    if (report && report.state!=="queued") {
+      outcome.append(el("small",label+" · "+date.format(report.ts)));
+    }
+    const hint = item.failed && report?.state!=="blocked" ?
+      t("Не удалось запустить агента. Проверьте agent.py.","Could not start the agent. Check agent.py.") :
+      report?.note && report.state!=="queued" ? report.note :
+      t("Нажмите «Запустить» для первой проверки.","Select Run to start the first check.");
+    outcome.append(el("p",error || hint));
+    if (error || item.failed || report?.state==="blocked") outcome.dataset.error = "";
+    section.append(info,badge,outcome);
+    const actions = el("div","","local-actions");
+    function action(label,key,control) {
+      const button = el("button",label);
+      button.type = "button";
+      button.dataset.action = key;
+      button.disabled = control.busy.has(item.id);
+      button.setAttribute("aria-label",label+" · "+item.name);
+      button.onclick = () => control.change(item,{action:key});
+      actions.append(button);
+    }
+    if (state==="enabled") action(t("Запустить","Run"),"start",this);
+    if (["enabled","running","starting"].includes(state)) action(t("Пауза","Pause"),"pause",this);
+    if (state==="paused") action(t("Возобновить","Resume"),"resume",this);
+    if (state==="stopping") actions.append(el("small",t("Пауза после текущего запуска","Pausing after the current run")));
+    if (state==="paused") actions.append(el("small",t("Возобновление разрешит будущие проверки. Для немедленной проверки нажмите «Запустить».","Resume allows future checks. Select Run for an immediate check.")));
+    section.append(actions);
     return section;
   }
 }
