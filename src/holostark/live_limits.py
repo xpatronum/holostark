@@ -16,6 +16,7 @@ _MAX_SOURCES = 8
 _MAX_TAIL = 512 * 1024
 _MAX_EVENT = 8192
 _STALE_MS = 15 * 60_000
+_CLOCK_SKEW_MS = 60_000
 
 
 class _Window(NamedTuple):
@@ -103,7 +104,7 @@ def _event(line: bytes, source: str, now: int) -> _Reading | None:
         if stamp.tzinfo is None:
             return None
         observed = int(stamp.timestamp() * 1000)
-        if not 0 < observed <= now + 60_000:
+        if not 0 < observed <= now + _CLOCK_SKEW_MS:
             return None
     except (TypeError, ValueError, OverflowError, RecursionError):
         return None
@@ -122,7 +123,9 @@ def _event(line: bytes, source: str, now: int) -> _Reading | None:
             and type(used) in (float, int)
             and 0 <= used <= 100
             and type(reset) is int
-            and 0 < reset * 1000 <= observed + minutes * 60_000 + 60_000
+            and reset > 0
+            and reset * 1000 >= observed - _CLOCK_SKEW_MS
+            and reset * 1000 <= observed + minutes * 60_000 + _CLOCK_SKEW_MS
         ):
             windows.setdefault(minutes, _Window(minutes, float(used), reset * 1000))
     if windows:

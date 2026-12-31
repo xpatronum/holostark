@@ -100,6 +100,27 @@ def test_newest_observation_wins_without_combining_windows(tmp_path, monkeypatch
     ]
 
 
+def test_invalid_early_reset_cannot_displace_a_valid_reading(tmp_path):
+    path = rollout(tmp_path)
+    path.write_bytes(
+        event(window(300, reset=NOW + 1800), observed=NOW - 60)
+        + event(window(300, reset=1))
+    )
+    result = limits.LiveLimits(config(tmp_path, path)).snapshot()
+    assert result["observed_ms"] == (NOW - 60) * 1000
+    assert result["windows"][0]["resets_ms"] == (NOW + 1800) * 1000
+    assert not result["stale"] and not result["windows"][0]["expired"]
+
+
+@pytest.mark.parametrize("reset", [NOW - 120, NOW - 301])
+def test_reset_is_validated_at_observation_but_expires_at_read_time(tmp_path, reset):
+    path = rollout(tmp_path)
+    path.write_bytes(event(window(300, reset=reset), observed=NOW - 300))
+    result = limits.LiveLimits(config(tmp_path, path)).snapshot()
+    assert result["observed_ms"] == (NOW - 300) * 1000
+    assert result["stale"] and result["windows"][0]["expired"]
+
+
 def test_cache_retains_only_snapshot_and_updates_expiration(tmp_path, monkeypatch):
     tick = 0
     monkeypatch.setattr(limits, "monotonic", lambda: tick)
