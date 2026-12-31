@@ -1,6 +1,5 @@
 """One entry point for the console, native runtimes and optional services."""
 import argparse
-from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -10,30 +9,36 @@ import sys
 
 from . import capture, models, native, services
 from ..config import MicrophoneSettings, load_config
+from ..features import FEATURES, missing as missing_modules
 from .platform import Host, PROJECT, ROOT, detect_host
 
 
-# Import probes only. Package names, versions and platform markers live in pyproject.toml.
-FEATURES = {
-    "lab": ("soundfile", "huggingface_hub"),
-    "mic": ("torch", "torchaudio", "onnxruntime"),
-    "capture": ("pyaudiowpatch", "soxr"),
-    "evaluation": ("faster_whisper", "scipy"),
+PRESETS = {
+    "stt": ("mic",),
+    "tts": ("lab",),
+    "voice": ("lab", "mic"),
+    "all": ("lab", "mic", "evaluation"),
 }
+EXTRAS = {"mic": "stt", "lab": "tts"}
 BACKENDS = ("cpu", "cuda", "metal")
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="holostark", description="HoloStark voice assistant")
+    parser = argparse.ArgumentParser(
+        prog="holostark", description="Agent management and optional voice services",
+        epilog="Manage local agents with holostark-agent. Run holostark-agent board to open the dashboard.",
+    )
     actions = parser.add_subparsers(dest="action")
     doctor = actions.add_parser("doctor", help="inspect the host without installing or starting anything")
     doctor.add_argument("--json", action="store_true")
+    transcribe = actions.add_parser("transcribe", help="transcribe a 16-bit PCM WAV file locally")
+    transcribe.add_argument("file", type=Path)
     setup = actions.add_parser("setup", help="prepare one or more optional features")
-    setup.add_argument("features", nargs="+", choices=("voice", *FEATURES),
-                       help="voice selects lab, mic and Windows capture when available")
-    setup.add_argument("--config", type=Path, help="console YAML settings for mic or voice")
+    setup.add_argument("features", nargs="+", choices=(*PRESETS, *FEATURES),
+                       help="stt prepares voice input, tts prepares synthesis, all also enables evaluation")
+    setup.add_argument("--config", type=Path, help="console YAML settings for voice input")
     setup.add_argument("--wake-model", metavar="SOURCE",
-                       help="install Jarvis v2 (CC BY-NC-SA 4.0) with mic or voice from a file or hf://owner/repo")
+                       help="install Jarvis v2 (CC BY-NC-SA 4.0) for voice input from a file or hf://owner/repo")
     setup.add_argument("--no-download", action="store_true", help="skip model weights, still install packages and build")
     setup.add_argument("--dry-run", action="store_true", help="show the plan without changing the environment")
     run = actions.add_parser("run", help="start a local server (default: console)")
@@ -66,15 +71,18 @@ def _backend(host: Host, override: str | None = None, *, runtime: bool = False) 
 def _missing(feature: str, host: Host) -> list[str]:
     if feature == "capture" and host.system == "wsl":
         return []  # The Windows interpreter has its own inventory.
-    return [name for name in FEATURES[feature] if find_spec(name) is None]
+    return missing_modules(feature)
 
 
 def _require(features: list[str], host: Host) -> None:
     missing = [name for feature in features for name in _missing(feature, host)]
     if missing:
-        extras = ",".join(features)
-        raise RuntimeError(f"Missing {', '.join(missing)}. Run 'uv run holostark setup {' '.join(features)}' "
-                           f"from the checkout or install '.[{extras}]' in this Python environment.")
+        extras = {EXTRAS.get(feature, feature) for feature in features}
+        if "stt" in extras:
+            extras.discard("capture")
+        names = "all" if set(PRESETS["all"]) <= set(features) else ",".join(sorted(extras))
+        raise RuntimeError(f"Missing {', '.join(missing)}. Run uv pip install 'holostark[{names}]' "
+                           f"or run 'uv run holostark setup {' '.join(features)}' from the checkout.")
 
 
 def _sync(features: list[str], host: Host) -> None:
@@ -105,7 +113,7 @@ def _doctor(host: Host, as_json: bool) -> None:
         "git": shutil.which("git"),
         "lab_server": Path(os.getenv("AUDIOCPP_SERVER", native.lab_server(host.system))).is_file(),
         "lab_weights": profile.weights(ROOT).is_file(),
-        "local_speech": profile.autostart and not os.getenv("HOLOSTARK_DRAMA3_BASE_URL"),
+        "local_speech": profile.autostart and not _missing("lab", host) and not os.getenv("HOLOSTARK_DRAMA3_BASE_URL"),
         "wake_model": models.JarvisModel().path.is_file(),
         "mic_library": native.mic_library(host.system).is_file(),
         "mic_weights": all((ROOT / ".models" / name).is_file() for name in models.MIC_FILES),
@@ -120,7 +128,7 @@ def _doctor(host: Host, as_json: bool) -> None:
                 print(f"{key:16} {value if value is not None else 'not found'}")
         for feature, missing in data["missing_modules"].items():
             if missing:
-                print(f"setup {feature:10} missing {', '.join(missing)}")
+                print(f"setup {EXTRAS.get(feature, feature):10} missing {', '.join(missing)}")
 
 
 def _cuda_paths(host: Host) -> None:
@@ -138,13 +146,14 @@ def _cuda_paths(host: Host) -> None:
 
 
 def _features(requested: list[str], host: Host) -> list[str]:
-    """Expand the portable voice preset before checking prerequisites or syncing extras."""
-    if "voice" not in requested:
-        return list(dict.fromkeys(requested))
-    selected = ["lab", "mic"]
-    if host.system == "windows" or (host.system == "wsl" and capture.windows_command()):
-        selected.append("capture")
-    selected.extend(name for name in requested if name != "voice")
+    """Keep the Windows helper optional on WSL, which also supports browser input."""
+    selected = []
+    for name in requested:
+        selected.extend(PRESETS.get(name, (name,)))
+        if name in ("stt", "voice", "all") and (
+            host.system == "windows" or (host.system == "wsl" and capture.windows_command())
+        ):
+            selected.append("capture")
     return list(dict.fromkeys(selected))
 
 
@@ -163,9 +172,6 @@ class MicrophoneSetup:
             for tool in (["cmake"] if os.getenv("AUDIOCPP_SRC") else ["cmake", "git"]):
                 if not shutil.which(tool):
                     raise RuntimeError(f"Install {tool} to build microphone support or run with --no-mic.")
-        if _missing("mic", host):
-            print("Installing microphone dependencies", flush=True)
-            _sync(["mic"], host)
         if build:
             print("Building audio.cpp for the microphone", flush=True)
             native.setup_mic()
@@ -186,14 +192,14 @@ class MicrophoneSetup:
 def _setup(args, host: Host) -> None:
     features = _features(args.features, host)
     if args.config is not None and "mic" not in features:
-        raise ValueError("--config only applies to mic or voice setup")
+        raise ValueError("--config requires voice input setup (stt, mic, voice or all)")
     if args.wake_model is not None:
         if "mic" not in features or not args.wake_model:
-            raise ValueError("--wake-model requires mic or voice and a model source")
+            raise ValueError("--wake-model requires voice input setup and a model source")
         if args.no_download and args.wake_model.startswith("hf://"):
             raise ValueError("--no-download requires a local file for --wake-model")
     if args.backend and "lab" not in features:
-        raise ValueError("--backend only applies to lab")
+        raise ValueError("--backend requires speech synthesis setup (tts, lab, voice or all)")
     backend = _backend(host, args.backend) if "lab" in features else None
     if "capture" in features and host.system not in {"windows", "wsl"}:
         raise ValueError("WASAPI requires Windows or WSL. Use 'holostark setup mic' and browser input here.")
@@ -256,7 +262,7 @@ def _run(args, host: Host) -> None:
         raise ValueError("Port must be between 1 and 65535")
     if target == "console" and not args.no_mic:
         mic = load_config(args.config).microphone
-        if mic.active and mic.auto_setup:
+        if mic.active and mic.auto_setup and not _missing("mic", host):
             MicrophoneSetup(mic).ensure(host)
     python = sys.executable
     if target == "lab":
@@ -300,6 +306,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.action == "doctor":
             _doctor(host, args.json)
+        elif args.action == "transcribe":
+            _require(["mic"], host)
+            from src.asr.transcribe import transcribe
+
+            print(transcribe(args.file))
         elif args.action == "setup":
             _setup(args, host)
         elif args.action == "service":

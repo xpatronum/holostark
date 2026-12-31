@@ -1,42 +1,71 @@
 # HoloStark
 
-Talk to J.A.R.V.I.S. or type a question. HoloStark streams the answer in one browser window. You can move a reply to the built-in screen, interrupt playback or continue the conversation by voice.
+HoloStark runs local Python agents and shows their tasks, activity and results on a project board. Type a question in the assistant, add a microphone for voice input or enable spoken replies.
 
-[Assistant](http://127.0.0.1:8097/) · [Screen](http://127.0.0.1:8097/#board) · [Voice profile](http://127.0.0.1:8097/profile) · [Agent SDK](#build-your-first-agent)
+[Agent SDK](#build-your-first-agent) · [Project board](docs/workspace.md) · [Agent traces](docs/agent-tracing.md) · [Voice input](docs/live-voice.md) · [Voice Lab](docs/drama3.md)
 
 ## Quick start
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Sign in to the Codex CLI or [choose another assistant](#choose-an-assistant). Run commands from the repository root. HoloStark requires Python 3.11 or later. Python 3.12 is the tested choice for the full voice stack.
-
-Choose **one** of the following launch commands. Both serve the same console at [127.0.0.1:8097](http://127.0.0.1:8097/). The assistant and the built-in screen work without Docker, RethinkDB or a workspace service.
-
-### Start with the microphone
-
-Install Git, CMake and a C++ toolchain for the local audio.cpp build. On first launch the console prepares GigaAM, WeSpeaker, Silero VAD and [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf). It reuses these files on subsequent launches.
-
-Jarvis v2 is for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To skip this model, set `microphone: {wake_word: null}` in [`configs/console.local.yaml`](docs/live-voice.md#microphone-settings) before starting.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later. We test the full voice stack on Python 3.12. Start in the repository root on Linux, WSL or macOS.
 
 ```sh
-uv run --locked holostark run
+uv venv --python 3.12
+source .venv/bin/activate
+uv pip install .
+holostark-agent new hello
+holostark-agent run hello
+holostark-agent board
 ```
 
-1. Open **[Профиль](http://127.0.0.1:8097/profile)** and [record three phrases](docs/live-voice.md#enroll-your-voice).
-2. Return to **Ассистент**, turn on the microphone and say “Джарвис, ты меня слышишь?”
-3. Keep talking without repeating the name for [three minutes after each voice turn](docs/live-voice.md#continue-without-repeating-the-name). Say “Подожди” to interrupt and keep listening, or “Стоп” to end the follow-up window. Mute the microphone to stop capture.
+Open [All agents](http://127.0.0.1:8097/#board?tab=agents) or [preview the local board](docs/images/local-agent-board.png). Select **Run** to repeat the check, **Pause** to block the next run and **Resume** to allow it. The local board needs no database, Docker, assistant login or audio models. Only use agent directories you trust. Each agent runs with your OS permissions.
 
-Microphone setup enables voice **input**. To hear replies, [enable speech output](#enable-speech-output).
+### Choose an installation
+
+Install one row in your active environment. Use the checkout commands until a release is available on your package index.
+
+| Features | From this checkout | From a package index |
+|---|---|---|
+| Agent SDK, CLI, project board, RethinkDB client and text assistant | `uv pip install .` | `uv pip install holostark` |
+| Base plus WAV transcription and microphone input | `uv pip install '.[stt]'` | `uv pip install 'holostark[stt]'` |
+| Base plus local speech synthesis and Voice Lab | `uv pip install '.[tts]'` | `uv pip install 'holostark[tts]'` |
+| All of the above plus Whisper evaluation | `uv pip install '.[all]'` | `uv pip install 'holostark[all]'` |
+
+The extras install Python dependencies. Native builds and model downloads happen separately. To use the CPU build of PyTorch on Linux, run `UV_TORCH_BACKEND=cpu uv pip install '.[stt]'` or use the same [uv setting](https://docs.astral.sh/uv/guides/integration/pytorch/) with `[all]`. The project lock already selects CPU wheels for Linux and Windows.
 
 ### Start with the keyboard
 
+Stop the local board first if it uses port 8097. Sign in to the Codex CLI or [choose another assistant](#choose-an-assistant).
+
 ```sh
-uv run --locked holostark run --no-mic
+holostark run
 ```
 
-Open **[Ассистент](http://127.0.0.1:8097/)** and type a message. This skips microphone setup and model downloads. You can still use speech output.
+Open the [assistant](http://127.0.0.1:8097/) and type a message. The base install skips microphone preparation and model downloads. With voice input installed, use `holostark run --no-mic` to skip it for this session. Speech output works independently.
 
-Choose **EN** or **RU** at the top right of the console. The assistant, screen and voice profile share this preference. During voice enrollment, read the Russian sample phrases as written. [Preview the English interface](docs/images/jarvis-en.png).
+Choose **EN** or **RU** at the top right of the console. The assistant, screen and voice profile share this preference. [Preview the English interface](docs/images/jarvis-en.png).
 
-To check the environment, run `uv run --locked holostark doctor` and `codex login status`.
+### Start with the microphone
+
+Install `[stt]` or `[all]`, Git, CMake and a C++ toolchain. The first launch prepares GigaAM, WeSpeaker, Silero VAD and [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf). Later launches reuse the files.
+
+Jarvis v2 is for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To skip the detector, set `microphone: {wake_word: null}` in a [console YAML file](docs/live-voice.md#microphone-settings) and pass `--config PATH` to setup and launch.
+
+```sh
+holostark run
+```
+
+1. Open **[Profile](http://127.0.0.1:8097/profile)** and [record three phrases](docs/live-voice.md#enroll-your-voice). Read the Russian sample phrases as written.
+2. Return to **Assistant**, turn on the microphone and say “Джарвис, ты меня слышишь?”
+3. Keep talking without repeating the name for [three minutes after each voice turn](docs/live-voice.md#continue-without-repeating-the-name). Say “Подожди” to interrupt and keep listening, or “Стоп” to end the follow-up window. Mute the microphone to stop capture.
+
+For file transcription alone, [prepare the recognizer](docs/live-voice.md#transcribe-a-wav-file) and run it without starting the console, enrolling a speaker or selecting a speech provider.
+
+```sh
+holostark setup stt
+holostark transcribe recording.wav
+```
+
+To hear replies, [enable speech output](#enable-speech-output).
 
 ## Choose an assistant
 
@@ -52,8 +81,8 @@ Use `--config PATH` to select a different file for one launch. It takes preceden
 
 [Drama 3](docs/drama3.md) speaks each sentence through audio.cpp while the assistant writes the rest. Choose one way to provide the speech server.
 
-- **Local** — [prepare a reference recording and transcript](docs/drama3.md#prepare-a-reference-voice). Run `uv run holostark setup lab` to build audio.cpp and download the **22.9 GiB** model. Set `autostart: true` in [`configs/drama3.local.yaml`](docs/drama3.md#start-speech-with-the-console) and restart the console. The separate Voice Lab interface is optional.
-- **Existing server** — set `HOLOSTARK_DRAMA3_BASE_URL` to its audio.cpp endpoint including `/v1` before launch. This skips local autostart.
+- **Local** — [prepare a reference recording and transcript](docs/drama3.md#prepare-a-reference-voice). Install `[tts]` or `[all]` and run `holostark setup tts` to build audio.cpp and download the **22.9 GiB** model. Set `autostart: true` in [`configs/drama3.local.yaml`](docs/drama3.md#start-speech-with-the-console) and restart the console. The separate Voice Lab interface is optional.
+- **Existing server** — set `HOLOSTARK_DRAMA3_BASE_URL` to its audio.cpp endpoint including `/v1` before launch. This works with the base installation and skips local autostart.
 
 Select **Drama 3** in the speaker menu. For longer answers, Codex can write a short introduction in the same turn. To let a second model write it while the main assistant works, select [parallel voice cues](docs/holostark.md#parallel-voice-cues). Set `speech.cue_provider.mode` to `disabled` to skip introductions.
 
@@ -104,7 +133,7 @@ uv run --locked holostark-agent new queue
 Replace `agents/queue/agent.py` with this check.
 
 ```python
-from src.holostark.sdk import LocalAgent
+from holostark.agents import LocalAgent
 
 
 class Agent(LocalAgent):
@@ -136,9 +165,11 @@ uv run --locked holostark-agent run queue
 
 ## Python environments
 
-The first `uv run` prepares the project environment from [uv.lock](uv.lock). Run `uv run holostark setup voice --dry-run` to preview a full local voice installation. See [microphone setup](docs/live-voice.md#install-the-microphone-dependencies) for offline preparation and Windows capture, and [native build requirements](docs/drama3.md#native-build-requirements) for CPU, CUDA and Metal.
+The longer guides use `uv run --locked` to prepare an environment from [uv.lock](uv.lock). Include the desired extra when launching from source, for example `uv run --locked --extra stt holostark run`. With an activated wheel installation, run `holostark` and `holostark-agent` directly.
 
-If you prefer pip, activate a Python virtual environment and run `python -m pip install -e .` for the console or `python -m pip install -e ".[lab,evaluation]"` for specific extras. Run `holostark` directly in that environment. The CLI leaves external environments under your control. For microphone support with pip, install matching CPU builds of torch and torchaudio before adding the `mic` extra.
+`holostark doctor` lists missing modules and local assets. Run `holostark setup all --dry-run` to preview native builds and model downloads. See [microphone setup](docs/live-voice.md#install-the-microphone-dependencies) for offline preparation and Windows capture, and [native build requirements](docs/drama3.md#native-build-requirements) for CPU, CUDA and Metal. The launcher leaves Python packages in external environments under your control.
+
+Extras are additive. Installing the base again keeps existing audio packages. Use separate virtual environments for strict isolation. The console detects installed providers at startup. The former `board` extra is included in the base package. The `mic`, `capture`, `lab` and `evaluation` extras remain available. `holostark setup voice` prepares input and synthesis together.
 
 Editable installs keep weights, profiles and generated audio under the checkout. Wheel installs use the user's local data directory. Set `HOLOSTARK_HOME` to select a different workspace.
 
@@ -146,11 +177,11 @@ Editable installs keep weights, profiles and generated audio under the checkout.
 
 | Layer | Interface | Included implementation |
 |---|---|---|
-| Voice input | [IWakeDetector, IRecognitionProvider, ISpeakerProfile](src/asr/mask.py) | Jarvis v2, GigaAM v4, WeSpeaker |
+| Voice input | [IWakeDetector, IRecognitionProvider, ISpeakerProfile](holostark/stt.py) | Jarvis v2, GigaAM v4, WeSpeaker |
 | Agent harness | [IAgentHarness](src/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
 | Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Spoken introductions | [IVoiceCueProvider](src/holostark/cues.py) | Same turn, parallel model or disabled |
-| Speech | [ISpeechProvider, IVoiceEngine](src/tts/mask.py) | Drama 3 PCM stream and Voice Lab |
+| Speech | [ISpeechProvider, IVoiceEngine](holostark/tts.py) | Drama 3 PCM stream and Voice Lab |
 | Python workers | [IAgent](src/holostark/agent.py), [LocalAgent](src/holostark/sdk/runtime.py) | One-pass workers, persistent pause, Telegram channel reader |
 | Read-only health | [IMonitor](src/holostark/hub/monitoring.py) | Bounded observations, metrics and findings |
 | Agents | [IAgentRuntime, IAgentRegistry](src/holostark/agents.py) | Bounded jobs, local controls, workspace reports |

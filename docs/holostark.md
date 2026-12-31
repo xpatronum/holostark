@@ -4,7 +4,7 @@
 
 ## How a turn works
 
-The FastAPI application in [app.py](../src/holostark/app.py) calls [`build_registry()`](../src/holostark/registry.py) to register provider factories. The console reads the provider names from `GET /api/status` without loading the models. Drama 3 is the built-in speech provider.
+The FastAPI application in [app.py](../src/holostark/app.py) calls [`build_registry()`](../src/holostark/registry.py) to register provider factories. The console reads the provider names from `GET /api/status` without loading the models. Voice controls appear when their providers are available. The [base install](../README.md#choose-an-installation) works with text alone.
 
 ```text
 Keyboard ─────────────────────────────────────────────────────────────┐
@@ -150,7 +150,17 @@ Run `uv run holostark doctor` to inspect the host. The launcher uses its own Pyt
 
 ## Add a provider
 
-Each package defines its interfaces in `mask.py`. Implement the relevant interface and register a factory that takes no arguments. The server calls the factory on demand. Keep endpoints and credentials in the server configuration.
+Import the agent SDK and the voice contracts from the public package. They are available in the base install and load no audio libraries.
+
+```python
+from holostark.agents import LocalAgent
+from holostark.stt import IRecognitionProvider, ISpeakerProfile, IWakeDetector
+from holostark.tts import ISpeechProvider, IVoiceEngine
+```
+
+Existing imports from `src.asr.mask` and `src.tts.mask` still resolve to the same classes. The `stt` extra provides the console's microphone worker. The `tts` extra provides local synthesis. A plugin that streams PCM from its own service can register an `ISpeechProvider` using only the base package.
+
+Implement the relevant interface and register a factory that takes no arguments. The server calls the factory on demand. Keep endpoints and credentials in the server configuration.
 
 For example, to offer a second voice on the same Drama 3 server, register reference `0012` in audio.cpp and create `local_voice.py` at the repository root.
 
@@ -172,27 +182,27 @@ def register(registry: IRegistry) -> None:
 Start the console with the plugin enabled, then reload the page and select **Drama 3 · 0012** in the speech output menu.
 
 ```bash
-HOLOSTARK_PLUGINS=local_voice uv run holostark run
+HOLOSTARK_PLUGINS=local_voice uv run --locked --extra tts holostark run
 ```
 
 A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The registry reserves `off` for disabling speech. Only load trusted modules. Both the import and the factory run inside the server process.
 
 ### Provider interfaces
 
-- **Speech** (`"speech"`) implements [`ISpeechProvider`](../src/tts/mask.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. Voice Lab uses `IVoiceEngine` for synthesis jobs and reference comparisons.
+- **Speech** (`"speech"`) implements [`ISpeechProvider`](../holostark/tts.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. Voice Lab uses `IVoiceEngine` for synthesis jobs and reference comparisons.
 - **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
 - **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for the answer and ends a successful turn with one `TurnCompleted`. A harness with a separate user-facing commentary channel can set `supports_voice_cues = True`. When `request.cue_prompt` is present, emit at most one `VoiceCue` before tools or answer text. Never forward reasoning or tool output as a cue. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
 - **Spoken introductions** use [`IVoiceCueProvider`](../src/holostark/cues.py). Inject one through `Conversation(cue_provider=...)`. Its synchronous `plan(query, style)` returns a `CuePlan` with either a main-turn prompt, an async generation callback or neither. Keep network I/O inside the callback, bound its runtime and propagate cancellation.
-- **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../src/asr/mask.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. After speaker verification in the console the worker calls `start_verified()` for the initial address or `start_follow_up()` inside the conversation window. Both default to `start()`. Wake-aware plugins can retry a missed name locally in the first case and skip keyword detection in the second. The server enforces the [window and speaker checks](live-voice.md#continue-without-repeating-the-name).
-- **Wake word** (`"wake"`) implements [`IWakeDetector`](../src/asr/mask.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server uses the first registered detector and owns one instance per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser cannot select a detector or assert a match.
+- **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../holostark/stt.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. After speaker verification in the console the worker calls `start_verified()` for the initial address or `start_follow_up()` inside the conversation window. Both default to `start()`. Wake-aware plugins can retry a missed name locally in the first case and skip keyword detection in the second. The server enforces the [window and speaker checks](live-voice.md#continue-without-repeating-the-name).
+- **Wake word** (`"wake"`) implements [`IWakeDetector`](../holostark/stt.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server uses the first registered detector and owns one instance per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser cannot select a detector or assert a match.
 
-To replace speaker verification, set the `profile_factory` argument of `create_app` to a function that accepts a path and returns an [`ISpeakerProfile`](../src/asr/mask.py). To change how the server reports activity, set `events` to a zero-argument factory that returns an [`IEventSink`](../src/holostark/mask.py).
+To replace speaker verification, set the `profile_factory` argument of `create_app` to a function that accepts a path and returns an [`ISpeakerProfile`](../holostark/stt.py). To change how the server reports activity, set `events` to a zero-argument factory that returns an [`IEventSink`](../src/holostark/mask.py).
 
 Release resources in a `finally` block inside each generator. Use `src.holostark.errors.ProviderError` for messages that are safe to show in the browser. Keep credentials and request bodies out of error messages.
 
 ## Web search and board access
 
-Web search works on its own. For board access, start the [bundled workspace API](agents.md#start-a-workspace). To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run`. The default setup already includes the Jarvis v2 detector.
+Web search works on its own. For board access, start the [bundled workspace API](agents.md#start-a-workspace). To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run`. For microphone input and Jarvis v2, use `uv run --locked --extra stt holostark run`.
 
 ```yaml
 harness:

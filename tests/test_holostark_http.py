@@ -98,9 +98,10 @@ def test_drama_cancel(serve):
     assert stream.read == 1 and stream.closed
 
 
-def test_only_prepared_local_cues_are_reused_for_the_same_voice(serve, monkeypatch):
+def test_only_prepared_local_cues_are_reused_for_the_same_voice(serve, monkeypatch, voice_packages):
     from src.holostark.registry import build_registry
 
+    voice_packages("lab")
     registry = build_registry()
     end = b'data: {"type":"speech.audio.done"}\n\n'
     requests, _ = serve(AUDIO, AUDIO, end)

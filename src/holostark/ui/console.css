@@ -80,9 +80,9 @@ textarea {flex:1;display:block;padding:5px 0;resize:none;outline:none!important;
 textarea::placeholder {color:var(--dim)}
 .send {padding:9px;border-radius:var(--button-radius);flex:none}
 .send svg {stroke-width:2.25}
-.modules {display:grid;grid-template-columns:1fr 1.2fr .9fr .9fr;margin-top:var(--gap);padding:18px 0}
+.modules {display:grid;grid-auto-flow:column;grid-auto-columns:1fr 1.2fr .9fr .9fr;margin-top:var(--gap);padding:18px 0}
 .modules label {display:grid;position:relative;grid-template-columns:24px minmax(0,1fr) 16px;grid-template-rows:auto auto;align-items:center;gap:3px 13px;padding:0 var(--pad);min-width:0}
-.modules label+label {border-left:1px solid var(--rule)}
+.modules label:not([hidden])+label {border-left:1px solid var(--rule)}
 .modules svg:first-child {grid-row:1/3;color:var(--text);width:22px;height:22px}
 .modules svg:last-child {grid-column:3;grid-row:1/3;color:var(--dim);pointer-events:none;width:16px}
 .modules span {font-size:13px;color:var(--soft)}
@@ -131,6 +131,10 @@ footer a {white-space:nowrap}
   .byline {margin-left:0}
   #reactor {width:95%}
 }
+@media(max-width:860px) {
+  body[data-view="off"] .app-header nav:has(#profileNav[hidden]) {display:none}
+  body[data-view="off"] .top:has(#profileNav[hidden]) {padding-top:0}
+}
 @media(max-width:800px) {
   #desk {--head:56px;--pad:16px;--gap:12px}
   .workspace {grid-template-columns:1fr;height:auto;margin-top:12px}
@@ -148,7 +152,8 @@ footer a {white-space:nowrap}
   .msg {margin-top:14px}
   .msg.user {font-size:14px;padding:9px 12px}
   .ideas {margin-top:18px}
-  .modules {grid-template-columns:1fr 1fr;row-gap:16px;padding:14px 0}
+  .modules {grid-auto-flow:row;grid-template-columns:1fr 1fr;row-gap:16px;padding:14px 0}
+  .modules label:has(+ #speechSetting[hidden]) {grid-column:1/-1}
   .modules label:nth-child(odd) {border:0}
   footer {align-items:start;flex-wrap:wrap;gap:9px}
 }

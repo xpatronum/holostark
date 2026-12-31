@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="voice-token" content="VOICE_TOKEN"><title>HoloStark · AI Voice</title>
+  <meta name="voice-token" content="VOICE_TOKEN"><title>HoloStark</title>
   <link rel="icon" href="/assets/mark.svg">
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/console.css">
@@ -39,15 +39,15 @@ APP_HEADER
       <div class="controls">
         <div class="voice-state">
           <h1 id="name" data-en="Ready">Готов к работе</h1>
-          <p id="guide" data-en="Start by saying “Jarvis”">Начните фразу со слова «Джарвис»</p>
+          <p id="guide" data-en="Type a message to get started">Доступен ввод с клавиатуры</p>
           <p id="mic-status" hidden>
             <span id="mic-mode" role="status"></span>
             <span id="mic-timer" role="timer" hidden></span>
           </p>
         </div>
-        <button id="listen" class="primary" disabled><svg><use href="#mic"/></svg><span data-en="Turn on microphone">Включить микрофон</span></button>
+        <button id="listen" class="primary" hidden disabled><svg><use href="#mic"/></svg><span data-en="Turn on microphone">Включить микрофон</span></button>
       </div>
-      <div class="meters mono">
+      <div id="meters" class="meters mono" hidden>
         <span id="level">ВХОД &nbsp; — дБ</span>
         <svg id="levels" viewBox="0 0 156 28" aria-hidden="true"><path id="samples"/></svg>
         <span id="similarity">СХОДСТВО &nbsp; —</span>
@@ -63,7 +63,7 @@ APP_HEADER
         <div id="intro">
           <div class="who mono"><span class="beacon"></span>J.A.R.V.I.S.</div>
           <h3 data-en="How can I help, sir?">Чем могу помочь, сэр?</h3>
-          <p data-en="Ask a question out loud or type a message.">Задайте вопрос голосом или напишите сообщение.</p>
+          <p id="introPrompt" data-en="Type a question or choose an example.">Напишите вопрос или выберите пример.</p>
           <div class="ideas" id="examples">
             <button data-en="What can you do?">Расскажи о своих возможностях<svg><use href="#arrow"/></svg></button>
             <button id="boardIdea" hidden data-en="Summarize the board by status">Покажи сводку по статусам на доске<svg><use href="#arrow"/></svg></button>
@@ -74,7 +74,7 @@ APP_HEADER
       </div>
       <div id="activity">
         <span id="timing"></span>
-        <button type="button" id="warm" data-en="Warm up voice" title="Синтезировать тестовую фразу без воспроизведения"
+        <button type="button" id="warm" hidden data-en="Warm up voice" title="Синтезировать тестовую фразу без воспроизведения"
                 data-en-title="Synthesize a test phrase without playing it"><svg><use href="#icon-wave"/></svg>Прогреть голос</button>
         <button id="interrupt" hidden data-en="Interrupt"><svg><use href="#stop"/></svg>Прервать</button>
       </div>
@@ -116,15 +116,15 @@ APP_HEADER
     </form>
   </dialog>
   <section class="modules" aria-label="Настройки провайдеров" data-en-aria-label="Provider settings">
-    <label><svg><use href="#mic"/></svg><span data-en="Audio source">Источник</span>
+    <label id="sourceSetting" hidden><svg><use href="#mic"/></svg><span data-en="Audio source">Источник</span>
       <strong id="sourceName" hidden></strong><select id="source" hidden></select><svg><use href="#chevron"/></svg></label>
-    <label><svg><use href="#icon-wave"/></svg><span data-en="Speech recognition">Распознавание</span><select id="asr"></select><svg><use href="#chevron"/></svg></label>
+    <label id="asrSetting" hidden><svg><use href="#icon-wave"/></svg><span data-en="Speech recognition">Распознавание</span><select id="asr"></select><svg><use href="#chevron"/></svg></label>
     <label><svg><use href="#chip"/></svg><span data-en="Assistant">Ассистент</span><select id="text"></select><svg><use href="#chevron"/></svg></label>
-    <label><svg><use href="#voice"/></svg><span data-en="Voice output">Озвучка</span><select id="speech"></select><svg><use href="#chevron"/></svg></label>
+    <label id="speechSetting" hidden><svg><use href="#voice"/></svg><span data-en="Voice output">Озвучка</span><select id="speech"></select><svg><use href="#chevron"/></svg></label>
   </section>
   <footer>
     <span class="hint" id="privacy"></span>
-    <a href="/profile" id="profile" data-en="Voice profile ↗">Голосовой профиль ↗</a>
+    <a href="/profile" id="profile" hidden data-en="Voice profile ↗">Голосовой профиль ↗</a>
   </footer>
 </main>
 <template id="starTemplate">WORKSPACE_TEMPLATE</template>
@@ -137,7 +137,7 @@ APP_HEADER
     </div>
     <div id="screenActions">
       <span id="screenInfo" role="status"></span>
-      <button id="screenMic" disabled><svg><use href="#mic"/></svg><span data-en="Microphone">Микрофон</span></button>
+      <button id="screenMic" hidden disabled><svg><use href="#mic"/></svg><span data-en="Microphone">Микрофон</span></button>
       <button id="screenStop" hidden data-en="Stop"><svg><use href="#stop"/></svg>Стоп</button>
     </div>
   </div>

@@ -77,6 +77,7 @@ body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-d
   #canvases[data-mode=split] {grid-template-columns:1fr;grid-template-rows:1fr 1fr}
   [data-mode=split] #insights {border-bottom:1px solid var(--rule);border-right:none}
   #screenMic span,#screenInfo {display:none}
+  #screenBar:has(#modes[hidden]):has(#screenMic[hidden]):has(#screenStop[hidden]) {display:none}
   #screenBar #screenMic {padding:9px}
 }
 @media (max-width:600px) {

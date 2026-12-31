@@ -21,9 +21,10 @@ WS = "ws://127.0.0.1:8097/dialogue"
 
 
 @pytest.mark.parametrize("ready,expected", [(True, "drama3"), (False, "off")])
-def test_default_speech_without_microphone(monkeypatch, ready, expected):
+def test_default_speech_without_microphone(monkeypatch, ready, expected, voice_packages):
     from src.tts.streaming import Drama3Provider
 
+    voice_packages("lab")
     monkeypatch.setenv("HOLOSTARK_MIC", "off")
     monkeypatch.setattr(Drama3Provider, "available_by_default", lambda self: ready)
     with TestClient(live.create_app(native=False), base_url=BASE) as client:
@@ -127,7 +128,7 @@ class Input:
 @pytest.fixture
 def lab(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLOSTAR_INBOX", str(tmp_path))
-    monkeypatch.setattr(live, "Listener", Input)
+    monkeypatch.setattr("src.asr.live_signal.Listener", Input)
     monkeypatch.setenv("HOLOSTARK_MIC", "off")
     model = Model()
     voice = Voice(model)
@@ -231,7 +232,9 @@ def test_cancel_before_next_turn_and_continue_listening(lab):
         assert not client.get("/api/status").json()["busy"]
 
 
-def test_third_party_factory_selected_by_id_for_warmup_and_playback(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_tts", [False, True])
+def test_third_party_factory_selected_by_id_for_warmup_and_playback(tmp_path, monkeypatch, voice_packages, with_tts):
+    voice_packages(*(["lab"] if with_tts else []))
     """A plugin works without edits to the app, UI, dialogue or built-in providers."""
     monkeypatch.setenv("HOLOSTARK_MIC", "off")
     monkeypatch.setenv("HOLOSTAR_INBOX", str(tmp_path))
@@ -262,7 +265,7 @@ def register(registry):
         with TestClient(live.create_app(native=False), base_url=BASE) as client:
             token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
             providers = client.get("/api/status").json()["providers"]
-            assert set(providers["speech"]) == {"drama3", "myspeech"}
+            assert set(providers["speech"]) == ({"drama3", "myspeech"} if with_tts else {"myspeech"})
             assert set(providers["text"]) == {"codex", "mytext"}
             assert client.post("/api/warmup?speech=myspeech", headers={"X-Voice-Token": token}).is_success
             with client.websocket_connect(WS, headers={"origin": BASE}) as ws:

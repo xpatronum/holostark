@@ -5,11 +5,12 @@ from importlib import import_module
 import os
 import re
 
-from src.asr.mask import IRecognitionProvider, IWakeDetector
+from holostark.stt import IRecognitionProvider, IWakeDetector
+from holostark.tts import ISpeechProvider
 from src.harness.direct import DirectHarness
 from src.harness.mask import IAgentHarness
 from src.llm.mask import ILLMProvider
-from src.tts.mask import ISpeechProvider
+from . import features
 from .board import HoloStarReader, IBoardReader
 from .config import (BoardSettings, Codex, ConsoleConfig, DisabledCues, Endpoint, Hermes,
                      ModelSettings, OpenAICompatible, ParallelCues, SpeechSettings, load_config)
@@ -119,27 +120,35 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
 
 def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None, workers=None) -> Registry:
     """Composition root. Factories run only when the user selects a provider."""
-    from src.asr.live_gigaam import GigaAM
-    from src.asr.wakeword import AudioCppWakeDetector
-    from src.tts.streaming import Drama3Provider
-
-    registry = Registry(speech_ready=lambda: Drama3Provider().available_by_default())
     config = config or load_config()
+    # An explicitly configured HTTP server also works without the local Voice Lab.
+    if os.getenv("HOLOSTARK_DRAMA3_BASE_URL") or not features.missing("lab"):
+        from src.tts.streaming import Drama3Provider
+
+        registry = Registry(speech_ready=lambda: Drama3Provider().available_by_default())
+        registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", partial(Drama3Provider, clips={}))
+    else:
+        registry = Registry()
     if board is None and isinstance(config.board, BoardSettings):
         board = HoloStarReader(config.board.port, socket=config.board.socket)
     _register_harness(registry, config, board, workers)
-    # Separate clients share only pre-rendered cues within this console process.
-    registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", partial(Drama3Provider, clips={}))
-    registry.add("asr", "gigaam", "GigaAM v4", GigaAM)
+    microphone = config.microphone.active and not features.missing("mic")
+    if microphone:
+        from src.asr.live_gigaam import GigaAM
+
+        registry.add("asr", "gigaam", "GigaAM v4", GigaAM)
     for name in os.getenv("HOLOSTARK_PLUGINS", "").split(","):
         if name.strip():
             import_module(name.strip()).register(registry)
-    if preferred := os.getenv("HOLOSTARK_DEFAULT_ASR"):
+    preferred = os.getenv("HOLOSTARK_DEFAULT_ASR")
+    if preferred and config.microphone.active and registry.describe()["asr"]:
         registry.prefer("asr", preferred)
     # An explicitly configured plugin takes precedence over the installed model.
     model = JarvisModel()
     wake = config.microphone.wake_word
-    if config.microphone.active and wake and model.path.is_file() and not registry.describe()["wake"]:
+    if microphone and wake and model.path.is_file() and not registry.describe()["wake"]:
+        from src.asr.wakeword import AudioCppWakeDetector
+
         registry.add("wake", "jarvis-v2", "Jarvis v2",
                      lambda: AudioCppWakeDetector(model.verified(), threshold=wake.threshold))
     return registry

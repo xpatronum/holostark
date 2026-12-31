@@ -1,7 +1,7 @@
 """Route explicit display requests from the user, never from generated prose."""
 import re
 
-from src.asr.live_signal import is_call, words
+from .commands import is_call, words
 from src.harness.mask import ScreenCard, ScreenReport
 from .mask import IOutput
 

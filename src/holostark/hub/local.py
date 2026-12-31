@@ -9,6 +9,7 @@ import signal
 import time
 from pathlib import Path
 
+from ..launcher.platform import PROJECT
 from ..sdk import AgentSpec, AgentState, RunResult, load_agent
 from ..sdk.catalog import create, discover, identifier
 
@@ -56,7 +57,9 @@ def dispatch(args, outbox) -> int:
         print(f"Created {spec.directory / 'agent.py'}")
         if args.template == "telegram":
             print("Sample posts only. Configure channels.json before using a dedicated bot.")
-        command = ["uv", "run", "--locked", "holostark-agent", "run", args.name]
+        command = ["holostark-agent", "run", args.name]
+        if Path.cwd() == PROJECT and (PROJECT / "uv.lock").is_file():
+            command[:0] = ["uv", "run", "--locked"]
         if args.directory != Path("agents"):
             command.extend(["--directory", str(root)])
         print(f"Next: {shlex.join(command)}")
@@ -73,7 +76,7 @@ def dispatch(args, outbox) -> int:
         for spec in specs.values():
             print(spec.agent, spec.run, spec.status().value, spec.title, sep="\t")
         if not specs:
-            print("No agents yet. Try: uv run holostark-agent new hello")
+            print("No agents yet. Try holostark-agent new hello")
         return 0
     spec = AgentSpec.load(root, args.name)
     if args.action == "run":

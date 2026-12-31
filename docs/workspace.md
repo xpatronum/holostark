@@ -92,10 +92,10 @@ From a source checkout with Docker Compose and uv, run
 
 ```sh
 docker compose -f docker-compose.rethinkdb.yaml up -d --wait
-uv run --extra board holostark run --board --no-mic --config configs/rethinkdb.example.yaml
+uv run --locked holostark run --board --no-mic --config configs/rethinkdb.example.yaml
 ```
 
-Open [the screen](http://127.0.0.1:8097/#board). This command starts in keyboard mode. Remove `--no-mic` for microphone setup. To keep your harness and voice configuration, put the following section in your existing `configs/console.local.yaml` and run `uv run --extra board holostark run --board`.
+Open [the screen](http://127.0.0.1:8097/#board). This command starts in keyboard mode. For voice input, use `uv run --locked --extra stt holostark run --board --config configs/rethinkdb.example.yaml`. To keep your harness and voice configuration, put the following section in your existing `configs/console.local.yaml` and run `uv run --locked holostark run --board`.
 
 ```yaml
 board:
@@ -169,7 +169,7 @@ Remove the board section for the basic display, or run with `--no-board` to disa
 Start the Compose service and run the following in a POSIX shell. The database test creates and drops a uniquely named test database on the specified loopback port.
 
 ```sh
-HOLOSTARK_TEST_RETHINKDB_PORT=28015 uv run --locked --extra board --group dev python -m pytest -q tests/test_native_workspace.py tests/test_workspace_activity.py tests/test_workspace_questions.py tests/test_workspace_trace.py
+HOLOSTARK_TEST_RETHINKDB_PORT=28015 uv run --locked --group dev python -m pytest -q tests/test_native_workspace.py tests/test_workspace_activity.py tests/test_workspace_questions.py tests/test_workspace_trace.py
 ```
 
 

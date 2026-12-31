@@ -13,17 +13,17 @@ The profile and console show a selector only when both modes are available. On m
 
 ## Install the microphone dependencies
 
-Install uv, Git, CMake and a C++ toolchain. From the checkout, run
+Install the [`stt` or `all` extra](../README.md#choose-an-installation), Git, CMake and a C++ toolchain. With an activated installation, run `holostark run`. To launch from a checkout with uv, run
 
 ```sh
-uv run holostark run
+uv run --locked --extra stt holostark run
 ```
 
-The launcher installs missing Python dependencies in the managed uv environment, builds the CPU library from a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout and downloads the weights below. The default setup includes the [noncommercial Jarvis model](#microphone-settings). Use `--no-mic` to skip microphone preparation. The console starts with capture off.
+The base console leaves voice dependencies alone. With the STT dependencies present, the launcher builds the CPU library from a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout and downloads the weights below. The default setup includes the [noncommercial Jarvis model](#microphone-settings). Use `--no-mic` to skip microphone preparation. The console starts with capture off.
 
 The installer verifies SHA-256 before using model files. It leaves mismatched files in place and reports the problem. With the dependencies and weights installed, a normal launch reuses them without downloading models or running CMake. Set `AUDIOCPP_SRC` to use your own audio.cpp source tree with GigaAM v4 and open_wake_word support.
 
-For advance or offline provisioning, `uv run holostark setup mic` still prepares the same weights. Add `--no-download` to skip remote weights and provide files under the [workspace](../README.md#python-environments). This flag still allows dependency installation, native source downloads and local GGUF imports.
+To prepare these files ahead of time, run `holostark setup stt`. Use `holostark setup mic` for browser input without the Windows capture helper. Add `--no-download` to skip remote weights and provide files under the [workspace](../README.md#python-environments). This flag still allows dependency installation, native source downloads and local GGUF imports.
 
 | Source | Destination |
 |---|---|
@@ -32,9 +32,18 @@ For advance or offline provisioning, `uv run holostark setup mic` still prepares
 | `silero_vad_v6.onnx` from faster-whisper 1.2.1 | `.models/speaker-probe/silero_vad_v6.onnx` |
 | [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf) | `.models/wakeword/jarvis-v2.gguf` |
 
+### Transcribe a WAV file
+
+```sh
+holostark setup stt
+holostark transcribe recording.wav
+```
+
+The second command streams a 16-bit PCM WAV file to the local GigaAM recognizer and prints the final text. Stereo input is mixed to mono and resampled to 16 kHz as needed. This command never opens a microphone, starts the console, sends a request to an assistant or downloads weights. It skips speaker verification and wake detection.
+
 ### Optional WASAPI capture
 
-For Windows playback audio, run `uv run holostark setup capture`. In WSL this uses `py.exe` and `wslpath` to install PyAudioWPatch, NumPy and soxr into an isolated folder under Windows local application data. On native Windows the same packages come from the `capture` extra in the active environment. The command lists the available devices without recording audio.
+`holostark setup stt` also prepares Windows capture on native Windows and on WSL with Windows interop. To prepare just this helper, run `holostark setup capture`. In WSL this uses `py.exe` and `wslpath` to install PyAudioWPatch, NumPy and soxr into an isolated folder under Windows local application data. On native Windows the same packages come from the `capture` extra in the active environment. The command lists the available devices without recording audio.
 
 For echo cancellation, put SpeexDSP under `.models/speaker-probe/`. Use `libspeexdsp.so.1` from `libspeexdsp1` in WSL or `libspeexdsp.dll` on native Windows. Browser capture remains available without this library.
 
@@ -52,7 +61,7 @@ microphone:
 ```
 
 - Set `enabled: false` to disable microphone preparation and input. The `--no-mic` flag and `HOLOSTARK_MIC=off` override YAML for the console.
-- Set `auto_setup: false` to use a manually prepared microphone without installing anything during launch. The explicit `setup mic` and `setup voice` commands remain available.
+- Set `auto_setup: false` to use a manually prepared microphone without installing anything during launch. You can still prepare input with `holostark setup stt`.
 - Set `wake_word: null` to skip the bundled detector even if already cached. The standard listener still recognizes an exact leading name in the transcript. A separately registered wake plugin takes precedence over the built-in detector.
 - `threshold` controls acoustic detection and must be between 0 and 1, exclusive. Lower values can increase false activations. The speaker verification threshold is independent.
 - `source` can be a public `hf://OWNER/REPOSITORY` mirror or a local file relative to the YAML file. For explicit setup, `--wake-model` overrides the source. The cached Jarvis v2 file must match SHA-256 `40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395`.
@@ -64,13 +73,13 @@ Jarvis v2 contains converted [openWakeWord](https://github.com/dscripka/openWake
 Stop any keyboard-only server first. Start the console without `--no-mic` and leave `HOLOSTARK_MIC` unset.
 
 ```sh
-uv run holostark run
+uv run --locked --extra stt holostark run
 ```
 
 On Linux or WSL, you can also run the console in a detached tmux session.
 
 ```bash
-tmux new-session -d -s jarvis-live 'exec uv run holostark run'
+tmux new-session -d -s jarvis-live 'exec uv run --locked --extra stt holostark run'
 ```
 
 Once the server is ready, check its status.

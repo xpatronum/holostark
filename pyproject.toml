@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "holostark"
 version = "0.1.0"
-description = "Streaming AI voice assistant with pluggable providers and an integrated display"
+description = "Local agent management, project dashboards and an assistant with optional voice input and output"
 readme = "README.md"
 license = "LicenseRef-MITNC-1.0"
 license-files = ["LICENSE"]
@@ -15,7 +15,8 @@ dependencies = [
     "uvicorn>=0.33,<1",
     "websockets>=13,<17",
     "httpx>=0.27,<1",
-    "numpy>=1.26,<3",
+    "rethinkdb==2.4.10.post1",
+    "filelock>=4,<5",
     "packaging>=23",
     "pydantic>=2.7,<3",
     "pyyaml>=6,<7",
@@ -28,10 +29,14 @@ holostark-workspace = "src.holostark.hub.__main__:run"
 holostark-agent = "src.holostark.hub.cli:main"
 
 [project.optional-dependencies]
-board = ["rethinkdb==2.4.10.post1", "filelock>=4,<5"]
-lab = ["soundfile>=0.13,<1", "huggingface-hub==0.36.2"]
+stt = ["holostark[mic,capture]"]
+tts = ["numpy>=1.26,<3", "soundfile>=0.13,<1", "huggingface-hub==0.36.2"]
+all = ["holostark[stt,tts,evaluation]"]
+# Keep the original setup commands and extra names usable in existing installations.
+board = []
+lab = ["holostark[tts]"]
 evaluation = ["scipy>=1.15,<2", "faster-whisper==1.2.1", "ctranslate2==4.8.1", "av==18.0.0"]
-mic = ["torch==2.9.1", "torchaudio==2.9.1", "onnxruntime>=1.20,<2"]
+mic = ["numpy>=1.26,<3", "soxr==1.2.0", "torch==2.9.1", "torchaudio==2.9.1", "onnxruntime>=1.20,<2"]
 capture = [
     "PyAudioWPatch==0.2.12.9; sys_platform == 'win32'",
     "numpy>=1.26,<3; sys_platform == 'win32'",
@@ -39,7 +44,7 @@ capture = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "soundfile>=0.13,<1"]
+dev = ["pytest>=8,<10", "numpy>=1.26,<3", "soxr==1.2.0", "soundfile>=0.13,<1"]
 
 [tool.uv]
 default-groups = []
@@ -55,7 +60,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.setuptools]
-packages = ["src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "src.holostark.sdk", "src.holostark.hub", "src.holostark.hub.api", "src.holostark.hub.storing", "configs", "configs.tts"]
+packages = ["holostark", "src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "src.holostark.sdk", "src.holostark.hub", "src.holostark.hub.api", "src.holostark.hub.storing", "configs", "configs.tts"]
 
 [tool.setuptools.package-data]
 "configs" = ["*.example.yaml"]

@@ -8,7 +8,7 @@ in a separate process and uses the [Drama 3](https://huggingface.co/fishaudio/dr
 
 ## Native build requirements
 
-Start with the [console setup](../README.md#start-with-the-keyboard). Install Git, a C++ compiler and CMake. Use Visual Studio C++ Build Tools on Windows or Xcode Command Line Tools on macOS. Run all commands from the repository root.
+Install [`tts` or `all`](../README.md#choose-an-installation) for local synthesis. In an activated installation, use `holostark setup tts` and `holostark run lab` directly. Install Git, a C++ compiler and CMake. Use Visual Studio C++ Build Tools on Windows or Xcode Command Line Tools on macOS. Run all commands from the repository root.
 
 | Host | Automatic backend | Build requirements |
 |---|---|---|
@@ -16,7 +16,7 @@ Start with the [console setup](../README.md#start-with-the-keyboard). Install Gi
 | Apple Silicon | Metal | Apple toolchain with Metal support |
 | Other hosts | CPU | Enough system memory for the model and inference buffers |
 
-Use `uv run holostark doctor` to see the detected platform and `uv run holostark setup lab --dry-run` to preview a build. WSL is the tested environment for the full pipeline. Windows and macOS native builds depend on audio.cpp and the available Python wheels. CPU synthesis can be slow.
+Use `uv run holostark doctor` to see the detected platform and `uv run --locked --extra tts holostark setup tts --dry-run` to preview a build. WSL is the tested environment for the full pipeline. Windows and macOS native builds depend on audio.cpp and the available Python wheels. CPU synthesis can be slow.
 
 ### Prepare a reference voice
 
@@ -53,7 +53,7 @@ autostart: true
 # adapter: data/voice/adapter
 ```
 
-Run `uv run holostark run` and open the [console](http://127.0.0.1:8097/). Select **Drama 3** in the speech menu and click **Прогреть голос** before the first reply. This also works with keyboard input and no microphone. The model loads on first use. A local server started by the console stops when the console exits.
+Run `uv run --locked --extra tts holostark run` and open the [console](http://127.0.0.1:8097/). Select **Drama 3** in the speech menu and click **Прогреть голос** before the first reply. This also works with keyboard input and no microphone. The model loads on first use. A local server started by the console stops when the console exits.
 
 The default native address is `http://127.0.0.1:18095/v1`. When using Voice Lab as well, start it first so the console can reuse its server. Setting `HOLOSTARK_DRAMA3_BASE_URL` selects an external server and skips autostart. Absent the local file, autostart is off. Check `uv run holostark doctor` for the configured mode, binary and weights.
 
@@ -64,7 +64,7 @@ Paths in this file resolve against the workspace. `DRAMA3_MODEL` overrides `mode
 The installer builds the pinned audio.cpp server and CLI, downloads the 22.9 GiB GGUF file and verifies its SHA-256 checksum. Use `--no-download` if you manage the weights separately and set `DRAMA3_MODEL` to your GGUF path.
 
 ```sh
-uv run holostark setup lab
+uv run --locked --extra tts holostark setup tts
 ```
 
 By default, CUDA builds target the local GPU with CMake's `native` setting. Override this with `DRAMA3_CUDA_ARCH` if needed. Use `--backend cpu`, `--backend cuda` or `--backend metal` to select a build explicitly. The launcher checks the local CMake cache when starting Voice Lab. A runtime override via `DRAMA3_BACKEND` or `run lab --backend` must match a backend supported by the executable.
@@ -72,7 +72,7 @@ By default, CUDA builds target the local GPU with CMake's `native` setting. Over
 For the single reference above, start Voice Lab from any supported shell.
 
 ```sh
-uv run holostark run lab
+uv run --locked --extra tts holostark run lab
 ```
 
 To use another directory or more references, set `DRAMA3_DATASET` and
@@ -81,7 +81,7 @@ To use another directory or more references, set `DRAMA3_DATASET` and
 ```powershell
 $env:DRAMA3_DATASET = "$PWD/data/custom"
 $env:DRAMA3_REFERENCES = "0011,0012"
-uv run holostark run lab
+uv run --locked --extra tts holostark run lab
 ```
 
 Open [Voice Lab](http://127.0.0.1:8095/), select a reference, enter a phrase
@@ -100,7 +100,7 @@ The installer detects the repository root and writes it to the local user
 unit. Save any manual changes to an existing unit before replacing it.
 
 ```bash
-uv run holostark service lab
+uv run --locked --extra tts holostark service lab
 systemctl --user daemon-reload
 ```
 
@@ -132,10 +132,10 @@ Voice Lab uses Whisper on the CPU only for pronunciation checks. Word error
 rate (WER) and character error rate (CER) measure how closely the transcript
 matches the requested text. Listen to the samples to judge voice similarity.
 
-Install the evaluation extra and download the pinned Whisper weights, then restart Voice Lab. Add `--no-download` if you already have the weights at `.models/ASR--faster-whisper-large-v3` or in `DRAMA3_ASR_PATH`.
+The `all` extra includes the evaluation dependencies. Download the pinned Whisper weights with `holostark setup evaluation`, then restart Voice Lab with the same extras. Add `--no-download` if you already have the weights at `.models/ASR--faster-whisper-large-v3` or in `DRAMA3_ASR_PATH`.
 
 ```sh
-uv run holostark setup evaluation
+uv run --locked --extra tts --extra evaluation holostark setup evaluation
 ```
 
 ## API

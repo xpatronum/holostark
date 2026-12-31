@@ -136,7 +136,8 @@ def test_native_silence_and_session_reuse():
         detector.reset()
 
 
-def test_registry_prefers_an_explicit_wake_plugin_and_loads_weights_lazily(tmp_path, monkeypatch):
+def test_registry_prefers_an_explicit_wake_plugin_and_loads_weights_lazily(tmp_path, monkeypatch, voice_packages):
+    voice_packages("mic")
     monkeypatch.setattr(models, "ROOT", tmp_path)
     monkeypatch.delenv("HOLOSTARK_PLUGINS", raising=False)
     assert build_registry().describe()["wake"] == {}
