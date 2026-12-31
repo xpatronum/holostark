@@ -83,7 +83,6 @@ export class Analytics {
 
   filter(id) {
     this.get("reportProject").value = id;
-    this.onProject?.(id);
     return this.refresh();
   }
 

@@ -224,7 +224,8 @@ export class ExecutionView {
     this.traceRefresh?.();
     const view = this.active;
     if (!view) return;
-    const item = agents.find(row => row.run === view.item.run && row.execution === view.item.execution);
+    const matches = row => row.run === view.item.run && row.execution === view.item.execution;
+    const item = agents.find(matches) || this.board.data.live_recent?.find(row => row.kind === "final" && matches(row));
     if (item && item.seq > view.item.seq) this.update(view,item);
     this.relations(view,agents);
   }

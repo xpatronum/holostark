@@ -49,8 +49,9 @@ summary:before {content:"";width:5px;height:5px;flex:none;border-right:1.4px sol
 summary span,.direct-project span,#crumbs span,.channel,.card strong,.card small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #rail .channel,#rail .channel-add {display:block;margin-left:29px;min-height:31px;font-size:13px;color:#abb0b9;text-align:left}
 .channel:before {content:"#";color:var(--ice);margin-right:8px;font:600 15px var(--mono)}
-#rail .back {margin-top:auto;border-top:1px solid var(--rule);margin-bottom:10px;flex:none}
-.back svg {transform:rotate(-135deg)}
+#boardLanguages {display:flex;gap:2px;margin-top:auto;border-top:1px solid var(--rule);padding:10px 0;flex:none}
+#rail #boardLanguages button {font:12px var(--mono);color:var(--soft);min-height:32px}
+#rail #boardLanguages button[aria-pressed=true] {color:var(--bright);background:var(--selected)}
 header {height:56px;border-bottom:1px solid var(--rule);gap:18px;padding:0 3.3%;font-size:14px;color:#b9bec7}
 header > * {flex:none}
 #crumbs {gap:10px;flex:1;min-width:0;color:var(--soft);overflow:hidden}

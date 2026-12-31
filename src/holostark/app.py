@@ -29,6 +29,7 @@ from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskD
 from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
 from src.holostark.events import VoiceEvents
 from src.holostark.config import Codex, ConsoleConfig, LocalBoardSettings, RethinkSettings, SpeechSettings, load_config
+from src.holostark.live_status import LiveStatus
 from src.holostark.workspace import ActivityHistory, WorkspaceBacklog, WorkspaceReader, install_workspace
 from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
@@ -39,6 +40,7 @@ from src.holostark.transport import install_dialogue
 UI = PROJECT / "src/asr/live_ui"
 CONSOLE = PROJECT / "src/holostark/ui"
 BOARD_ASSETS = {
+    "live-status.js", "live-model.js", "live-cards.js", "live-bots.js", "live-status.css",
     "workspace.js", "holostar.js", "holostar.css", "board-view.js", "board-tasks.js",
     "activity.js", "activity.css", "executions.js", "orbit.js", "controls.js", "inbox.js",
     "trace.js", "trace-log.js", "trace-timeline.js", "trace-data.js", "trace.css",
@@ -124,6 +126,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         app.state.plotly = bool(config.board or (isinstance(config.harness, Codex) and config.harness.python))
         store = None
         app.state.journal = None
+        app.state.live_status = None
         app.state.collaboration = None
         board = backlog = None
         app.state.controls = AgentControls(config)
@@ -133,6 +136,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             from src.holostark.rethink import RethinkWorkspace
 
             store = RethinkWorkspace(config.board)
+            app.state.live_status = LiveStatus(config.board.live_projects, sources=config.board.live_sources)
             app.state.journal = store
             board = WorkspaceReader(store)
             if config.board.backlog:

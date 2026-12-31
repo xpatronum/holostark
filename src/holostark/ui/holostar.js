@@ -1,4 +1,4 @@
-import {bind, label, locale, localize, onLanguageChange, t} from "./i18n.js";
+import {bind, label, language, locale, localize, onLanguageChange, setLanguage, t} from "./i18n.js";
 import {showArchive} from "./archive.js";
 import {AgentControls} from "./controls.js";
 import {AgentCatalogView} from "./catalog.js";
@@ -8,6 +8,7 @@ import {badge, BoardError, boardMessage, channelPath, channelTitle, date, el, li
 import {openQuestion, renderInbox} from "./board-tasks.js";
 import {ActivityBoard, roster} from "./activity.js";
 import {ExecutionView} from "./executions.js";
+import {LiveStatus} from "./live-status.js";
 
 const tabs = () => ({
   board:t("Обзор","Overview"), tasks:t("Все задачи","All tasks"), history:t("История","History"),
@@ -60,6 +61,7 @@ export class ProjectBoard {
     }
     this.executions = new ExecutionView(this);
     this.overview = new ActivityBoard(this);
+    if (native) this.live = new LiveStatus(this);
     $("shell").classList.toggle("native",native);
     $("openMap").hidden = $("navQuestions").hidden = !native;
     if (native) $("crumbs").after(this.root.querySelector(".heading"));
@@ -83,6 +85,7 @@ export class ProjectBoard {
       const narrow = entry.contentRect.width <= 880;
       if (this.narrow !== narrow) this.menu(!narrow);
       this.narrow = narrow;
+      this.live?.resize(entry.contentRect.width);
     }).observe(this.host);
     $("search").onclick = $("quickSearch").onclick = () => this.search();
     $("addProject").onclick = $("newProject").onclick = () => this.create("projects");
@@ -125,11 +128,16 @@ export class ProjectBoard {
         this.search();
       }
       if (e.key === "Escape") {
+        this.live?.dismiss();
         this.map.expand(false);
         if (this.narrow) this.menu(false);
       }
     });
     document.addEventListener("visibilitychange", () => this.sync());
+    for (const button of $("boardLanguages").children) {
+      button.onclick = () => setLanguage(button.lang);
+      bind(button,() => String(language() === button.lang),"aria-pressed");
+    }
     localize(this.root);
     label($("connection"),"Синхронизация","Syncing");
     onLanguageChange(() => {
@@ -142,7 +150,7 @@ export class ProjectBoard {
 
   menu(open) {
     this.$("shell").classList.toggle("menu",open);
-    this.$("rail").inert = !open;
+    this.$("rail").inert = !open || !!this.live?.drawer;
     this.$("showRail").setAttribute("aria-expanded",String(open));
   }
 
@@ -151,20 +159,12 @@ export class ProjectBoard {
     location.hash = link("",tab,run).hash;
   }
 
-  focusProject(id) {
-    if (!this.channels.length) {
-      this.pendingProject = id;
-      return;
-    }
-    const channel = this.channels.find(c => c.project.id === id);
-    if (!id || channel) this.navigate("board",channel?.run || "");
-  }
-
   route(visible) {
     const query = location.hash.split("?")[1];
     if (!visible && this.host.hidden) return;
     const changed = visible === this.host.hidden;
     this.host.hidden = !visible;
+    this.live?.dismiss();
     this.$("sheet").close();
     this.pendingTrace = null;
     this.map.expand(false);
@@ -199,6 +199,7 @@ export class ProjectBoard {
   }
 
   sync() {
+    this.live?.sync();
     this.monitors?.select(!this.host.hidden && !document.hidden && this.tab!=="agents",this.run,this.tab);
     this.controls?.show(!this.host.hidden && !document.hidden);
     if (this.host.hidden || document.hidden) {
@@ -210,6 +211,7 @@ export class ProjectBoard {
   }
 
   status(ok, reason) {
+    this.live?.connected(ok);
     const $ = this.$;
     const status = () => ok ? t("Синхронизировано","Synced") : t("Нет синхронизации","Out of sync");
     bind($("connection"),status);
@@ -228,13 +230,10 @@ export class ProjectBoard {
     if (readings && this.native && !["agents","map"].includes(this.tab)) {
       this.agents = this.roster.filter(row => !this.run || row.run === this.run);
       if (this.tab === "board") this.overview.render(true);
+      this.live?.update();
       return;
     }
     this.updateProjects();
-    if (this.pendingProject !== undefined) {
-      this.focusProject(this.pendingProject);
-      this.pendingProject = undefined;
-    }
     if (this.run && !this.channels.some(c => c.run === this.run)) {
       this.navigate("board","");
       return;
@@ -330,6 +329,7 @@ export class ProjectBoard {
     if (this.tab === "history") this.history($("history"),timeline);
     if (this.tab === "tasks") this.columns($("tasks"),this.tasks);
     if (messages && channel && !localizing) this.messages();
+    this.live?.update();
   }
 
   sidebar(projects) {

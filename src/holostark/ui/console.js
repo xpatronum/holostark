@@ -116,6 +116,14 @@ class Player {
 }
 const player=new Player();
 const display=document.body.dataset.view==="off" ? null : new HoloStar($);
+if(display)display.onWorkspace=active=>{
+  if(active){
+    player.stop();
+    if(mic)mute();
+    else if(info)update();
+    for(const id of ["prismDetail","prompts"])if($(id).open)$(id).close();
+  }else if(info)connect().catch(()=>{});
+};
 
 function notice(ru="",en) {
   const node=$("notice");
@@ -339,7 +347,7 @@ function handle(e){
       }
       if(!player.rate&&$("notice").hidden&&$("speech").value!=="off")
         timing(()=>(first===null?"":textLatency()+"   /   ")+t("Синтез речи…","Synthesizing speech…"));
-    } else if(e.type==="audio"){
+    } else if(e.type==="audio"&&!display?.inWorkspace){
       player.rate=e.rate;
       if(!e.cue)timing(()=>textLatency()+t("   /   Звук · ","   /   Audio · ")+seconds(e.ms));
     } else if(e.type==="speech_error"){
@@ -366,7 +374,7 @@ function connect() {
     };
     socket.onmessage=({data})=>{
       if(socket!==ws)return;
-      if(typeof data!=="string"){if(!rejecting&&replying)player.play(data);return}
+      if(typeof data!=="string"){if(!display?.inWorkspace&&!rejecting&&replying)player.play(data);return}
       const event=JSON.parse(data);
       if(event.type==="ready"){capabilities=event.capabilities||{};resolve();update();return}
       if(event.type==="turn"||event.type==="navigate"){
@@ -518,12 +526,17 @@ try {
   info=await r.json();
   if(display){
     display.shortcuts=new Map(Object.entries(info.shortcuts));
-    if(info.board)display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls,info.collaboration,info.agent_monitors,info.local_agents)
-      .catch(()=>notice("Проекты не загрузились. Обновите страницу."));
+    if(!info.board)label($("workspaceState"),"Источник проектов не подключён.","No project source connected.");
+    else display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls,info.collaboration,info.agent_monitors,info.local_agents)
+      .catch(()=>label($("workspaceState"),"Проекты не загрузились. Обновите страницу.","Couldn’t load projects. Reload the page."));
   }
   configureProviders();
-  update();await connect();
+  update();
+  if(!display?.inWorkspace)await connect();
 } catch {
-  if(!info)label($("linkState"),"Нет связи","Offline");
+  if(!info){
+    label($("linkState"),"Нет связи","Offline");
+    label($("workspaceState"),"Нет соединения с HoloStark. Обновите страницу.","Can’t reach HoloStark. Reload the page.");
+  }
   notice("Нет соединения с HoloStark. Обновите страницу.","Can’t reach HoloStark. Reload the page.");
 }

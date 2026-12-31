@@ -325,6 +325,12 @@ def install_workspace(app: FastAPI, token: str):
         current = await native().page(after, board_only=True) if scope == "board" else await native().page(after)
         return current if current is not None else Response(status_code=204)
 
+    # File access runs in FastAPI's worker pool, never on the changefeed loop.
+    @routes.get("/live-status")
+    def live_status(project: Key | None = None):
+        native()
+        return app.state.live_status.snapshot(project)
+
     @routes.post("/projects", status_code=201)
     async def project(data: ProjectName):
         return await editor().project(data)

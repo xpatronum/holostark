@@ -90,6 +90,30 @@ class RethinkSettings(Settings):
     backlog: bool = False
     agent_directory: str | None = None
 
+    live_sources: str | None = None
+    # Project IDs are server-issued. No path is accepted from the board or an agent.
+    live_projects: dict[Annotated[str, Field(pattern=r"^[\w][\w.-]{0,79}$")], str] = Field(
+        default_factory=dict, max_length=32
+    )
+
+    @field_validator("live_sources")
+    @classmethod
+    def absolute_sources(cls, value):
+        if value is not None:
+            path = Path(value)
+            if not path.is_absolute() or ".." in path.parts or "\x00" in value:
+                raise ValueError("use an absolute local path for the Live Status observer config")
+        return value
+
+    @field_validator("live_projects")
+    @classmethod
+    def absolute_roots(cls, projects):
+        for root in projects.values():
+            path = Path(root)
+            if not path.is_absolute() or ".." in path.parts or "\x00" in root:
+                raise ValueError("use absolute local project directories for Live Status")
+        return projects
+
     @model_validator(mode="after")
     def check_directory(self):
         if self.agent_directory and os.name != "posix":

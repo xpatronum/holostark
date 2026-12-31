@@ -226,19 +226,19 @@ Only confirmation submits the edited text and channel to `POST /api/board/backlo
 
 ## Native screen
 
-The project screen uses the existing `/dialogue` connection. Open `/#board` or use the **Экран** tab. The microphone and reply keep running when you switch views. The default is **Ассистент** (`/#voice`). Use `run --board` to start on **Экран**. Legacy `/#workspace` links open the same screen. Use `run --no-board` to disable the screen and board access. Old `/board/` bookmarks redirect to the console.
+Open `/#board` for the standalone project workspace. Direct entry does not open a `/dialogue` socket. Entering the board stops microphone input and playback. The assistant remains available at `/#voice` and expands answers at `/#report`. Use `run --board` to open the project screen first or `run --no-board` to disable it. Legacy `/#workspace` and `/board/` links still work.
 
 | Request | Behavior |
 |---|---|
 | “Джарвис, выведи на экран план выпуска” or “Show the plan on screen” | The server sends `{"type":"display","view":"answer"}` after `turn`. The client renders the same text stream as the chat. |
-| “Покажи последний ответ” or **На экран** under a reply | Presents the selected answer and its last chart or board report locally. |
-| “Покажи оба окна” or “Открой аналитику” | Switches between split and full-width [charts](workspace.md#voice-and-charts) without starting a model turn. |
+| “Покажи последний ответ” or **Развернуть** under a reply | Expands the selected answer and its most recent chart or board report. |
+| “Открой аналитику” | Opens the [interactive summary](workspace.md#voice-and-charts) from the assistant without starting a model turn. |
 | “Открой доску” or “Покажи задачи” | Opens the full workspace or its task columns. Select a channel in the sidebar to narrow the view. |
 | “Покажи агентов” | Shows stored agent cards when the workspace is connected, otherwise shows launches for the current turn. |
 | “Покажи запуски” with the workspace enabled | Shows up to 50 recent launches for the current turn. A launch with a channel ID opens that channel. |
-| “Открой экран” or “Закрой экран” | Switches between display and assistant. |
+| “Открой экран” | Opens the standalone project screen. Use browser history to return to the conversation. |
 
-The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks`, `roster`, `analytics` and `split`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The optional Codex delegation tool reports the channel and short title. Launches from other harnesses without a channel are informational.
+The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks`, `roster` and `analytics`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The optional Codex delegation tool reports the channel and short title. Launches from other harnesses without a channel are informational.
 
 A harness can emit a `ScreenReport` during a turn. In the assistant view the console attaches the last report to the reply when it receives `text_done`. Reports from an unfinished turn are discarded on cancellation. See [charts and board reports](workspace.md#voice-and-charts).
 

@@ -13,13 +13,16 @@
 @media(max-width:480px) {#defer,#clear {font-size:12px;padding:3px}}
 
 .present {color:var(--soft);font-size:13px;margin-top:8px;border-bottom:1px dotted var(--dim)}
-body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body:has(#workspaceView:not([hidden])) > .app-header {display:none}
+#workspaceView {min-height:0;flex:1}
+#workspaceState {margin:20vh auto;text-align:center;padding:20px;color:var(--soft)}
+body:has(:is(#workspaceView,#display):not([hidden])) {height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 #desk.presenting {margin:0;height:0}
 #desk.presenting > :not(dialog) {display:none}
 #display {min-height:0;flex:1;display:flex;flex-direction:column}
-#screenBar,#screenActions,#modes,.insightHeading,.chartControls,.chartControls div {display:flex;align-items:center}
+#screenBar,#screenActions,.insightHeading,.chartControls,.chartControls div {display:flex;align-items:center}
 #screenBar {justify-content:space-between;gap:10px;padding:7px 3.3%;border-bottom:1px solid var(--rule);background:var(--field);flex:none}
-#modes,.chartControls div {padding:3px;border:1px solid var(--rule);border-radius:var(--panel-radius);gap:2px;background:var(--bg)}
+.chartControls div {padding:3px;border:1px solid var(--rule);border-radius:var(--panel-radius);gap:2px;background:var(--bg)}
 #screenBar button,.chartControls button {border-radius:var(--button-radius);font-size:14px;font-weight:500;gap:7px;color:var(--soft);padding:6px 13px}
 #screenBar svg,.chartControls svg,#refreshReport svg {height:16px;width:16px}
 #screenBar [aria-pressed=true],.chartControls [aria-pressed=true] {color:var(--bright);background:var(--selected);box-shadow:inset 0 0 0 1px var(--outline)}
@@ -29,10 +32,8 @@ body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-d
 #screenBar #screenMic {color:var(--ice);border:1px solid var(--accent-line);flex:none}
 #screenBar #screenMic.recording,#screenBar #screenStop {color:var(--danger);border:1px solid #6a4032}
 #canvases {flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-#canvases[data-mode=split] {grid-template-columns:minmax(410px, .85fr) minmax(0,1.55fr)}
 #holostar,#insights {container-type:inline-size;position:relative;min-width:0;height:100%;min-height:0}
 #insights {overflow:auto;scrollbar-width:thin;scrollbar-color:#3b3d42 transparent}
-[data-mode=split] #insights {border-right:1px solid var(--rule)}
 #insightBody {max-width:1300px;padding:clamp(14px,3cqi,26px);margin:auto;overflow-wrap:anywhere}
 #insights h3 {font-size:16px;letter-spacing:-.2px;margin:0}
 #insights h2 {font-size:26px}
@@ -74,8 +75,6 @@ body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-d
   #reportProject {padding:8px 4px}
 }
 @media (max-width:930px) {
-  #canvases[data-mode=split] {grid-template-columns:1fr;grid-template-rows:1fr 1fr}
-  [data-mode=split] #insights {border-bottom:1px solid var(--rule);border-right:none}
   #screenMic span,#screenInfo {display:none}
   #screenBar:has(#modes[hidden]):has(#screenMic[hidden]):has(#screenStop[hidden]) {display:none}
   #screenBar #screenMic {padding:9px}
@@ -83,7 +82,7 @@ body:has(#display:not([hidden])) {height:100dvh;min-height:0;display:flex;flex-d
 @media (max-width:600px) {
   #screenBar,#screenActions {gap:5px}
   #screenBar button {padding:7px;font-size:13px}
-  #modes svg,#screenCompose span,#screenStop svg {display:none}
+  #screenCompose span,#screenStop svg {display:none}
   #screenCompose {padding:7px 12px}
   #screenQuestion {font-size:15px}
   #screenActions {min-width:fit-content}

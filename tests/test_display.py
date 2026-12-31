@@ -126,7 +126,13 @@ def test_screen_belongs_to_the_console(runtime):
         assert '<body data-view="board">' in page.text
         assert 'id="display"' in page.text and "<iframe" not in page.text
         assert 'id="projectsNav"' not in page.text
-        assert all(f'id="{name}"' in page.text for name in ("insights", "holostar", "screenMic", "screenCompose"))
+        workspace = page.text.split('id="workspaceView"', 1)[1].split("</section>", 1)[0]
+        assert 'id="holostar"' in workspace
+        for control in ("analyticsView", "projectsView", "splitView"):
+            assert f'id="{control}"' not in page.text
+        for control in ("insights", "screenCompose", "screenMic"):
+            assert f'id="{control}"' in page.text
+            assert f'id="{control}"' not in workspace
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
         assert client.get("/board/", follow_redirects=False).headers["location"] == "/#board"
         assert client.get("/board/api/board").status_code == 404
