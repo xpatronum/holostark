@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
+from plugins.holostark import server as plugin
 from src.holostark.app import create_app
 from src.holostark.live_summary import summarize
 
@@ -300,3 +301,100 @@ def test_visible_services_keep_their_project_even_after_twelve_other_channels():
     assert result["channels"]["19"] == "Project 19" and result["channel_count"] == 22
     assert len(result["channels"]) == 12
     assert summarize(data, LIMITS, agent="поиск")["channels"] == {"19": "Project 19"}
+
+
+def test_snapshot_routes_identical_questions_even_without_jobs(monkeypatch):
+    page = board()
+    page["projects"] = [
+        {
+            "id": "app",
+            "title": "App",
+            "chats": [{"run": "p", "title": "prod"}, {"run": "t", "title": "test"}],
+        }
+    ]
+    page.update(activity=[], cards=[], usage=[])
+    question = dict(page["tasks"][0], title="private title", question_key="private key")
+
+    def get(port, path, token=None):
+        if path == "/":
+            return b'<meta name="voice-token" content="fake-token">'
+        assert path == PATH and token == "fake-token"
+        return json.dumps(summarize(page, LIMITS)).encode()
+
+    monkeypatch.setattr(plugin, "get", get)
+    inbox = "http://127.0.0.1:8097/#board?tab=questions"
+    snapshots = []
+    for run, channel, agent in [("p", "prod", "deploy"), ("t", "test", "checker")]:
+        page["tasks"] = [dict(question, run=run, agent=agent)]
+        snapshot = plugin.snapshot(8097, {})
+        assert snapshot["questions_url"] == f"{inbox}&run={run}"
+        assert snapshot["channels"][run] == "App"
+        assert snapshot["question_groups"] == [
+            {
+                "run": run,
+                "channel": channel,
+                "agent": agent,
+                "waiting_for_user": 1,
+                "waiting_for_agent": 0,
+                "questions_url": snapshot["questions_url"],
+            }
+        ]
+        assert "private" not in str(snapshot)
+        snapshots.append(snapshot)
+    assert snapshots[0] != snapshots[1]
+
+    page["tasks"].append(dict(question, run="p", agent="deploy"))
+    snapshot = plugin.snapshot(8097, {})
+    assert snapshot["questions_url"] == inbox
+    assert {g["questions_url"] for g in snapshot["question_groups"]} == {
+        inbox + "&run=p",
+        inbox + "&run=t",
+    }
+
+    # Twelve visible agents in one channel can hide another pending channel.
+    page["tasks"][:1] = [dict(question, run="t", agent=str(i)) for i in range(12)]
+    snapshot = plugin.snapshot(8097, {})
+    assert snapshot["questions_url"] == inbox
+    assert snapshot["more_question_groups"] == 1
+    assert snapshot["questions_waiting_for_user"] == 13
+
+
+def test_question_groups_are_scoped_bounded_and_keep_pending_channels():
+    data = board()
+    data["projects"].extend(
+        {"id": str(i), "title": f"App {i}", "chats": [{"run": str(i)}]}
+        for i in range(25)
+    )
+    pending, answered, task = data["tasks"]
+    data["tasks"] = [
+        answered,
+        task,
+        dict(pending, state="done", run="18"),
+        dict(pending, state="stopped", run="18"),
+        dict(pending, run="24", agent="deploy"),
+        dict(pending, run="24", agent="deploy", question_key="another"),
+        dict(answered, run="24", agent="deploy"),
+        dict(pending, run="24", agent="checker"),
+        *(dict(pending, run=str(i)) for i in range(12)),
+    ]
+    result = summarize(data, LIMITS)
+    assert len(result["question_groups"]) == 12
+    assert result["more_question_groups"] == 3
+    assert result["questions_waiting_for_user"] == 15
+    assert result["answers_waiting_for_agent"] == 2
+    assert all(g["waiting_for_user"] for g in result["question_groups"])
+    assert all(g["run"] in result["channels"] for g in result["question_groups"])
+    assert result["channels"]["24"] == "App 24"
+    assert "private" not in str(result) and "another" not in str(result)
+    scoped = summarize(data, LIMITS, run="24", agent="DEPLOY")
+    assert scoped["more_question_groups"] == 0
+    assert scoped["question_groups"] == [
+        {
+            "run": "24",
+            "channel": "24",
+            "agent": "deploy",
+            "waiting_for_user": 2,
+            "waiting_for_agent": 1,
+        }
+    ]
+    assert summarize(data, LIMITS, run="18")["question_groups"] == []

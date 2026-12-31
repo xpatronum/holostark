@@ -36,6 +36,33 @@ def _job(row, now, titles):
     return result
 
 
+def _question_groups(tasks, channels):
+    """Keep distinct destinations even if the questions have identical text."""
+    groups = {}
+    for row in tasks:
+        if not row.get("question_key"):
+            continue
+        if row["state"] == "blocked":
+            counter = "waiting_for_user"
+        elif row["state"] == "working" and row.get("answer"):
+            counter = "waiting_for_agent"
+        else:
+            continue
+        run, agent = row["run"], row["agent"]
+        key = run, agent
+        if key not in groups:
+            groups[key] = {
+                "run": run,
+                "channel": channels[run]["channel"],
+                "agent": agent,
+                "waiting_for_user": 0,
+                "waiting_for_agent": 0,
+            }
+        groups[key][counter] += 1
+    # Keep actionable destinations first, preserving the board's newest-first order.
+    return sorted(groups.values(), key=lambda group: not group["waiting_for_user"])
+
+
 def summarize(page, limits, *, project=None, run=None, agent=None, titles=False):
     """Match exact names or IDs. Count all matching records before limiting the output."""
     now = time_ns() // 1_000_000
@@ -53,7 +80,10 @@ def summarize(page, limits, *, project=None, run=None, agent=None, titles=False)
     if project and len(projects) > 1:
         return {"error": "ambiguous_project"}
     channels = {
-        chat["run"]: item["title"]
+        chat["run"]: {
+            "project": item["title"],
+            "channel": chat.get("title") or chat["run"],
+        }
         for item in projects
         for chat in item["chats"]
         if not run or run == chat["run"]
@@ -79,12 +109,12 @@ def summarize(page, limits, *, project=None, run=None, agent=None, titles=False)
         matched = {
             row["run"] for rows in (jobs, services, tasks, usage) for row in rows
         }
-        channels = {key: title for key, title in channels.items() if key in matched}
+        channels = {key: info for key, info in channels.items() if key in matched}
     measured = sum(row["measured"] for row in usage)
-    questions = [row for row in tasks if row.get("question_key")]
+    groups = _question_groups(tasks, channels)
     # Include the channel of every visible row, even on large multi-project boards.
     preferred = dict.fromkeys(
-        row["run"] for rows in (jobs, services) for row in rows[:_LIMIT]
+        row["run"] for rows in (groups, jobs, services) for row in rows[:_LIMIT]
     )
     if len(preferred) < _LIMIT:
         for key in channels:
@@ -92,17 +122,15 @@ def summarize(page, limits, *, project=None, run=None, agent=None, titles=False)
             if len(preferred) == _LIMIT:
                 break
     return {
-        "channels": {key: channels[key] for key in preferred},
+        "channels": {key: channels[key]["project"] for key in preferred},
         "channel_count": len(channels),
         "working": sum(_current(row) and row["state"] == "working" for row in jobs),
         "blocked": sum(_current(row) and row["state"] == "blocked" for row in jobs),
         "queued": sum(_current(row) and row["state"] == "queued" for row in jobs),
-        "questions_waiting_for_user": sum(
-            row["state"] == "blocked" for row in questions
-        ),
-        "answers_waiting_for_agent": sum(
-            row["state"] == "working" and bool(row.get("answer")) for row in questions
-        ),
+        "questions_waiting_for_user": sum(g["waiting_for_user"] for g in groups),
+        "answers_waiting_for_agent": sum(g["waiting_for_agent"] for g in groups),
+        "question_groups": groups[:_LIMIT],
+        "more_question_groups": max(0, len(groups) - _LIMIT),
         "open_tasks": sum(
             not row.get("question_key") and row["state"] not in {"done", "stopped"}
             for row in tasks

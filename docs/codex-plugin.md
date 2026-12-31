@@ -52,9 +52,11 @@ The server exposes a single read-only tool, `live_status`.
 
 Counts cover all matching records. The response includes up to 12 runs, active first, and up to 12 service cards. Service availability is separate from ongoing work. The snapshot includes current runs and each agent’s latest run per channel. All-time token totals count measured input and output once. Missing measurements stay unknown. Account limits can be stale or absent and do not belong to an individual agent.
 
+Each question group shows the project (via the channel ID), channel name, agent, counts waiting for you and counts awaiting agent confirmation. Its link opens that channel’s inbox. The tool lists up to 12 groups, prioritizing those waiting for you. Totals include omitted groups. If pending replies span several channels, the main questions link opens the full inbox.
+
 ## Data flow
 
-The [stdio process](../plugins/holostark/server.py) makes two GET requests to `127.0.0.1` when called. It reads the local page token into memory and requests `/api/workspace/live-status/summary` with that token. Redirects and HTTP proxy settings are ignored. The [summary](../src/holostark/live_summary.py) contains project names, channel IDs, agent IDs, states, timings, counts, progress and optional titles. These fields enter the Codex conversation when the tool runs. Keep names and titles suitable for sharing with the configured model.
+The [stdio process](../plugins/holostark/server.py) makes two GET requests to `127.0.0.1` when called. It reads the local page token into memory and requests `/api/workspace/live-status/summary` with that token. Redirects and HTTP proxy settings are ignored. The [summary](../src/holostark/live_summary.py) contains project names, channel names and IDs, agent IDs, states, timings, counts, progress and optional titles. These fields enter the Codex conversation when the tool runs. Keep names and titles suitable for sharing with the configured model.
 
 The tool omits task and question bodies, user answers, instructions, command arguments, trace contents, raw session logs and the page token. It cannot post an answer, start an agent, enable a microphone, or change a schedule. It does not publish new Codex conversations on the board. See [selected-turn observation](../clients/python/README.md#observe-a-selected-codex-turn) to connect an existing agent.
 

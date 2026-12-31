@@ -99,10 +99,18 @@ def snapshot(port, args):
     if args.keys() & {"project", "run", "agent"} and data["channel_count"] == 1:
         params["run"] = next(iter(data["channels"]))
     data["board_url"] = base + "/#board" + ("?" + urlencode(params) if params else "")
+    inbox = base + "/#board?tab=questions"
+    groups = data.get("question_groups", [])
+    for group in groups:
+        group["questions_url"] = inbox + "&" + urlencode({"run": group["run"]})
     if data["questions_waiting_for_user"]:
-        data["questions_url"] = (
-            base + "/#board?" + urlencode({"tab": "questions", **params})
-        )
+        # A partial list must never direct all pending questions to one channel.
+        links = {g["questions_url"] for g in groups if g["waiting_for_user"]}
+        shown = sum(g["waiting_for_user"] for g in groups)
+        if len(links) == 1 and shown == data["questions_waiting_for_user"]:
+            data["questions_url"] = next(iter(links))
+        else:
+            data["questions_url"] = inbox + ("&" + urlencode(params) if params else "")
     return data
 
 
