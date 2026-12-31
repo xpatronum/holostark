@@ -6,7 +6,7 @@ from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Literal, Protocol
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
-from pydantic import AfterValidator, Field, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
 from .board import AgentFrame, DetailedAgent, ExecutionHead, TaskDraft, Workspace
 from .catalog import RecentRun
@@ -95,7 +95,8 @@ class ActivityEvent(Settings):
     ts: int | None = Field(default=None, ge=0, le=253402300799999)
     state: State
     kind: Literal["status", "progress", "final"]
-    text: str | None = Field(default=None, max_length=8000)
+    # Leading indentation distinguishes a Markdown example from a live marker.
+    text: Annotated[str, StringConstraints(strip_whitespace=False, pattern=r"\S", max_length=8000)] | None = None
     usage: TokenUsage | None = None
 
     @model_validator(mode="after")

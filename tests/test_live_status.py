@@ -17,7 +17,7 @@ from src.holostark.live_activity import Durations, markers
 from src.holostark.live_status import LiveStatus
 from src.holostark.rethink_activity import ActivityIndex, ActivityLog, _key, _summary
 from src.holostark.rethink_journal import RethinkJournal
-from src.holostark.workspace import TraceBatch
+from src.holostark.workspace import ActivityEvent, TraceBatch
 
 BASE = "http://127.0.0.1:8097"
 PATH = "/api/workspace/live-status"
@@ -139,6 +139,56 @@ def test_only_opted_in_status_and_ideas_are_projected():
     )
     assert final["suggestions"] == ["Первое", "Second", "Drittes"]
     assert "text" not in final and "Header" not in json.dumps(final)
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        "~~~~markdown\n```python\n{}\n```\n~~~~",
+        "````markdown\n```\n{}\n````",
+        "  ~~~\n~~~text\n{}\n   ~~~~~  ",
+        "```\n    ```\n{}\n```",
+        "    {}",
+        "\t{}",
+        "  \t{}",
+    ],
+)
+def test_markdown_examples_never_publish_markers(example):
+    for kind, marker in [("progress", "STATUS: 80%"), ("final", "SUGGESTION: example")]:
+        event = ActivityEvent(
+            run="app",
+            execution="job",
+            agent="worker",
+            title="Example",
+            seq=0,
+            kind=kind,
+            state="done" if kind == "final" else "working",
+            ts=1,
+            text=example.format(marker),
+        )
+        assert markers(event.model_dump()) == {}
+
+
+def test_public_text_still_rejects_whitespace_only():
+    with pytest.raises(ValidationError):
+        ActivityEvent(
+            run="app",
+            execution="job",
+            agent="worker",
+            title="Example",
+            seq=0,
+            kind="status",
+            state="working",
+            text="    \t\n",
+        )
+
+
+@pytest.mark.parametrize("closing", ["````", "`````"])
+def test_markers_resume_after_matching_or_longer_fence(closing):
+    text = f"  ````markdown\n~~~\n```\n{closing}\t\n   STATUS: 41%\nSUGGESTION: real"
+    event = {"text": text, "ts": 1}
+    assert markers(dict(event, kind="status"))["progress"]["percent"] == 41
+    assert markers(dict(event, kind="final")) == {"suggestions": ["real"]}
 
 
 def test_duration_samples_require_matching_successful_history():

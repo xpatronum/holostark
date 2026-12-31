@@ -63,6 +63,13 @@ def source(path, **options):
     return Source(run="main", agent="worker", title="Search", path=str(path), root_turn_id="root", **options)
 
 
+def test_public_markdown_keeps_leading_code_indentation(tmp_path):
+    path = tmp_path / "session.jsonl"
+    path.write_bytes(META + start() + reply("    STATUS: 80%") + end("\tSUGGESTION: example"))
+    events, _ = read_events(path, root_turn_id="root", messages=True)
+    assert [row["text"] for row in events if "text" in row] == ["    STATUS: 80%", "\tSUGGESTION: example"]
+
+
 def test_select_only_visible_responses_with_explicit_opt_in(tmp_path):
     path = tmp_path / "session.jsonl"
     path.write_bytes(

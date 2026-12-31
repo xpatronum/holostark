@@ -3,6 +3,7 @@
 import re
 from statistics import median
 
+_FENCE = re.compile(r"`{3,}|~{3,}")
 _STATUS = re.compile(
     r"(?:STATUS|СТАТУС)\s*:\s*(\d{1,3})\s*%\s*(?:[|–—-]\s*(.*))?", re.IGNORECASE
 )
@@ -14,12 +15,19 @@ _IDEA = re.compile(
 def markers(event: dict) -> dict:
     """Only explicit lines in public events can enter the overview. Ignore code examples."""
     data = {}
-    fenced = False
+    fence = ""
     for line in (event.get("text") or "").splitlines():
+        # A tab in the first four columns also indents code, even inside a fence.
+        if line.startswith("    ") or line.lstrip(" ").startswith("\t"):
+            continue
         line = line.strip()
-        if line.startswith(("```", "~~~")):
-            fenced = not fenced
-        if fenced:
+        if fence:
+            if line.startswith(fence) and not line.rstrip(fence[0]):
+                fence = ""
+            continue
+        if opening := _FENCE.match(line):
+            if line[0] == "~" or "`" not in line[opening.end() :]:
+                fence = opening[0]
             continue
         if event["kind"] != "final" and (match := _STATUS.fullmatch(line)):
             percent = int(match[1])

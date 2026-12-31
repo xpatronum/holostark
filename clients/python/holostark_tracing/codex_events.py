@@ -77,7 +77,8 @@ def _timestamp(value: object) -> int | None:
 def _public(text: str) -> str:
     if len(text) > 8000 or SENSITIVE.search(text) or _MARKUP.search(text):
         return ""
-    return _PRIVATE.sub("…", _LINK.sub("…", text)).strip()
+    # Preserve indentation on the first Markdown line for the board's marker parser.
+    return _PRIVATE.sub("…", _LINK.sub("…", text)).rstrip()
 
 
 def _progress(p: dict) -> str:
