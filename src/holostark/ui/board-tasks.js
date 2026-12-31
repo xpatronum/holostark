@@ -35,9 +35,9 @@ export function renderInbox(board,questions,pending) {
   }
 }
 
-export function questionDestination(board,run) {
+export function channelDestination(board,run) {
   const channel = board.channels.find(c => c.run === run);
-  if (!channel) return run;
+  if (!channel) return null;
   const path = channelPath(channel);
   // Different projects can have the same title and default channel.
   return board.channels.some(c => c.run !== run && channelPath(c) === path) ? path + " · " + run : path;
@@ -69,7 +69,7 @@ export function openQuestion(board,item) {
   const pending = board.native && item.state === "blocked" && !item.answer;
   const fields = board.modal(() => t("Вопрос от ","Question from ") + item.agent,pending ? save : null,
     () => t("Передать ответ агенту","Send reply to agent"));
-  fields.append(el("small",() => questionDestination(board,run)),el("strong",item.title),badge(item));
+  fields.append(el("small",() => channelDestination(board,run) ?? run),el("strong",item.title),badge(item));
   fields.append(el("p",item.body));
   if (item.answer) {
     fields.append(el("strong",() => t("Ваш ответ","Your reply")),el("p",item.answer));

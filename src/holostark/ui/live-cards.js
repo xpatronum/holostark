@@ -1,7 +1,7 @@
 import {locale, t} from "./i18n.js";
-import {date, el, link, states} from "./board-view.js";
+import {date, el, link, roleLabel, states} from "./board-view.js";
 import {tokens} from "./activity.js";
-import {questionDestination} from "./board-tasks.js";
+import {channelDestination} from "./board-tasks.js";
 import {jobKey, openJob, quietFor, quotaInfo, remaining, roadmapInfo, suggestions} from "./live-model.js";
 import {bot} from "./live-bots.js";
 
@@ -121,7 +121,7 @@ export function askCard(live, card) {
   if (pending.length) {
     const first = pending[0];
     prompt(first.agent + t(" ждёт ответа"," needs you"),first.title,t("Ответить","Reply"),
-      () => board.question(first),"question/" + first.run + "/" + first.id,questionDestination(board,first.run));
+      () => board.question(first),"question/" + first.run + "/" + first.id,channelDestination(board,first.run) ?? first.run);
   }
   if (pending.length > 1 || awaiting.length) {
     const details = [pending.length > 1 && t("Все вопросы · ","All questions · ") + pending.length,
@@ -165,7 +165,7 @@ function jobRow(live, job, depth = 0) {
   const line = el("div",null,"ls-line ls-meta");
   const state = el("small"), usage = el("small");
   const channel = live.board.channels.find(c => c.run === job.run);
-  row.title = [channel?.project.title,job.role,job.title,job.preview,date.format(job.ts)].filter(Boolean).join(" · ");
+  row.title = [channel?.project.title,roleLabel(job.role),job.title,job.preview,date.format(job.ts)].filter(Boolean).join(" · ");
   const update = now => {
     const item = live.jobs.get(key) || job;
     const running = active && live.online;
@@ -179,7 +179,7 @@ function jobRow(live, job, depth = 0) {
     state.textContent = (progress ? progress.percent + "% · " : "") + status;
     state.title = eta?.source === "history" ? t("Медиана запусков · ","Median of runs · ") + item.sample_count :
       eta ? t("Оценка по отчёту агента","Estimated from agent progress") : "";
-    const spent = item.usage ? tokens(item.usage) + t(" ток."," tok.") : item.model || item.role || "";
+    const spent = item.usage ? tokens(item.usage) + t(" ток."," tok.") : item.model || roleLabel(item.role) || "";
     usage.textContent = item.last_tool?.name || spent;
     usage.title = item.last_tool ? t("Последний инструмент · ","Last tool · ") + item.last_tool.name +
       " · " + date.format(item.last_tool.ts) + " · " + spent : spent;
@@ -262,8 +262,8 @@ export function ideasCard(live, card) {
   if (!byRun.size) return;
   card.append(heading(t("Предложения агентов","Agent suggestions")));
   for (const [run,ideas] of byRun) {
-    const channel = live.board.channels.find(c => c.run === run);
-    if (!channel) continue;
+    const destination = channelDestination(live.board,run);
+    if (!destination) continue;
     const group = el("div",null,"ls-ideas");
     const selected = () => ideas.filter(idea => live.selected.has(idea.key));
     const draft = button(t("В черновик","Add to draft"),() =>
@@ -287,7 +287,7 @@ export function ideasCard(live, card) {
         else live.selected.delete(idea.key);
         sync();
       };
-      text.append(el("small",idea.agent + " · " + channel.project.title));
+      text.append(el("small",idea.agent + " · " + destination));
       label.append(box,text);
       group.append(label);
     }
