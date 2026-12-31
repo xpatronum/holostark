@@ -1,5 +1,6 @@
-import {language, t} from "./i18n.js";
+import {label, language, t} from "./i18n.js";
 import {el} from "./board-view.js";
+import {channelDestination} from "./board-tasks.js";
 import {agentsCard, askCard, button, icon, ideasCard, limitsCard, roadmapCard} from "./live-cards.js";
 import {cards, jobsFor, notice, noticeState, orderOf, reorder} from "./live-model.js";
 
@@ -300,16 +301,34 @@ export class LiveStatus {
     this.board.navigate("messages",run);
   }
 
-  review(phase) {
-    const run = this.board.run || this.project?.chats[0]?.run;
+  review(index) {
+    const project = this.project?.id;
+    const roadmap = this.roadmap;
+    const phase = roadmap?.phases[index];
+    if (!project || !roadmap || roadmap.incomplete || phase?.state !== "review") return;
+    const destination = () => this.project?.chats.find(chat => !this.board.run || chat.run === this.board.run)?.run;
+    const run = destination();
+    const snapshot = JSON.stringify(phase);
     const fields = this.board.modal(() => t("Проверка этапа","Review phase"));
+    if (run) fields.append(el("small",() => channelDestination(this.board,run) ?? run));
     fields.append(el("strong",phase.name));
     for (const step of phase.steps) fields.append(el("p",(step.done ? "✓ " : "○ ") + step.name));
     fields.append(el("p",t("Подтверждение можно отредактировать в обсуждении. План останется без изменений.",
       "Edit the approval in the discussion before sending. This keeps the roadmap unchanged.")));
-    if (run) fields.append(button(t("Подготовить черновик","Draft approval"),() => {
+    if (!run) return;
+    const approve = button(t("Подготовить черновик","Draft approval"),() => {
+      // The dialog may outlive several refreshes. Phase names need not be unique.
+      const current = this.roadmap;
+      if (project !== this.project?.id || run !== destination() || !current || current.incomplete ||
+          JSON.stringify(current.phases[index]) !== snapshot) {
+        approve.disabled = true;
+        label(this.$("error"),"План изменился. Открой этап заново для проверки. Черновик остался без изменений.",
+          "The roadmap changed. Reopen the phase to review it. Your draft is unchanged.");
+        return;
+      }
       this.$("sheet").close();
       this.draft(run,t("Подтверждаю этап «","I approve the phase “") + phase.name + t("».","”."));
-    },"primary"));
+    },"primary");
+    fields.append(approve);
   }
 }

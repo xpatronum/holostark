@@ -104,7 +104,9 @@ export function limitsCard(live, card) {
 
 export function askCard(live, card) {
   const {board,model} = live, {pending,awaiting} = model;
-  const phase = !live.roadmap?.incomplete && live.roadmap?.phases.find(x => x.state === "review");
+  const roadmap = live.roadmap;
+  const index = roadmap?.incomplete ? -1 : roadmap?.phases.findIndex(x => x.state === "review");
+  const phase = roadmap?.phases[index];
   if (!(pending.length || awaiting.length || phase)) return;
   const prompt = (title,details,action,click,key,destination) => {
     const row = el("div",null,"ls-request"), copy = el("div");
@@ -131,7 +133,7 @@ export function askCard(live, card) {
     card.append(inbox);
   }
   if (phase) prompt(t("Этап на проверке","Phase for review"),phase.name,t("Проверить","Review"),
-    () => live.review(phase),"ask/" + phase.name);
+    () => live.review(index),"ask/" + phase.name);
 }
 
 function toggle(live, key, label, openLabel) {
@@ -319,12 +321,12 @@ export function roadmapCard(live, card) {
   const list = el("div",null,"ls-plan");
   if (plan.complete) list.append(toggle(live,"done",t("Этапы завершены · ","Phases done · ") + plan.complete + "  ›",
     t("Свернуть завершённые","Hide completed") + "  ‹"));
-  for (const phase of roadmap.phases) {
+  for (const [index,phase] of roadmap.phases.entries()) {
     if (phase.state === "done" && !live.expanded.has("done")) continue;
     const item = el("div",null,"ls-phase ls-" + phase.state);
     const review = phase.state === "review" && !roadmap.incomplete, running = phase.state === "running";
-    const row = review ? button(null,() => live.review(phase),"ls-line") : el("div",null,"ls-line");
-    if (review) row.dataset.focus = "review/" + phase.name;
+    const row = review ? button(null,() => live.review(index),"ls-line") : el("div",null,"ls-line");
+    if (review) row.dataset.focus = "review/" + index;
     row.append(el("b",phase.name));
     if (review) row.append(el("small",t("Проверить","Review")));
     else if (running) row.append(el("small",phase.steps.length ?

@@ -114,3 +114,58 @@ test("English job cards translate the default role in the fallback and tooltips 
     assert.ok(row.title.includes(" · " + expected + " · "));
   }
 });
+
+async function phaseDialog(t) {
+  const {board,fields} = fixture(t);
+  const routes = [], error = new Node(), sheet = {open:true,close() { this.open = false; }};
+  board.data.projects = [{id:"app",chats:channels},{id:"other",chats:[channels[1]]}];
+  board.navigate = (...args) => routes.push(args);
+  board.drafts = new Map([["prod-id","Existing draft"]]);
+  const phase = {name:"Release",state:"review",steps:[{name:"Build",done:true}]};
+  const source = {project:"app",roadmap:{phases:[phase,{...phase}]}};
+  board.feed.request = async () => structuredClone(source);
+  const panel = Object.assign(Object.create(LiveStatus.prototype),{
+    board,model:{pending:[],awaiting:[]},draw(){},updateLimits(){},
+    $:id => ({sheet,error,message:{maxLength:4000}})[id]
+  });
+  await panel.refresh();
+  const card = new Node();
+  askCard(panel,card);
+  // A refresh replaces the JSON objects even when the cards don't need a redraw.
+  await panel.refresh();
+  card.children[0].children[1].onclick();
+  const action = fields.children.find(child => child.className === "primary");
+  return {panel,source,action,sheet,error,routes,fields};
+}
+
+test("a stale phase dialog cannot replace a draft after a successful refresh",async t=>{
+  for (const change of [
+    snapshot => { snapshot.roadmap.phases[0].state = "done"; },
+    snapshot => { snapshot.roadmap.phases[0].steps[0].done = false; },
+    snapshot => { snapshot.roadmap.incomplete = true; },
+    snapshot => { snapshot.roadmap = null; },
+    snapshot => { snapshot.project = "other"; },
+    (_,board) => { board.run = "test-id"; board.project = board.data.projects[0]; }
+  ]) {
+    const {panel,source,action,sheet,error,routes} = await phaseDialog(t);
+    change(source,panel.board);
+    await panel.refresh();
+    action.onclick();
+    assert.deepEqual([...panel.board.drafts],[["prod-id","Existing draft"]]);
+    assert.deepEqual(routes,[]);
+    assert.equal(sheet.open,true);
+    assert.ok(action.disabled);
+    assert.match(error.textContent,/заново/);
+  }
+});
+
+test("an unchanged review still opens the right draft when another phase changed",async t=>{
+  const {panel,source,action,sheet,routes,fields} = await phaseDialog(t);
+  source.roadmap.phases[1].state = "done";
+  await panel.refresh();
+  action.onclick();
+  assert.equal(sheet.open,false);
+  assert.deepEqual([...panel.board.drafts],[["prod-id","Existing draft\n\nПодтверждаю этап «Release»."]]);
+  assert.deepEqual(routes,[["messages","prod-id"]]);
+  assert.ok(fields.children.some(child => child.textContent === "App / prod"));
+});
