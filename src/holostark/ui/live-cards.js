@@ -1,6 +1,7 @@
 import {locale, t} from "./i18n.js";
 import {date, el, link, states} from "./board-view.js";
 import {tokens} from "./activity.js";
+import {questionDestination} from "./board-tasks.js";
 import {jobKey, openJob, quietFor, quotaInfo, remaining, roadmapInfo, suggestions} from "./live-model.js";
 import {bot} from "./live-bots.js";
 
@@ -105,11 +106,14 @@ export function askCard(live, card) {
   const {board,model} = live, {pending,awaiting} = model;
   const phase = !live.roadmap?.incomplete && live.roadmap?.phases.find(x => x.state === "review");
   if (!(pending.length || awaiting.length || phase)) return;
-  const prompt = (title,details,action,click,key) => {
+  const prompt = (title,details,action,click,key,destination) => {
     const row = el("div",null,"ls-request"), copy = el("div");
-    copy.append(el("b",title),el("span",details));
+    copy.append(el("b",title));
+    if (destination) copy.append(el("small",destination));
+    copy.append(el("span",details));
     const control = button(action,click,"ls-gold");
     control.dataset.focus = key;
+    if (destination) control.ariaDescription = destination;
     row.append(copy,control);
     row.title = details;
     card.append(row);
@@ -117,7 +121,7 @@ export function askCard(live, card) {
   if (pending.length) {
     const first = pending[0];
     prompt(first.agent + t(" ждёт ответа"," needs you"),first.title,t("Ответить","Reply"),
-      () => board.question(first),"question/" + first.run + "/" + first.id);
+      () => board.question(first),"question/" + first.run + "/" + first.id,questionDestination(board,first.run));
   }
   if (pending.length > 1 || awaiting.length) {
     const details = [pending.length > 1 && t("Все вопросы · ","All questions · ") + pending.length,

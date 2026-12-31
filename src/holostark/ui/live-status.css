@@ -66,6 +66,7 @@
 .ls-request~.ls-request {border-top:1px solid #97723775;padding-top:8px;margin-top:9px}
 .ls-request>div {min-width:0}
 .ls-request b {color:#ffd17d;display:block}
+.ls-request small {display:block;color:#ffdc9c;overflow-wrap:anywhere}
 .ls-request span {
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
   color:#e7d8bd;font-size:12px;margin-top:2px;

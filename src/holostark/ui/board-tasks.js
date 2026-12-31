@@ -1,5 +1,5 @@
 import {t} from "./i18n.js";
-import {badge, BoardError, channelTitle, date, el} from "./board-view.js";
+import {badge, BoardError, channelPath, channelTitle, date, el} from "./board-view.js";
 
 export function renderInbox(board,questions,pending) {
   const container = board.$("questions");
@@ -35,6 +35,14 @@ export function renderInbox(board,questions,pending) {
   }
 }
 
+export function questionDestination(board,run) {
+  const channel = board.channels.find(c => c.run === run);
+  if (!channel) return run;
+  const path = channelPath(channel);
+  // Different projects can have the same title and default channel.
+  return board.channels.some(c => c.run !== run && channelPath(c) === path) ? path + " · " + run : path;
+}
+
 export function openQuestion(board,item) {
   const {id,run,revision} = item;
   let input;
@@ -61,7 +69,7 @@ export function openQuestion(board,item) {
   const pending = board.native && item.state === "blocked" && !item.answer;
   const fields = board.modal(() => t("Вопрос от ","Question from ") + item.agent,pending ? save : null,
     () => t("Передать ответ агенту","Send reply to agent"));
-  fields.append(el("strong",item.title),badge(item));
+  fields.append(el("small",() => questionDestination(board,run)),el("strong",item.title),badge(item));
   fields.append(el("p",item.body));
   if (item.answer) {
     fields.append(el("strong",() => t("Ваш ответ","Your reply")),el("p",item.answer));
