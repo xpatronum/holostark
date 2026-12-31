@@ -3,25 +3,31 @@
 import asyncio
 import hashlib
 import logging
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from rethinkdb import RethinkDB
 
+from src.holostark.board import WORKSPACE_RESPONSE_BYTES
+from src.holostark.errors import ProviderError
 from src.holostark.hub.api.schemas import Status
 from src.holostark.hub.callsigns import roster
 from src.holostark.hub.settings import Settings
-from src.holostark.hub.storing.executions import ORDER, save_execution
+from src.holostark.hub.storing.executions import AGENT_ORDER, ORDER, save_execution
 from src.holostark.hub.storing.tasks import (
     active_assignments,
     list_tasks,
     sync_agent_task,
 )
+from src.holostark.rethink_activity import EVENTS, RUNS, ActivityLog
+from src.holostark.rethink_journal import RethinkJournal
+from src.holostark.rethink_trace import TRACES
 
 r = RethinkDB()
 r.set_loop_type("asyncio")
 logger = logging.getLogger(__name__)
 LIMIT = 250
-TABLES = ("agents", "tasks", "posts", "executions", "projects", "chats")
+TABLES = ("agents", "tasks", "posts", "executions", "projects", "chats", RUNS)
 DB_ERRORS = (r.ReqlError, OSError, TimeoutError)
 
 
@@ -41,6 +47,9 @@ def snapshot(run: str, runs: list[str], documents: list[dict]) -> dict:
         if doc.get("scheduled"):
             current.update(scheduled=True, next_steps=doc.get("next_steps", []))
         card = {**identity, **current, "id": doc["event_id"]}
+        invocation = doc.get("invocation")
+        if invocation and invocation.get("mode") == "sdk":
+            card["sdk_execution"] = invocation["execution_id"]
         cards.append(card)
         events.append(card)
         events.extend({**item, **identity} for item in doc["history"])
@@ -49,8 +58,19 @@ def snapshot(run: str, runs: list[str], documents: list[dict]) -> dict:
     return {"run": run, "runs": runs, "cards": cards, "events": events[:LIMIT]}
 
 
-class RethinkStore:
+class WorkspaceActivity(ActivityLog):
+    """Workspace channels can be explicit or implicit in existing public records."""
+
+    async def channel_exists(self, conn, run):
+        explicit = r.table("projects").get(run).ne(None) | r.table("chats").get(run).ne(None)
+        inferred = (r.table(name).get_all(run, index="run").is_empty().not_()
+                    for name in ("agents", "tasks", "posts"))
+        return await r.or_(explicit, *inferred).run(conn)
+
+
+class RethinkStore(RethinkJournal):
     def __init__(self, settings: Settings):
+        super().__init__(WorkspaceActivity(r), trace_page_bytes=WORKSPACE_RESPONSE_BYTES)
         self.settings = settings
         self.table = r.db(settings.database).table("agents")
         self.ready = False
@@ -63,15 +83,22 @@ class RethinkStore:
             host=cfg.host, port=cfg.port, db=cfg.database, user=cfg.user, password=cfg.password, timeout=4
         )
 
+    @asynccontextmanager
+    async def _connection(self):
+        async with asyncio.timeout(6), await self.connect() as conn:
+            yield conn
+
     async def prepare(self, conn):
         name = self.settings.database
         if name not in await r.db_list().run(conn):
             await r.db_create(name).run(conn)
         db = r.db(name)
         present = await db.table_list().run(conn)
-        for table_name in TABLES:
+        for table_name in (*TABLES, EVENTS, TRACES):
             if table_name not in present:
                 await db.table_create(table_name).run(conn)
+            if table_name in {RUNS, EVENTS, TRACES}:
+                continue
             table = db.table(table_name)
             indexes = await table.index_list().run(conn)
             if table_name not in {"projects", "chats"} and "run" not in indexes:
@@ -80,6 +107,10 @@ class RethinkStore:
                 await table.index_create(ORDER, lambda row: [row["run"], row["started_ms"], row["id"]]).run(
                     conn
                 )
+            if table_name == "executions" and AGENT_ORDER not in indexes:
+                await table.index_create(
+                    AGENT_ORDER, lambda row: [row["run"], row["agent"], row["started_ms"], row["id"]]
+                ).run(conn)
             if table_name == "posts" and "card_order" not in indexes:
                 await table.index_create("card_order", lambda doc: [doc["card"], doc["ts"], doc["id"]]).run(
                     conn
@@ -91,6 +122,9 @@ class RethinkStore:
             if table_name == "executions" and "timeline" not in indexes:
                 await table.index_create("timeline", lambda doc: [doc["started_ms"], doc["id"]]).run(conn)
             await table.index_wait().run(conn)
+
+        await self.log.prepare(conn)
+        await self.trace_log.prepare(conn)
 
         # Heal the gap if the service stopped after a status commit but before the task write.
         behind = (
@@ -112,6 +146,10 @@ class RethinkStore:
         async for change in cursor:
             if "error" in change:
                 raise ConnectionError("Changefeed overflow")
+            if name == RUNS:
+                # The catalog polls summaries. Don't rebuild every SSE board for a token sample.
+                self.log.view.apply(change)
+                continue
             if name == "executions":
                 self.execution_version = uuid4().hex
             self.notify()
@@ -122,12 +160,16 @@ class RethinkStore:
         async with asyncio.timeout(30):
             await self.prepare(conn)
             for name in TABLES:
-                feed = await r.table(name).changes(include_states=True, squash=False).run(conn)
+                feed = await r.table(name).changes(
+                    include_states=True, include_initial=name == RUNS, squash=False
+                ).run(conn)
                 async for item in feed:
                     if "error" in item:
                         raise ConnectionError("Feed unavailable")
                     if item.get("state") == "ready":
                         break
+                    if name == RUNS and "new_val" in item:
+                        self.log.view.apply(item)
                 else:
                     raise ConnectionError("Feed closed before ready")
                 cursors.append(feed)
@@ -153,7 +195,7 @@ class RethinkStore:
             try:
                 async with await self.connect() as conn:
                     await self._watch_tables(conn)
-            except DB_ERRORS as exc:
+            except (*DB_ERRORS, ProviderError) as exc:
                 logger.warning("Changefeed disconnected (%s), reconnecting", type(exc).__name__)
             await asyncio.sleep(1)
 

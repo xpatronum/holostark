@@ -3,4 +3,6 @@ board:
   type: rethinkdb
   port: 28015
   database: holostark
+  # Optional. Register trusted Python agents with the console at startup.
+  # agent_directory: ../agents
   backlog: true  # Enable the separate reviewed "В бэклог" action in chat.

@@ -3,7 +3,7 @@
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.holostark.hub.api.schemas import Count, DiscoveryCounts, Identifier, NextSteps
@@ -66,17 +66,20 @@ def router(store, execution_type=Execution) -> APIRouter:
     @routes.get("")
     async def recent(
         run: Identifier | None = None,
+        agent: Identifier | None = None,
         project: Identifier | None = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         before: Annotated[str, Query(pattern=r"^[0-9]{1,16}:[a-f0-9]{64}$")] | None = None,
     ):
+        if agent and not run:
+            raise HTTPException(422, "An agent filter needs a channel")
         cursor = None
         if before:
             ts, key = before.split(":")
             cursor = (int(ts), key)
         async with asyncio.timeout(6), await store.connect() as conn:
             if run:
-                rows = await list_executions(conn, run, limit + 1, cursor)
+                rows = await list_executions(conn, run, limit + 1, cursor, agent=agent)
             else:
                 upper = list(cursor) if cursor else r.maxval
                 query = (

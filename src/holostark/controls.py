@@ -25,6 +25,7 @@ from .config import (
 from .errors import Conflict, ProviderError
 from .inbox import Question, Reply
 from .sdk.catalog import MAX_AGENTS, AgentSpec, create, discover
+from .workspace import Key
 
 
 class Switch(Settings):
@@ -33,7 +34,10 @@ class Switch(Settings):
 
 class IAgentControl(Protocol):
     config: AgentSettings
+    stop_action: str
+    resume_action: str
 
+    def actions(self, state: str) -> list[str]: ...
     async def status(self) -> dict: ...
     async def apply(self, action: str) -> None: ...
     async def close(self) -> None: ...
@@ -46,6 +50,8 @@ class Option(Settings):
 
 class HoloStarMonitor(HoloStarClient):
     """Monitor commands and private replies are opt-in, bound to one configured target."""
+
+    stop_action, resume_action = "pause", "resume"
 
     def __init__(self, config: MonitorSettings, port: int, transport=None, *, socket=None):
         super().__init__(port, socket=socket, transport=transport)
@@ -84,12 +90,19 @@ class HoloStarMonitor(HoloStarClient):
             result["inbox"] = True
         return result
 
+    def actions(self, state):
+        if state in ("enabled", "running"):
+            return ["pause"]
+        return ["resume"] if state == "paused" else []
+
     async def apply(self, action: str):
+        # Older consoles and the scheduler use start/stop for the same switches.
+        action = {"stop": "pause", "start": "resume"}.get(action, action)
         state = (await self.status())["state"]
-        if not ((action == "start" and state == "paused") or
-                (action == "stop" and state in ("running", "enabled"))):
+        if action not in self.actions(state):
             raise Conflict("Состояние изменилось. Проверьте мониторинг.")
         cfg = self.config
+        action = "start" if action == "resume" else "stop"
         result = await self._request(cfg.endpoint, {"run": cfg.run, "agent": cfg.agent, "action": action})
         allowed = ("enabled", "running") if action == "start" else ("paused", "stopping")
         if result.get("state") not in allowed:
@@ -140,6 +153,8 @@ class HoloStarMonitor(HoloStarClient):
 class ProcessControl:
     """Own one foreground command, with no browser-supplied arguments or shell."""
 
+    stop_action, resume_action = "stop", "start"
+
     def __init__(self, config: ProcessSettings, *, socket: str | None = None):
         self.config = config
         self.socket = socket
@@ -151,9 +166,14 @@ class ProcessControl:
         code = self.child.returncode
         return {"state": "running" if code is None else "failed" if code else "done"}
 
+    def actions(self, state):
+        if state == "running":
+            return ["stop"]
+        return ["start"] if state in ("stopped", "failed", "done") else []
+
     async def apply(self, action: str):
         active = self.child is not None and self.child.returncode is None
-        if active != (action == "stop"):
+        if action not in ("start", "stop") or active != (action == "stop"):
             raise Conflict("Состояние агента изменилось.")
         if active:
             await self.close()
@@ -212,6 +232,8 @@ class NewLocalAgent(Settings):
 class LocalControl:
     """A trusted manifest contributes one fixed command and a persistent pause switch."""
 
+    stop_action, resume_action = "pause", "resume"
+
     def __init__(self, spec: AgentSpec, socket: str | None):
         self.spec = spec
         self.config = LocalSettings(run=spec.run, agent=spec.agent, name=spec.title)
@@ -233,18 +255,25 @@ class LocalControl:
             state = "starting"
         return {"state": state, "failed": process == "failed"}
 
+    def actions(self, state):
+        if state == "enabled":
+            return ["start", "pause"]
+        if state in ("running", "starting"):
+            return ["pause"]
+        return ["resume"] if state == "paused" else []
+
     async def apply(self, action):
         state = (await self.status())["state"]
+        if action not in self.actions(state):
+            raise Conflict("The local agent's status changed. Refresh and try again.")
         try:
-            if action == "start" and state == "enabled":
+            if action == "start":
                 await self.process.apply("start")
-            elif action == "pause" and state in ("enabled", "running", "starting"):
+            elif action == "pause":
                 await asyncio.to_thread(self.spec.pause)
-            elif action == "resume" and state == "paused":
-                await asyncio.to_thread(self.spec.resume)
             else:
-                raise Conflict("The local agent's status changed. Refresh and try again.")
-        except OSError as exc:
+                await asyncio.to_thread(self.spec.resume)
+        except (OSError, ValueError) as exc:
             raise ProviderError("Could not change the agent status.") from exc
 
     async def close(self):
@@ -267,7 +296,7 @@ class AgentControls(IAgentRuntime):
                     self.targets[key] = HoloStarMonitor(item, config.board.port, socket=config.board.socket)
                 self.locks[key] = asyncio.Lock()
         board = config.board
-        if isinstance(board, (LocalBoardSettings, BoardSettings)) and board.agent_directory:
+        if board and board.agent_directory:
             catalog = discover(Path(board.agent_directory))
             if len(self.targets) + len(catalog) > MAX_AGENTS:
                 raise ValueError(f"Configure at most {MAX_AGENTS} agent controls")
@@ -342,7 +371,7 @@ class AgentControls(IAgentRuntime):
         except ProviderError:
             status = {"state": "unavailable"}
         return {"id": key, "name": config.name, "type": config.type,
-                "run": config.run, "agent": config.agent, **status}
+                "run": config.run, "agent": config.agent, "actions": target.actions(status["state"]), **status}
 
     async def list(self):
         await self._discover_new()
@@ -367,10 +396,10 @@ class AgentControls(IAgentRuntime):
     async def send(self, key, message):
         return await self._delegate(key).send(key, message)
 
-    async def _switch(self, key, action):
-        if action in ("pause", "resume") and not isinstance(self.targets.get(key), LocalControl):
-            raise HTTPException(404)
+    async def switch(self, key: str, action: str):
         if key not in self.targets:
+            if action not in ("start", "stop"):
+                raise HTTPException(404)
             runtime = self._delegate(key)
             return await (runtime.stop(key) if action == "stop" else runtime.resume(key))
         async with self.lock(key):
@@ -378,10 +407,12 @@ class AgentControls(IAgentRuntime):
             return await self.describe(key)
 
     async def stop(self, key):
-        return await self._switch(key, "stop")
+        target = self.targets.get(key)
+        return await self.switch(key, target.stop_action if target else "stop")
 
     async def resume(self, key):
-        return await self._switch(key, "start")
+        target = self.targets.get(key)
+        return await self.switch(key, target.resume_action if target else "start")
 
     async def close(self):
         if self.workers:
@@ -400,9 +431,25 @@ def install_controls(app: FastAPI, token: str):
             raise HTTPException(404)
         return controls
 
+    def require_catalog(request):
+        if app.state.board is None:
+            raise HTTPException(404)
+        if request.headers.get("x-voice-token") != token:
+            raise HTTPException(403)
+        return app.state.catalog
+
+    @app.get("/api/workspace/catalog")
+    async def catalog(request: Request, run: Key | None = None):
+        return await require_catalog(request).list(run)
+
+    @app.get("/api/workspace/catalog/history")
+    async def history(request: Request, run: Key, agent: Key):
+        return await require_catalog(request).history(run, agent)
+
     @app.get("/api/workspace/controls")
     async def list_controls(request: Request):
-        return await require_console(request).list()
+        require_console(request)
+        return await app.state.catalog.controls()
 
     @app.post("/api/workspace/local-agents", status_code=201)
     async def create_local(body: NewLocalAgent, request: Request):
@@ -430,7 +477,7 @@ def install_controls(app: FastAPI, token: str):
     @app.post("/api/workspace/controls/{key}")
     async def switch(key: str, body: Switch, request: Request):
         controls = require_console(request)
-        return await controls._switch(key, body.action)
+        return await controls.switch(key, body.action)
 
     @app.post("/api/workspace/controls/{key}/settings")
     async def change_option(key: str, body: Option, request: Request):

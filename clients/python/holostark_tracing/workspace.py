@@ -69,8 +69,10 @@ class HoloStarkBoard:
     def __init__(self, port: int = DEFAULT_PORT, *, transport: httpx.AsyncBaseTransport | None = None):
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Invalid console port")
+        origin = f"http://127.0.0.1:{port}"
         self._client = httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{port}", timeout=8, trust_env=False, follow_redirects=False, transport=transport
+            base_url=origin, headers={"Origin": origin}, timeout=8, trust_env=False,
+            follow_redirects=False, transport=transport
         )
 
     async def __aenter__(self) -> Self:

@@ -7,6 +7,7 @@ from rethinkdb import RethinkDB
 r = RethinkDB()
 r.set_loop_type("asyncio")
 ORDER = "run_started"
+AGENT_ORDER = "agent_started"
 
 
 def execution_key(run: str, agent: str, execution_id: str) -> str:
@@ -56,12 +57,15 @@ async def save_execution(conn, item: dict) -> bool:
     return bool(result["inserted"] or result["replaced"])
 
 
-async def list_executions(conn, run: str, limit: int, before: tuple[int, str] | None = None) -> list[dict]:
-    upper = [run, *before] if before else [run, r.maxval, r.maxval]
+async def list_executions(conn, run: str, limit: int, before: tuple[int, str] | None = None,
+                          *, agent: str | None = None) -> list[dict]:
+    scope = [run, agent] if agent else [run]
+    index = AGENT_ORDER if agent else ORDER
+    upper = [*scope, *before] if before else [*scope, r.maxval, r.maxval]
     return await (
         r.table("executions")
-        .between([run, r.minval, r.minval], upper, index=ORDER)
-        .order_by(index=r.desc(ORDER))
+        .between([*scope, r.minval, r.minval], upper, index=index)
+        .order_by(index=r.desc(index))
         .limit(limit)
         .coerce_to("array")
         .run(conn)

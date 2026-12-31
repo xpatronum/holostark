@@ -217,7 +217,9 @@ textarea {resize:vertical;min-height:72px}
 .agent-control button:hover:not(:disabled) {border-color:var(--soft)}
 .agent-control button[data-action=start] {color:var(--ice);background:var(--accent-panel);border-color:var(--accent-line)}
 .agent-control button[data-action]:before {content:"";width:9px;height:10px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
-.agent-control button[data-action=stop]:before {clip-path:none;background:linear-gradient(to right,currentColor 35%,transparent 35% 65%,currentColor 65%)}
+.agent-control button[data-action=stop]:before {clip-path:none}
+.agent-control button[data-action=pause]:before {clip-path:none;background:linear-gradient(to right,currentColor 35%,transparent 35% 65%,currentColor 65%)}
+.agent-control button[data-action=send]:before {display:none}
 .agent-control a {font-size:13px;color:var(--ice)}
 .agent-control[data-monitor] > div:first-child {flex:1 1 260px;min-width:0}
 .agent-control[data-monitor] > button[data-action] {min-height:36px;font-weight:600}
@@ -239,7 +241,6 @@ textarea {resize:vertical;min-height:72px}
 .local-result p {margin-top:3px;font-size:14px}
 .local-result[data-error] p {color:var(--amber)}
 .local-actions {display:flex;align-items:center;flex-wrap:wrap;gap:9px}
-.local-actions button[data-action=pause]:before {clip-path:none;background:linear-gradient(to right,currentColor 35%,transparent 35% 65%,currentColor 65%)}
 .local-preview {padding:13px;border-radius:9px;border:1px solid var(--rule);background:var(--field);font-size:14px}
 .local-preview p {margin-top:7px;color:var(--soft)}
 .local-preview code {color:var(--ice)}

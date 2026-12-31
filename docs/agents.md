@@ -1,6 +1,6 @@
 # HoloStark agent SDK
 
-[Quickstart](#your-first-agent) · [API adapters](#connect-an-api) · [Telegram](#monitor-telegram-channels) · [Workspace](#start-a-workspace) · [IAgent](#native-python-agents) · [IMonitor](#monitor-a-worker-or-an-external-result)
+[Quickstart](#your-first-agent) · [Catalog](#all-agents) · [API adapters](#connect-an-api) · [Telegram](#monitor-telegram-channels) · [Workspace](#start-a-workspace) · [IAgent](#native-python-agents) · [IMonitor](#monitor-a-worker-or-an-external-result)
 
 ## Your first agent
 
@@ -88,12 +88,37 @@ uv run --locked holostark-agent run queue --every 60
 ### Local board
 
 ```sh
-uv run --locked holostark-agent board
+uv run --locked holostark run --no-mic --agents --board
 ```
 
-Open the URL printed in your terminal. Use `board --port 8098` if port 8097 is busy. The board discovers new manifests while open and shows the latest 16 events per agent. Restart it after changing an existing binding. The CLI and the form use the same templates. Creating or viewing a card never starts a check.
+Open [Screen → Projects → All agents](http://127.0.0.1:8097/#board?tab=agents). Choose **New agent** to create a template or **Run** to start a check. The local view discovers new manifests while open. Restart the console after changing an existing binding. Creating or viewing a card never starts a check.
+
+`--agents` uses `./agents` relative to the directory you launch from. Use `--agents PATH` to select another directory, including when you use `HOLOSTARK_AGENTS_DIR` for the separate agent CLI. `--board` opens the project screen on startup. Omit it to start on the assistant. The existing `holostark-agent board` shortcut still starts a keyboard-only local console.
 
 **Only load trusted agent directories.** Python agents run with your OS permissions. The board uses a fixed child process with a limited environment. The browser cannot supply a command, import path or bot token. Terminal runs inherit the terminal environment. `--publish` controls report delivery only. Custom code can call real services on every run.
+
+## All agents
+
+The catalog joins reports, health checks, recorded executions and controls by channel and agent ID. A single worker can have several sources. Two channels can each have a worker named `indexer`. Search by project, channel, agent or source, then filter for **With controls** or **Observe only**. Click the agent's name to open its board profile when present. The Kanban view groups board reports by work status.
+
+| How an agent appears | What you can do |
+| --- | --- |
+| Trusted SDK directory | Run one pass, pause future passes or resume. An active check finishes first. |
+| [Process or scheduler](workspace.md#manual-agent-controls) | Start and stop a fixed process, or pause and resume the configured schedule. |
+| [Delegated job](#assign-work) | Stop a running job, retry or continue a resumable job. |
+| [CLI report](#connect-another-agent), [health source](#monitor-a-worker-or-an-external-result) or [tracing client](agent-tracing.md) | Inspect reports, observations or calls. These sources confer no control rights. |
+
+The status beside the name describes the control when present. The last report below it can still say **Done** while the schedule is **Paused**. If a source disconnects, a notice identifies it and other available controls stay usable. The private inbox loads only in its channel.
+
+**Overview** and **All agents** can show local SDK results even when the workspace is offline or the agent has never published a report. Hover over the project and channel to see the channel and agent IDs. If a check exits without a final report, the local catalog marks it **Stopped**. A delayed progress update for that execution cannot reopen it.
+
+**History** shows up to 50 recent executions per agent. The SDK keeps the last 16 runs and 16 events locally. An SDK check keeps its execution ID when published to the workspace, so a replay or a second source does not add another run. Older event-only histories remain readable as reports. **Calls** opens a recorded execution tree when a producer sends [activity and trace events](agent-tracing.md#connect-a-source).
+
+### Integrating a source
+
+Most integrations need only a Python `check()` or [CLI status updates](#connect-another-agent). For a new storage adapter, implement [`IAgentSource.screen()`](../src/holostark/catalog.py) and optionally `IRunHistory.recent(run, agent)`. Register the source in the [console composition](../src/holostark/app.py). For manual control, implement [`IAgentControl`](../src/holostark/controls.py) and bind the trusted target in the server runtime. The adapter advertises supported actions for its current state and validates transitions again before execution.
+
+The console reads `GET /api/workspace/catalog` with an optional `run` filter and `GET /api/workspace/catalog/history?run=…&agent=…`. Both return `items` and `unavailable`. A read-only row has no control `id` and has empty `actions`. Only a configured runtime can supply a control ID for `POST /api/workspace/controls/{id}`. Use the console token for reads and the same-origin console for changes. These endpoints grant no new voice or model permissions.
 
 ## Monitor Telegram channels
 
@@ -134,9 +159,9 @@ The reader counts new channel posts and never sends messages. It atomically save
 
 ## Connect local agents to an existing workspace
 
-For a personal dashboard use `holostark-agent board`. For shared history, start the [workspace](#start-a-workspace) and use `uv run --locked holostark-agent run news --publish`. Use the same `HOLOSTARK_SOCKET` as the workspace. The outbox queues events during disconnections and retries them without running the check again.
+For shared history, start the [workspace](#start-a-workspace) and use `uv run --locked holostark-agent run news --publish`. Use the same `HOLOSTARK_SOCKET` as the workspace. The outbox queues events during disconnections and retries them without running the check again.
 
-To grant manual control as well, add `agent_directory` to the existing `board` in your trusted console YAML. Paths resolve relative to the YAML file. For example, in `configs/console.local.yaml` use the following settings.
+For manual control, add `--agents` to your usual launch command, for example `uv run --extra board holostark run --no-mic --config configs/agents.example.yaml --agents`. To persist the choice, set `agent_directory` under `board` in a trusted configuration. YAML paths resolve relative to the file. The CLI flag takes precedence.
 
 ```yaml
 board:
@@ -145,13 +170,15 @@ board:
   agent_directory: ../agents
 ```
 
-Restart the console to register those workers. Checks started from the console publish to the configured socket. Only the local dashboard offers folder creation. The shared workspace accepts up to 24 combined local and configured controls. Existing process and monitor controls keep their own settings. A published status alone grants no permission to run code.
+Restart the console to register those workers. Checks started from the console publish to the configured socket. After an upgrade, restart `holostark-workspace` as well so it can record SDK runs and accept traces. Only the local dashboard offers folder creation. The shared workspace accepts up to 24 combined local and configured controls. Existing process and monitor controls keep their own settings.
+
+The [direct RethinkDB adapter](workspace.md#local-rethinkdb) accepts the same `agent_directory` field or flag. SDK summaries stay local in this mode. Send detailed activity through the console with the [tracing client](../clients/python/README.md). Switching between database adapters does not migrate data. Read-only socket configurations and legacy `holostar` connections reject `--agents`.
 
 ## Start a workspace
 
 The [workspace API](../src/holostark/hub/api/serve.py) listens on a private Unix socket so workers can report while the console restarts. The [agent CLI](../src/holostark/hub/cli.py) uses the same socket.
 
-On macOS or Linux, install Docker Compose, uv and a signed-in Codex CLI. Run these commands from the HoloStark checkout in one terminal.
+On macOS or Linux, install Docker Compose and uv. Sign in to the Codex CLI if you plan to delegate work to Codex. Run these commands from the HoloStark checkout in one terminal.
 
 ```sh
 docker compose -f docker-compose.rethinkdb.yaml up -d --wait
@@ -258,7 +285,7 @@ holostark-agent monitors
 holostark-agent monitors --run storage --agent backups
 ```
 
-The [workspace route](../src/holostark/hub/api/serve.py) accepts `GET /api/monitors` over the private socket. Optional filters are `run` and `agent`. It stays available if the database goes offline. The interactive console uses its existing authenticated connection. With `board.interactive: true`, open the board or the agents tab and expand a row to inspect metrics and findings. The browser checks the selected scope every 30 seconds while visible. The hub caches observations in memory and writes no samples or probe errors to the database. Keep durable outcomes in the existing result and report APIs.
+The [workspace route](../src/holostark/hub/api/serve.py) accepts `GET /api/monitors` over the private socket. Optional filters are `run` and `agent`. It stays available if the database goes offline. The interactive console uses its existing authenticated connection. With `board.interactive: true`, open the board or the agents tab and expand a row to inspect metrics and findings. The board panel checks the selected scope every 30 seconds while visible. All agents refreshes observations with the catalog, using the same cached reports. The hub caches observations in memory and writes no samples or probe errors to the database. Keep durable outcomes in the existing result and report APIs.
 
 Use `owner` only for a necessary decision, `warning` for degraded operation and `error` for failures. All text is visible to workspace readers. Return aggregate values and fixed descriptions. Exclude credentials, messages, file paths and exception details. For an existing snapshot, supply its original `observed_ms` in Unix milliseconds. For a live measurement, omit the field.
 

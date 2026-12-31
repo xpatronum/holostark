@@ -38,7 +38,7 @@ The worker provides NumPy, pandas, SciPy and Plotly. The model receives printed 
 
 ## Manual agent controls
 
-The project screen shows reports from all agents. Add an entry to `agent_controls` for each worker you want to control from **Экран → Проекты → Все агенты**. The same controls appear in the selected channel and in the matching agent details. Match `run` to the channel and `agent` to the worker's technical ID. The `name` field is the button label. Cards without an ID remain read-only.
+**Экран → Проекты → Все агенты** opens the [agent catalog](agents.md#all-agents). For Python SDK workers, add `--agents` to your launch command or set `board.agent_directory`. For a fixed process or an existing scheduler, add an entry to `agent_controls`. The same controls appear in the selected channel and in the matching agent details. Match `run` to the channel and `agent` to the worker's technical ID. The `name` field is the button label. Cards without a control ID remain read-only.
 
 ```yaml
 board: {type: workspace, interactive: true}

@@ -4,9 +4,11 @@ A project can have several channels. Each channel can have multiple agents, and 
 
 ## Connect a source
 
-1. Start the [direct RethinkDB workspace](workspace.md#local-rethinkdb). Use its own database. The separate [workspace service](agents.md) has a different schema and keeps its existing API.
+1. Start the [interactive workspace service](agents.md#start-a-workspace) or the [direct RethinkDB adapter](workspace.md#local-rethinkdb). Both accept the same activity and trace events. Keep the adapters in separate databases.
 2. Open **Screen → Projects**. Create a project, open a channel and select **Copy channel ID**. The API calls that identifier `run`.
 3. Send events with the [Python client](../clients/python/README.md#report-from-a-python-agent) or [observe a selected Codex turn](../clients/python/README.md#observe-a-selected-codex-turn). A status-only integration can still publish a card. To see tool calls it needs to send trace events.
+
+Open **Screen → Projects → All agents** and select **Calls** on the agent, or **History** to find an older run. The client sends events to the same console on port 8097. With `board.type: workspace` and `interactive: true` the console forwards them over its private socket. Upgrade and restart the workspace service together with the console. The full project overview, question workflow and board long polling described below use the direct adapter.
 
 Select **EN** or **RU** in the top-right corner of the console. The choice is local to the browser and shared across tabs on the same origin. It changes interface labels, dates and numbers. User messages, agent reports, project names and speech recognition settings keep their original values.
 
@@ -52,7 +54,7 @@ An agent reads the matching `working` task from the workspace snapshot, applies 
 
 ## Read the history
 
-The direct adapter creates its tables and secondary indexes on first connection. The workspace snapshot contains the latest execution per agent, active executions, aggregate counts and a `supports_traces` flag. Clients interested only in changes to tasks, cards and discussions can poll `/api/workspace?scope=board` and pass the returned `board_revision` as `after`.
+Both backends prepare the journal tables and secondary indexes on startup. The direct workspace snapshot contains the latest execution per agent, active executions, aggregate counts and a `supports_traces` flag. With that adapter, clients interested only in changes to tasks, cards and discussions can poll `/api/workspace?scope=board` and pass the returned `board_revision` as `after`. Both backends expose the following console routes.
 
 | Endpoint under `/api/workspace` | Contract |
 | --- | --- |
@@ -62,7 +64,7 @@ The direct adapter creates its tables and secondary indexes on first connection.
 | `POST /traces` | Send a channel, an existing execution and 1–128 typed events. The receipt distinguishes accepted events from new inserts. Retry an unconfirmed batch unchanged. Writes are atomic per event and a batch may partially succeed. Conflicting data yields HTTP 409. |
 | `GET /traces` | Supply `run` and any `execution` in the tree. The response includes the root `trace_id`, optional `task_id`, execution heads and call events. |
 
-The two activity endpoints return up to 50 entries per page. Traces return up to 500. Each starts with the newest entries. Pass the opaque `next` cursor as `before` until it is null. When refreshing the same trace, pass the number of unique events already stored as `known`. Merge by event ID and follow older pages until the unique count reaches `total`. Results can arrive late.
+The two activity endpoints return up to 50 entries per page. Traces return up to 500. The socket service shortens trace pages to fit its 4 MiB response limit. The complete execution tree must fit on a single page. Each page starts with the newest remaining entries. Pass the opaque `next` cursor as `before` until it is null. When refreshing the same trace, pass the number of unique events already stored as `known`. Merge by event ID and follow older pages until the unique count reaches `total`. Results can arrive late.
 
 For analysis in RethinkDB, use the following keys.
 

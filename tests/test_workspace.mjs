@@ -137,15 +137,15 @@ test('Python charts omit absent marker objects and render only the latest valida
   assert.equal(get('pythonChart').hidden,true);
 });
 
-test('pause and start follow the monitor even when its last task was blocked',async t=>{
+test('pause and resume follow the monitor even when its last task was blocked',async t=>{
   const {AgentControls}=await import('../src/holostark/ui/controls.js');
   globalThis.document={createElement:()=>new Node()};
   const host=new Node(), calls=[];
-  let item={id:'watch',type:'monitor',name:'WATCH',agent:'a',run:'one',state:'enabled'};
+  let item={id:'watch',type:'monitor',name:'WATCH',agent:'a',run:'one',state:'enabled',actions:['pause']};
   const control=new AgentControls(()=>host,{request:async(path,body)=>{
     if(path==='/controls')return [item];
     calls.push([path,body]);
-    item={...item,state:body.action==='stop'?'paused':'enabled'};
+    item={...item,...(body.action==='pause'?{state:'paused',actions:['resume']}:{state:'enabled',actions:['pause']})};
     return item;
   }});
   t.after(()=>control.show(false));
@@ -161,11 +161,11 @@ test('pause and start follow the monitor even when its last task was blocked',as
   control.select('one','board',cards);
   assert.equal(button().textContent,'Pause');
   assert.equal(host.children[0].children.at(-1).children[1].textContent,'Pending form');
-  await Promise.all([button().onclick(),control.change(item,{action:'stop'})]);
-  assert.equal(button().textContent,'Start');
+  await Promise.all([button().onclick(),control.change(item,{action:'pause'})]);
+  assert.equal(button().textContent,'Resume');
   await button().onclick();
-  assert.deepEqual(calls,[['/controls/watch',{action:'stop'}],['/controls/watch',{action:'start'}]]);
-  control.items=[{...item,state:'stopping'}];
+  assert.deepEqual(calls,[['/controls/watch',{action:'pause'}],['/controls/watch',{action:'resume'}]]);
+  control.items=[{...item,state:'stopping',actions:[]}];
   control.select('one','board',cards);
   assert.equal(button(),undefined);
   assert.equal(host.children[0].dataset.state,'stopping');
@@ -191,11 +191,12 @@ test('local controls keep running once distinct from resuming the schedule',asyn
   const {AgentControls}=await import('../src/holostark/ui/controls.js');
   globalThis.document={createElement:()=>new Node()};
   const host=new Node(), calls=[];
-  let item={id:'news',type:'local',name:'News',agent:'news',run:'demo',state:'enabled'};
+  let item={id:'news',type:'local',name:'News',agent:'news',run:'demo',state:'enabled',actions:['start','pause']};
   const control=new AgentControls(()=>host,{request:async(path,body)=>{
     if(path==='/controls')return [item];
     calls.push([path,body.action]);
-    item={...item,state:{start:'running',pause:'paused',resume:'enabled'}[body.action]};
+    item={...item,state:{start:'running',pause:'paused',resume:'enabled'}[body.action],
+      actions:{start:['pause'],pause:['resume'],resume:['start','pause']}[body.action]};
     return item;
   }});
   t.after(()=>control.show(false));

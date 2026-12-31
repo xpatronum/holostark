@@ -104,7 +104,7 @@ For persistent projects, tasks and agent reports, follow the [workspace setup gu
 
 Once delegation is configured, open **Экран → Проекты → + Агент** or ask Codex to assign a task. [Manage jobs](docs/agents.md#assign-work) from their cards. The [agent example](configs/agents.example.yaml) enables live web search and Codex workers. Hermes workers are optional.
 
-Use the [agent tracing guide](docs/agent-tracing.md) to follow tool calls, check token usage or answer a question on the board. Detailed traces use the [Python client](clients/python/README.md) and the [direct RethinkDB adapter](docs/workspace.md#local-rethinkdb). Give this adapter its own database. The workspace service above uses a different schema.
+Follow an agent's [tool calls and child runs](docs/agent-tracing.md) with the [Python client](clients/python/README.md). It works with the interactive workspace above and the [direct RethinkDB adapter](docs/workspace.md#local-rethinkdb). Each adapter keeps its own database.
 
 ## Build your first agent
 
@@ -120,6 +120,14 @@ demo / news · working · Check started
 demo / news · working · Reading sample posts
 demo / news · done · Telegram mode=sample posts=2 matches=1
 ```
+
+To manage these agents from the same console, add `--agents` to your launch command.
+
+```sh
+uv run --locked holostark run --no-mic --agents --board
+```
+
+Open [All agents](http://127.0.0.1:8097/#board?tab=agents) and select **History** on `news`. Each check has one entry. **Run** starts a pass. **Pause** blocks future checks and **Resume** permits them again. To use the microphone, omit `--no-mic` after [voice setup](#start-with-the-microphone).
 
 <details>
 <summary>Write a custom check in Python</summary>
@@ -150,7 +158,7 @@ uv run --locked holostark-agent run queue
 
 </details>
 
-[`LocalAgent`](src/holostark/sdk/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. Run `uv run --locked holostark-agent board` to inspect local agents in the HoloStark console. If you already use a workspace, [connect your agents there](docs/agents.md#connect-local-agents-to-an-existing-workspace).
+[`LocalAgent`](src/holostark/sdk/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. `--agents` loads the trusted `./agents` directory. Pass `--agents PATH` to choose another folder. Agents execute with your OS permissions. If you already use a workspace, [add the flag to your existing console command](docs/agents.md#connect-local-agents-to-an-existing-workspace).
 
 [Agent guide](docs/agents.md#your-first-agent) · [Live Telegram setup](docs/agents.md#monitor-telegram-channels) · [Custom API](docs/agents.md#connect-an-api)
 
