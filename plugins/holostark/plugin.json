@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "holostark",
+  "version": "0.1.0",
+  "description": "Check the local HoloStark board for active agents, pending questions and Codex usage.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "HoloStark Live Status",
+        "shortDescription": "See agents, questions and token use in Codex",
+        "longDescription": "Read a compact snapshot from a local HoloStark project board. Filter by project, channel or agent and follow the link to the live view.",
+        "category": "Productivity",
+        "capabilities": ["Read"],
+        "defaultPrompt": [
+          "Кто сейчас работает в HoloStark и где ждут моего ответа?",
+          "Show my HoloStark agent activity and Codex usage."
+        ],
+        "brandColor": "#FF4949",
+        "composerIcon": "./assets/mark.svg",
+        "logo": "./assets/mark.svg"
+      }
+    }
+  }
+}

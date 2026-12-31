@@ -1,16 +1,18 @@
 """Console-only workspace API. The harness receives a separate, projected reader."""
+import asyncio
 import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Literal, Protocol
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, Field, model_validator
 
 from .board import AgentFrame, DetailedAgent, ExecutionHead, TaskDraft, Workspace
 from .catalog import RecentRun
 from .config import Settings
 from .errors import ProviderError
+from .live_summary import summarize
 
 Key = Annotated[str, Field(pattern=r"^[\w][\w.-]{0,79}$")]
 State = Literal["queued", "working", "blocked", "done", "stopped"]
@@ -330,6 +332,15 @@ def install_workspace(app: FastAPI, token: str):
     def live_status(project: Key | None = None):
         native()
         return app.state.live_status.snapshot(project)
+
+    @routes.get("/live-status/summary")
+    async def live_summary(project: str | None = Query(None, min_length=1, max_length=80),
+                           run: Key | None = None, agent: Key | None = None, titles: bool = False):
+        # The plugin only receives a compact projection. No task/answer bodies or trace events.
+        store = native()
+        snapshot = await store.page()
+        limits = await asyncio.to_thread(app.state.live_status.limits.snapshot)
+        return summarize(snapshot, limits, project=project, run=run, agent=agent, titles=titles)
 
     @routes.post("/projects", status_code=201)
     async def project(data: ProjectName):

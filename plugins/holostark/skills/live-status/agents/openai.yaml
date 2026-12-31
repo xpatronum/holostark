@@ -1,0 +1,4 @@
+interface:
+  display_name: "HoloStark Live Status"
+  short_description: "Check local projects, agents and token use"
+  default_prompt: "Use $live-status to show who is working in HoloStark and what needs my input."

@@ -86,9 +86,11 @@ Use `--config PATH` to select a different file for one launch. It takes preceden
 
 Select **Drama 3** in the speaker menu. For longer answers, Codex can write a short introduction in the same turn. To let a second model write it while the main assistant works, select [parallel voice cues](docs/holostark.md#parallel-voice-cues). Set `speech.cue_provider.mode` to `disabled` to skip introductions.
 
-## Show something on screen
+## Project screen and assistant reports
 
-Click **На экран** below a reply or say “Джарвис, выведи на экран план выпуска”. Switch between **Ассистент** and **[Экран](http://127.0.0.1:8097/#board)** without losing the conversation or changing microphones.
+Open [Screen](http://127.0.0.1:8097/#board) for a full-window project board. The assistant stays at [Assistant](http://127.0.0.1:8097/#voice). Select **Expand** (**Развернуть**) under a reply to view its text or chart in the assistant.
+
+The direct RethinkDB board includes [Live Status](docs/live-status.md) beside the project overview and agent list. See current runs, questions, measured tokens and account limits in the [panel preview](docs/live-status/board.png). The panel makes no model calls. The optional [Codex plugin](docs/codex-plugin.md) reads a compact snapshot on request.
 
 The Prism reactor responds to microphone input and speech playback. Click it for a closer look and press Escape to return to your draft. The console respects the reduced motion preference on your device.
 
@@ -168,7 +170,7 @@ uv run --locked holostark-agent run queue
 |---|---|
 | Look up current information | [Enable Codex web search](docs/holostark.md#web-search-and-board-access). Search is off by default and works independently of the workspace. |
 | Plot data from a question | [Enable the Python container](docs/workspace.md#python-charts-on-request) for Codex. Custom charts work without a database. |
-| Compare project and agent status | [View workspace charts](docs/workspace.md#voice-and-charts) alongside projects in **Экран → Рядом**. These summaries use the connected workspace and built-in Plotly support. |
+| Compare project and agent status | Open the [interactive summary](docs/workspace.md#voice-and-charts) from the assistant and filter by project. |
 | Connect an existing worker | [Publish a status card](docs/agents.md#connect-another-agent) and configure [manual controls](docs/workspace.md#manual-agent-controls) separately. |
 
 ## Python environments
