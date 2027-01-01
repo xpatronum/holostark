@@ -1,0 +1,20 @@
+{
+  "name": "holostark-local",
+  "interface": {
+    "displayName": "HoloStark"
+  },
+  "plugins": [
+    {
+      "name": "holostark",
+      "source": {
+        "source": "local",
+        "path": "./plugins/holostark"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

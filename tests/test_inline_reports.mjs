@@ -12,6 +12,7 @@ class Element {
   isConnected=true;
   append(...items){this.children.push(...items)}
   replaceChildren(...items){this.children=items}
+  prepend(...items){this.children.unshift(...items)}
   setAttribute(name,value){this[name]=value}
   removeAttribute(name){delete this[name]}
 }
@@ -35,7 +36,8 @@ function setup(){
       head:{append:script=>script.onload()}
     },
     location:{hash:'#voice'},
-    history:{replaceState:(_,__,hash)=>{location.hash=hash}},
+    history:{replaceState:(_,__,hash)=>{location.hash=hash},
+      pushState(_,__,hash){this.previous=location.hash;location.hash=hash}},
     window:{addEventListener(){},Plotly:{
       react:(plot,data)=>{plot.data=data;plot.drawCount=(plot.drawCount||0)+1},
       purge:plot=>{plot.data=null}
@@ -172,7 +174,7 @@ test('cancelled reports never reach another reply, explicit presentation still w
 test('project previews keep their metric and reopen the saved project snapshot',()=>{
   const {display,event,complete,get}=setup();
   display.analytics={show(){},receive(report){this.report=report}};
-  display.projects={route(){},focusProject(id){this.id=id}};
+  display.projects={route(active){this.visible=active}};
   const report={metric:'agents',sampled_ms:1,project:'id',title:'<script>',agents:{working:2},
     tasks:{queued:3},completed_percent:0};
   event('turn');
@@ -185,8 +187,9 @@ test('project previews keep their metric and reopen the saved project snapshot',
   assert.equal(summary.children[0].children[1].children[0].textContent,'0%');
   foot.children[1].onclick();
   assert.equal(display.analytics.report,report);
-  assert.equal(display.projects.id,'id');
-  assert.equal(display.mode,'split');
+  assert.equal(location.hash,'#report');
+  assert.equal(display.projects.visible,false);
+  assert.equal(get('workspaceView').hidden,true);
 });
 
 test('mixed data use each series separately and preserve empty pie values',()=>{
@@ -207,19 +210,19 @@ test('mixed data use each series separately and preserve empty pie values',()=>{
   assert.equal(empty.textContent,'Нет числовых значений');
 });
 
-test('opening the screen directly binds the latest chart and drops it on a plain reply',()=>{
+test('expanding the last reply binds the latest chart and drops it on a plain reply',()=>{
   const {event,get,complete}=setup();
   event('turn');
   event('display',chart('Chart A'));
   complete('answer A');
-  event('navigate',{view:'screen'});
+  event('navigate',{view:'last'});
   assert.equal(get('pythonTitle').textContent,'Chart A');
   event('navigate',{view:'voice'});
   event('turn');
   event('display',chart('Chart B'));
   complete('answer B');
   assert.equal(get('pythonChart').hidden,true);
-  event('navigate',{view:'screen'});
+  event('navigate',{view:'last'});
   assert.equal(get('screenText').textContent,'answer B');
   assert.equal(get('pythonTitle').textContent,'Chart B');
   assert.equal(get('pythonChart').hidden,false);
@@ -236,14 +239,17 @@ test('project-only navigation defers charts, failed or superseded board reads re
   display.analytics={
     show(){},receive(report){this.report=report},clear(){this.report=null}
   };
-  display.projects={route(){},focusProject(){}};
+  display.projects={route(){}};
   event('turn');
   event('display',chart('Chart A'));
   complete('answer A');
   event('navigate',{view:'screen'});
-  assert.equal(display.mode,'projects');
+  assert.equal(display.inWorkspace,true);
+  assert.equal(get('display').hidden,true);
   assert.equal(display.chart,undefined);
-  display.select('analytics');
+  location.hash='#voice';
+  display.route();
+  event('navigate',{view:'last'});
   assert.equal(get('pythonTitle').textContent,'Chart A');
 
   const report={metric:'tasks',project:'id'};
@@ -261,4 +267,42 @@ test('project-only navigation defers charts, failed or superseded board reads re
       assert.equal(get('pythonChart').hidden,false);
     }
   }
+});
+
+test('a project deep link stays on the board through late assistant events',()=>{
+  const {display,event,get}=setup();
+  let active;
+  display.projects={route(visible){active=visible}};
+  const url=location.hash='#board?tab=agents&run=demo';
+  display.route();
+  event('turn');
+  event('display',chart('Private chart'));
+  event('display',{view:'card',title:'Result',text:'Assistant output'});
+  event('activity',{stage:'subagent_started',run:'different'});
+  for(const view of ['analytics','voice','screen','tasks','backlog','last'])
+    event('navigate',{view});
+  assert.equal(location.hash,url);
+  assert.equal(get('workspaceView').hidden,false);
+  assert.equal(get('display').hidden,true);
+  assert.equal(active,true);
+  assert.equal(display.chart,undefined);
+  location.hash='#voice';
+  display.route();
+  assert.equal(get('workspaceView').hidden,true);
+  assert.equal(active,false);
+  event('navigate',{view:'roster'});
+  assert.equal(location.hash,'#board?tab=agents');
+  assert.equal(history.previous,'#voice');
+  assert.equal(active,true);
+});
+
+test('without a board source the project screen cannot fall back to assistant reports',()=>{
+  const {event,get,complete,display}=setup();
+  event('turn');
+  event('display',chart('Private chart'));
+  complete('Reply');
+  event('navigate',{view:'screen'});
+  assert.equal(get('workspaceView').hidden,false);
+  assert.equal(get('display').hidden,true);
+  assert.equal(display.chart,undefined);
 });

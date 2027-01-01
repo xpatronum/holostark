@@ -6,3 +6,8 @@ board:
   # Optional. Register trusted Python agents with the console at startup.
   # agent_directory: ../agents
   backlog: true  # Enable the separate reviewed "В бэклог" action in chat.
+  # Optional. Override the observer TOML used for Codex quota snapshots.
+  # live_sources: /home/me/.config/holostark-agents/activity.toml
+  # Optional. Read docs/roadmap.json for Live Status in each configured project.
+  # live_projects:
+  #   "project-id": /home/me/work/project

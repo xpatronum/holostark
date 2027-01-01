@@ -1,16 +1,18 @@
 """Console-only workspace API. The harness receives a separate, projected reader."""
+import asyncio
 import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Literal, Protocol
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
-from pydantic import AfterValidator, Field, model_validator
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
 from .board import AgentFrame, DetailedAgent, ExecutionHead, TaskDraft, Workspace
 from .catalog import RecentRun
 from .config import Settings
 from .errors import ProviderError
+from .live_summary import summarize
 
 Key = Annotated[str, Field(pattern=r"^[\w][\w.-]{0,79}$")]
 State = Literal["queued", "working", "blocked", "done", "stopped"]
@@ -93,7 +95,8 @@ class ActivityEvent(Settings):
     ts: int | None = Field(default=None, ge=0, le=253402300799999)
     state: State
     kind: Literal["status", "progress", "final"]
-    text: str | None = Field(default=None, max_length=8000)
+    # Leading indentation distinguishes a Markdown example from a live marker.
+    text: Annotated[str, StringConstraints(strip_whitespace=False, pattern=r"\S", max_length=8000)] | None = None
     usage: TokenUsage | None = None
 
     @model_validator(mode="after")
@@ -324,6 +327,21 @@ def install_workspace(app: FastAPI, token: str):
     async def page(after: str | None = None, scope: Literal["all", "board"] = "all"):
         current = await native().page(after, board_only=True) if scope == "board" else await native().page(after)
         return current if current is not None else Response(status_code=204)
+
+    # File access runs in FastAPI's worker pool, never on the changefeed loop.
+    @routes.get("/live-status")
+    def live_status(project: Key | None = None):
+        native()
+        return app.state.live_status.snapshot(project)
+
+    @routes.get("/live-status/summary")
+    async def live_summary(project: str | None = Query(None, min_length=1, max_length=80),
+                           run: Key | None = None, agent: Key | None = None, titles: bool = False):
+        # The plugin only receives a compact projection. No task/answer bodies or trace events.
+        store = native()
+        snapshot = await store.page()
+        limits = await asyncio.to_thread(app.state.live_status.limits.snapshot)
+        return summarize(snapshot, limits, project=project, run=run, agent=agent, titles=titles)
 
     @routes.post("/projects", status_code=201)
     async def project(data: ProjectName):

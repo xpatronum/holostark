@@ -3,18 +3,16 @@ import {Backlog} from "./workspace.js";
 import {Analytics,PythonChart,inlineReport} from "./analytics.js";
 import {renderAnswer} from "./answer.js";
 
-// One dialogue connection, two independently resizable views.
+// The project screen is independent of the assistant and its expanded replies.
 export class HoloStar {
-  mode = "analytics";
   inline = new WeakMap();
 
   constructor(get) {
     this.get=get;
-    for(const mode of ["projects","split","analytics"]) get(mode+"View").onclick=()=>this.select(mode);
     window.addEventListener("hashchange",()=>this.route());
     get("showPython").onclick=()=>this.showChart(true);
     get("showSummary").onclick=()=>this.showChart(false);
-    onLanguageChange(()=>this.renderTitle());
+    onLanguageChange(()=>{this.renderTitle();this.pageTitle()});
     this.reset();
     this.route();
   }
@@ -28,14 +26,12 @@ export class HoloStar {
     this.projects=new ProjectBoard($,token,native,controls,collaboration,MonitorPanel,localAgents);
     this.analytics=new Analytics($,token);
     this.projects.onProjects=projects=>this.analytics.options(projects);
-    this.analytics.onProject=id=>this.projects.focusProject(id);
     if(backlog){
       this.backlog=new Backlog($,token,this.projects);
       this.projects.addTask=run=>this.backlog.open("",run);
     }
     $("boardIdea").hidden=false;
-    $("modes").hidden=false;
-    this.mode="projects";
+    $("workspaceState").hidden=true;
     this.route();
   }
 
@@ -44,7 +40,7 @@ export class HoloStar {
     this.get("pythonChart").hidden=!active;
     this.get("showPython").setAttribute("aria-pressed",String(active));
     this.get("showSummary").setAttribute("aria-pressed",String(!active));
-    this.analytics?.show(!active && !this.get("display").hidden && this.mode!=="projects");
+    this.analytics?.show(!active && !this.get("display").hidden);
   }
 
   reset() {
@@ -71,40 +67,39 @@ export class HoloStar {
     return this.shortcuts?.get(words.join(" "));
   }
 
-  route() {
-    const $=this.get;
-    const show=location.hash ? /^#(?:board|workspace)(?:\?|$)/.test(location.hash) : document.body.dataset.view==="board";
-    $("display").hidden=!show;
-    $("desk").classList.toggle("presenting",show);
-    $(show?"voiceNav":"boardNav").removeAttribute("aria-current");
-    $(show?"boardNav":"voiceNav").setAttribute("aria-current","page");
-    this.select(this.mode);
+  pageTitle() {
+    document.title="HoloStark · "+(this.inWorkspace ? t("Проекты","Projects") : t("Ассистент","Assistant"));
   }
 
-  select(mode) {
+  route() {
     const $=this.get;
-    this.mode=this.projects?mode:"analytics";
-    const visible=!$("display").hidden;
-    $("canvases").dataset.mode=this.mode;
-    $("insights").hidden=this.mode==="projects";
-    this.projects?.route(visible && this.mode!=="analytics");
+    const target=location.hash || (document.body.dataset.view==="board" ? "#board" : "#voice");
+    const workspace=/^#(?:board|workspace)(?:\?|$)/.test(target);
+    const report=target==="#report";
+    const changed=this.inWorkspace!==workspace;
+    this.inWorkspace=workspace;
+    this.pageTitle();
+    $("workspaceView").hidden=!workspace;
+    $("display").hidden=!report;
+    $("desk").classList.toggle("presenting",workspace||report);
+    $(workspace?"voiceNav":"boardNav").removeAttribute("aria-current");
+    $(workspace?"boardNav":"voiceNav").setAttribute("aria-current","page");
+    this.projects?.route(workspace);
     this.bindReport();
-    this.analytics?.show(visible && this.mode!=="projects" && !this.chartVisible);
-    for(const key of ["projects","split","analytics"])
-      $(key+"View").setAttribute("aria-pressed",String(this.mode===key));
+    this.analytics?.show(report && !this.chartVisible);
     this.render();
+    if(changed)this.onWorkspace?.(workspace);
   }
 
   open(view) {
     if(view==="last")return this.present(this.last||this.answer);
-    const projects=this.projects;
-    const directory=["workspace","tasks","roster","screen"].includes(view);
-    this.mode=projects&&directory?"projects":projects&&view==="split"?"split":"analytics";
-    const target=projects&&directory&&view!=="screen" ?
-      "#board?tab="+({workspace:"board",tasks:"tasks",roster:"agents"})[view] : "#board";
-    if(this.get("display").hidden || directory)history.replaceState(null,"",target);
+    const tab={workspace:"board",tasks:"tasks",roster:"agents"}[view];
+    const directory=view==="screen" || tab;
+    const target=directory ? "#board"+(tab ? "?tab="+tab : "") : "#report";
+    if(directory)history.pushState(null,"",target);
+    else history.replaceState(null,"",target);
     this.route();
-    if(view==="answer"||view==="agents")this.get("insights").scrollTop=0;
+    if(!directory)this.get("insights").scrollTop=0;
   }
 
   // The screen can open long after the report arrived, or while another
@@ -124,7 +119,7 @@ export class HoloStar {
       }
       this.boundReport=undefined;
     }
-    if(!report || $("display").hidden || this.mode==="projects")return;
+    if(!report || $("display").hidden)return;
     if(report.kind==="python"){
       this.chart??=new PythonChart($);
       $("reportSwitch").hidden=!this.analytics;
@@ -141,10 +136,7 @@ export class HoloStar {
     this.result=withStats?{...answer,withStats}:answer;
     // Explicit presentation restores this snapshot even after a manual filter.
     if(answer?.report===this.boundReport)this.boundReport=undefined;
-    const report=answer?.report;
-    const board=report && report.kind!=="python" && this.analytics;
-    this.open(board?"split":"answer");
-    if(board)this.projects.focusProject(report.project);
+    this.open("answer");
   }
 
   // Called on text_done. No streaming update can overwrite the card or its controls.
@@ -152,7 +144,7 @@ export class HoloStar {
     const answer={heading:["Ответ","Reply"],text,report:this.answer?.report};
     const show=document.createElement("button");
     show.className="present";
-    label(show,"На экран","Show on screen");
+    label(show,"Развернуть","Expand");
     if(answer.report){
       const release=inlineReport(message,answer.report,show,stats=>this.present(answer,stats));
       if(release)this.inline.set(message,release);
@@ -168,6 +160,8 @@ export class HoloStar {
   }
 
   handle(event) {
+    // A reply, launch or voice command arriving late must never replace the board.
+    if(this.inWorkspace && event.type==="navigate")return;
     switch(event.type){
       case "navigate":
         if(event.view==="backlog"){this.backlog?.open();break}
@@ -199,7 +193,7 @@ export class HoloStar {
           break;
         }
         this.result=event.view==="card"?{title:event.title,text:event.text}:this.answer;
-        this.open("answer");
+        if(!this.inWorkspace)this.open("answer");
         break;
       case "activity":
         if(this.live && event.stage==="subagent_started")this.agent(event);
@@ -241,11 +235,10 @@ export class HoloStar {
     row.append(name,label(document.createElement("span"),"Запуск подтверждён","Run confirmed"),stamp);
     list.prepend(row);
     if(list.childElementCount>50)list.lastElementChild.remove();
-    if(this.projects && event.run){
-      history.replaceState(null,"","#board?run="+encodeURIComponent(event.run));
-      this.mode="projects";
+    if(!this.inWorkspace && this.projects && event.run){
+      history.pushState(null,"","#board?run="+encodeURIComponent(event.run));
       this.route();
-    } else if(this.count===1)this.open("split");
+    } else if(!this.inWorkspace && this.count===1)this.open("agents");
     else this.render();
   }
 

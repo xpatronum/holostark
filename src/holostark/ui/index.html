@@ -11,8 +11,6 @@
 </head>
 <body data-view="INITIAL_VIEW">
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="split" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></symbol>
-  <symbol id="network" viewBox="0 0 24 24"><path d="M10 6 5 15m9-9 5 9M7 18h10"/><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/></symbol>
   <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></symbol>
   <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></symbol>
   <symbol id="voice" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0q3 3 0 6m3-9q6 6 0 12"/></symbol>
@@ -128,13 +126,12 @@ APP_HEADER
   </footer>
 </main>
 <template id="starTemplate">WORKSPACE_TEMPLATE</template>
-<section id="display" aria-label="Экран Джарвиса" data-en-aria-label="Jarvis display" hidden>
+<section id="workspaceView" hidden aria-label="Проекты HoloStark" data-en-aria-label="HoloStark projects">
+  <p id="workspaceState" role="status" data-en="Loading projects…">Загружаю проекты…</p>
+  <div id="holostar" hidden></div>
+</section>
+<section id="display" aria-label="Ответ ассистента" data-en-aria-label="Assistant reply" hidden>
   <div id="screenBar">
-    <div id="modes" role="group" aria-label="Вид экрана" data-en-aria-label="Display layout" hidden>
-      <button id="analyticsView" data-en="Analytics"><svg><use href="#chip"/></svg>Аналитика</button>
-      <button id="splitView" data-en="Split"><svg><use href="#split"/></svg>Рядом</button>
-      <button id="projectsView" data-en="Projects"><svg><use href="#network"/></svg>Проекты</button>
-    </div>
     <div id="screenActions">
       <span id="screenInfo" role="status"></span>
       <button id="screenMic" hidden disabled><svg><use href="#mic"/></svg><span data-en="Microphone">Микрофон</span></button>
@@ -151,7 +148,7 @@ APP_HEADER
         <div id="screenEmpty">
           <strong>J.A.R.V.I.S.</strong>
           <h3 data-en="What should I show?">Что вывести на экран?</h3>
-          <p data-en="Select “Show on screen” in chat or ask Jarvis to display a reply.">Выберите «На экран» в диалоге или попросите Джарвиса вывести ответ.</p>
+          <p data-en="Select “Expand” in chat or ask Jarvis to display a reply.">Выберите «Развернуть» в диалоге или попросите Джарвиса вывести ответ.</p>
         </div>
         <section id="launches" hidden>
           <h3 data-en="Runs in this chat">Запуски в диалоге <span id="agentCount"></span></h3>
@@ -190,7 +187,6 @@ APP_HEADER
         </section>
       </div>
     </section>
-    <section id="holostar" hidden aria-label="Проекты HoloStark" data-en-aria-label="HoloStark projects"></section>
   </div>
   <form id="screenCompose">
     <span class="mono">J.A.R.V.I.S.</span>

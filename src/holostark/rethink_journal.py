@@ -31,7 +31,9 @@ class RethinkJournal(ABC):
 
     async def record_trace(self, data: TraceBatch):
         async with self._connection() as conn:
-            return await self.trace_log.append(conn, data)
+            result = await self.trace_log.append(conn, data)
+            self.log.view.observe_tools(data)
+            return result
 
     async def traces(self, run, execution, before=None, known=None):
         async with self._connection() as conn:

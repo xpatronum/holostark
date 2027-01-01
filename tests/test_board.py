@@ -134,7 +134,7 @@ def test_board_api_and_harness_share_the_configured_reader(tmp_path, monkeypatch
             assert client.get("/assets/plotly.min.js").status_code == 404
             return
         assert status["shortcuts"]["покажи задачи"] == "tasks"
-        assert status["shortcuts"]["покажи оба окна"] == "split"
+        assert "split" not in status["shortcuts"].values()
         assert status["shortcuts"]["открой аналитику"] == "analytics"
         assert client.get("/api/board/report").status_code == 403
         assert client.get("/api/board?timeline=true").status_code == 403

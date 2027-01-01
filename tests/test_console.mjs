@@ -376,3 +376,54 @@ test('confirmed capabilities and tool activity follow the connected harness',asy
   socket.close();
   assert.doesNotMatch($('privacy').textContent,/Веб-поиск включён/);
 });
+
+
+test('direct board entry leaves dialogue disconnected until the user returns to the assistant',async t=>{
+  let route;
+  t.mock.method(window,'addEventListener',(name,fn)=>{if(name==='hashchange')route=fn});
+  t.after(()=>{location.hash='#voice'});
+  const previous=socket;
+  location.hash='#board?tab=agents';
+  fixtures={default_speech:'off',profile:null,devices:{},shortcuts:{},providers:{text:{codex:'Codex'},speech:{},asr:{}}};
+  elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,new Element(id)]));
+  await import(pathToFileURL(ui+'console.js').href+'?holo='+(++current));
+  assert.equal(socket,previous);
+  assert.equal($('workspaceView').hidden,false);
+  assert.equal($('display').hidden,true);
+  assert.match($('workspaceState').textContent,/Источник проектов/);
+  location.hash='#voice';
+  route();
+  await Promise.resolve();
+  assert.notEqual(socket,previous);
+  assert.equal($('linkState').textContent,'На связи');
+});
+
+test('entering the board mutes capture and stops current and late playback',async t=>{
+  const played=[];
+  let route;
+  t.mock.method(window,'addEventListener',(name,fn)=>{if(name==='hashchange')route=fn});
+  t.after(()=>{delete globalThis.AudioContext;location.hash='#voice'});
+  globalThis.AudioContext=class {
+    state='running';currentTime=0;
+    createGain(){return {connect(){},gain:{setTargetAtTime(){}}}}
+    createBuffer(){return {duration:1,getChannelData:()=>new Float32Array(2)}}
+    createBufferSource(){return {connect(){},disconnect(){},start(){played.push(this)},stop(){this.stopped=true}}}
+  };
+  await boot({default_speech:'drama3'});
+  await listen();
+  const audio=()=>{
+    socket.incoming({type:'audio',rate:24000,ms:100});
+    socket.onmessage({data:new Int16Array([100,200]).buffer});
+  };
+  socket.incoming({type:'turn',text:'Question'});
+  audio();
+  assert.equal(played.length,1);
+  location.hash='#board';
+  route();
+  assert.equal(played[0].stopped,true);
+  assert.equal(socket.sent.at(-1).type,'mute');
+  audio();
+  assert.equal(played.length,1);
+  assert.equal($('workspaceView').hidden,false);
+  assert.equal($('display').hidden,true);
+});

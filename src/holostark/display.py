@@ -63,8 +63,8 @@ class WorkspaceScreen(HoloStar):
     shortcuts = {
         **HoloStar.shortcuts,
         "открой доску": "workspace", "покажи доску": "workspace", "покажи проекты": "workspace",
-        "открой аналитику": "analytics", "покажи графики": "analytics", "покажи оба окна": "split",
-        "открой проекты": "workspace", "покажи рядом": "split", "show analytics": "analytics",
+        "открой аналитику": "analytics", "покажи графики": "analytics",
+        "открой проекты": "workspace", "show analytics": "analytics",
         "покажи задачи": "tasks", "покажи задачи на доске": "tasks", "покажи задачи на экране": "tasks",
         "покажи агентов": "roster", "покажи агентов на доске": "roster",
         "покажи агентов на экране": "roster", "покажи запуски": "agents",

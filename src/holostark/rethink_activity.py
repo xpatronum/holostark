@@ -6,10 +6,12 @@ Any writer or a reconnect can finish an interrupted reservation safely.
 """
 import asyncio
 import time
+from collections import deque
 from hashlib import sha256
 from itertools import product
 
 from .errors import Conflict, ProviderError
+from .live_activity import Durations, markers
 from .workspace import ActivityEvent, TokenUsage
 
 RUNS = "agent_runs"
@@ -44,6 +46,11 @@ def _summary(old, event):
         head["step_seq"] = event["seq"]
     if event["kind"] == "status" and event.get("text"):
         head["preview"] = " ".join(event["text"].split())[:180]
+        # A newer plain status supersedes the last description, not its measured percentage.
+        if "progress" in head:
+            head["progress"] = {**head["progress"], "doing": ""}
+    if event.get("text"):
+        head.update(markers(event))
     if "usage" in event:
         head["usage"] = event["usage"]
     return head
@@ -68,14 +75,27 @@ def _missing(usage, subset):
 
 
 class ActivityIndex:
-    """Fold changefeed deltas once, retaining only current agents and active runs."""
+    """Fold changefeed deltas once, retaining current agents, active runs and a short completion buffer."""
 
     def __init__(self):
         self.latest = {}
         self.active = {}
+        self.live_recent = deque(maxlen=12)
         self.totals = {}
         self.missing = {}
         self.waiters = {}
+        self.durations = Durations()
+        self.tools = {}
+
+    def observe_tools(self, batch):
+        # Piggyback on the next activity update. Tool arrivals never wake the
+        # workspace or read the trace journal, and a late span cannot reopen a run.
+        key = _key(batch.run, batch.execution)
+        if key not in self.active:
+            return
+        for event in batch.events:
+            if event.kind == "tool.start" and event.ts >= self.tools.get(key, {}).get("ts", 0):
+                self.tools[key] = {"ts": event.ts, "name": event.tool}
 
     def apply(self, change):
         row, old = change.get("new_val"), change.get("old_val") or {}
@@ -87,12 +107,17 @@ class ActivityIndex:
         key = row["run"], row["agent"]
         if "pending" in row:
             row = {k: v for k, v in row.items() if k != "pending"}
+        self.durations.observe(row)
         if key not in self.latest or _rank(row) >= _rank(self.latest[key]):
             self.latest[key] = row
         if row["state"] in ("queued", "working", "blocked") and row["kind"] != "final":
             self.active[row["id"]] = row
         else:
-            self.active.pop(row["id"], None)
+            # Keep explicit transitions only. Initial feed rows must not replay old finals.
+            active = self.active.pop(row["id"], None)
+            if active is not None and row["kind"] == "final":
+                self.live_recent.appendleft(row)
+            self.tools.pop(row["id"], None)
         totals = self.totals.setdefault(key, {"run": row["run"], "agent": row["agent"], "executions": 0, "measured": 0})
         totals["executions"] += int("ts" not in old)
         totals["measured"] += int("usage" in row) - int("usage" in old)
@@ -118,7 +143,15 @@ class ActivityIndex:
                 if not row[total] or self.missing[key, name]:
                     row.pop(name)
             usage.append(row)
-        return {"activity": sorted(rows.values(), key=_rank, reverse=True), "usage": usage}
+        activity = []
+        for row in sorted(rows.values(), key=_rank, reverse=True):
+            item = self.durations.estimate(row)
+            if tool := self.tools.get(row["id"]):
+                item = {**item, "last_tool": tool}
+            activity.append(item)
+        # A newer execution by the same agent can displace a final between two polls.
+        recent = [item for item in self.live_recent if item["id"] not in rows]
+        return {"activity": activity, "usage": usage, "live_recent": recent}
 
 
 class ActivityLog:

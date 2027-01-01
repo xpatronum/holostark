@@ -1,14 +1,18 @@
 # HoloStark workspace
 
-The console opens on **Assistant** (**Ассистент**). Switch between English and Russian with **EN / RU** at the top right. Select **Экран** (`/#board`) or say “Джарвис, открой доску”. The same microphone, stop button and conversation work in both views. Older `/#workspace` bookmarks still open the screen.
+Select **Screen** (**Экран**) or open `/#board` for a standalone board. **EN / RU** is at the bottom of its sidebar. A direct visit opens the project feed without a voice connection. Entering from the assistant stops microphone input and playback. Use browser history to return to a conversation or open `/#voice` separately. Older `/#workspace` bookmarks still work.
 
 For the bundled workspace, start with [agents and channels](agents.md). The [direct RethinkDB adapter](#local-rethinkdb) below is a separate storage option.
 
+## Live Status
+
+The native RethinkDB workspace includes [Live Status](live-status.md) in the overview and agents views. It uses the same workspace snapshot. An optional project plan reads `docs/roadmap.json` in a directory mapped by `board.live_projects`. See the [example config](../configs/rethinkdb.example.yaml), the [panel preview](live-status/panel.png) and the [Codex plugin](codex-plugin.md).
+
 ## Voice and charts
 
-With a board connected, **Проекты** shows channels, agent status, tasks and history. **Аналитика** shows answers and interactive Plotly charts. **Рядом** displays both panes in the same tab. Say “Покажи оба окна” or “Открой аналитику” to change the layout without invoking a model.
+The project screen shows channels, agents, tasks and history. In the assistant, say “Открой аналитику” to view an interactive Plotly report without a model turn.
 
-Ask Codex “Джарвис, что у нас на доске по статусам?” for an inline status report. Choose **На экран** to see it alongside live projects. On a successful status read, [Python](../src/holostark/analytics.py) counts tasks and agents by status and project from the same snapshot as the tool. Completion is the share of all tasks marked done. Projects without tasks show a dash. The time above the charts identifies the snapshot. Project cards continue to update independently. Refresh the snapshot with the circular arrow. Choose **Задачи** or **Агенты** and click a bar to focus on a project. The project pane opens its first channel. The chart covers all its channels.
+Ask Codex “Джарвис, что у нас на доске по статусам?” for an inline status report. Choose **Развернуть** to expand the report. On a successful status read, [Python](../src/holostark/analytics.py) counts tasks and agents by status and project from the same snapshot as the tool. Completion is the share of all tasks marked done. Projects without tasks show a dash. The time above the charts identifies the snapshot. Project cards continue to update independently. Refresh the snapshot with the circular arrow. Choose **Задачи** or **Агенты** and click a bar to focus on a project. The chart covers all channels of the selected project.
 
 The console serves Plotly locally from the installed Python package. The browser fetches manual summaries from `GET /api/board/report` with the page token. The board tool accepts predefined filters. It never accepts SQL, ReQL or scripts. Other harnesses can use the same manual controls or emit a `ScreenReport` event.
 
@@ -30,7 +34,7 @@ harness:
 
 Try “Джарвис, построй график продаж по дням 135, 128, 108, 127, 145. Отметь минимум и посчитай падение.” Then ask “Добавь на тот же график линию плана 120”. Each completed reply keeps its last report. Choose **Отчёт** to inspect the mean, minimum and maximum of each series. The calculation skips missing values and includes zeros.
 
-Choose **На экран** under either reply to open its chart and answer in **Экран → Аналитика**. To open the screen as the answer streams, include “выведи на экран” in the request. If a workspace is connected, switch between **График** and **Сводка доски**.
+Choose **Развернуть** under either reply to open its chart and answer at `/#report`. To expand the answer as it streams, include “выведи на экран” in the request. With a workspace connected, switch between **График** and **Сводка доски**.
 
 Both spoken and typed requests can invoke the [Python runner](../src/holostark/python_canvas.py). Each calculation starts a disposable, non-root container with a read-only root filesystem, a 32 MiB temporary directory, no host mounts or external network, one CPU and 512 MiB of memory. Use a trusted local Docker engine and image. The timeout is 2–60 seconds. The console admits one calculation at a time. There is no fallback to Python on the host. The separate Codex web search setting controls lookup of external data.
 
@@ -117,7 +121,7 @@ Create a project with **+ Проект**. Every project starts with **Общий
 
 Use **+ Задача** to add a task and click a card under **Задачи** to change its state. Stale edits are rejected when another writer has modified that task. Use **Обсуждение** to post a message to the channel or address an agent. This stores a message without invoking a model. The discussion shows the latest 100 messages. The event view shows up to 150 recent changes across the workspace, with up to 24 entries per task or agent.
 
-The map shows status reports from connected agents. A launch reported by a harness during a conversation is shown separately under **Экран → Аналитика**. A launch alone gives no channel ID or durable agent state.
+The map shows status reports from connected agents. The assistant can also show launch events for the current conversation. Those events alone do not establish whether an agent is still running.
 
 ## Agent access
 
