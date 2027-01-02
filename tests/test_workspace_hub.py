@@ -598,10 +598,21 @@ def test_agent_events_claim_and_ack_are_scoped_and_retryable(hub):
     first.raise_for_status()
     assert first.json()["state"] == "working"
     assert "_claim_id" not in first.text
+    with client.stream("GET", "/api/workspace/stream", params={"run": "news"}, timeout=3) as response:
+        response.raise_for_status()
+        snapshot = json.loads(next(response.iter_lines()).removeprefix("data: "))
+    streamed = next(row for row in snapshot["tasks"] if row["id"] == task["id"])
+    assert streamed == first.json()
+    assert claim["claim_id"] not in json.dumps(snapshot)
+    board = client.get("/api/workspace", params={"run": "news"}).json()
+    assert next(row for row in board["tasks"] if row["id"] == task["id"]) == first.json()
     # Simulate a lost receipt. The original delivery can confirm its write.
     assert client.post(url + "/claim", json=claim).json() == first.json()
     assert client.post(url + "/claim", json={**claim, "claim_id": uuid4().hex}).status_code == 409
     client.post(url + "/blocked", json={**who, "result": "Check manually"}).raise_for_status()
+    board = client.get("/api/workspace", params={"run": "news"}).json()
+    blocked = next(row for row in board["tasks"] if row["id"] == task["id"])
+    assert blocked["result"] == "Check manually" and "_claim_id" not in blocked
     assert client.post(url + "/claim", json=claim).status_code == 409
     client.post(url + "/claim", json=who).raise_for_status()
     assert client.post(url + "/claim", json=claim).status_code == 409
