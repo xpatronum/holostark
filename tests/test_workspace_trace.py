@@ -162,7 +162,15 @@ def test_trace_tree_task_binding_and_idempotent_backfill():
 def test_trace_pages_include_all_siblings_and_preserve_board_revision():
     async def run():
         async with temporary_workspace() as store:
-            catalog = (await store.project(ProjectName(title="Catalog")))["id"]
+            # Await the project changefeed before measuring the effect of trace writes.
+            # store.project() also invalidates locally, so its first signal can be early.
+            catalog = "catalog"
+            changed = store.board_changed
+            async with await store._connect() as conn:
+                project = {"id": catalog, "title": "Catalog", "chats": [{"run": catalog, "title": "General"}]}
+                await store.log.r.table("projects").insert(project).run(conn)
+            await asyncio.wait_for(changed.wait(), 4)
+
             await store.record_activity(ActivityEvent(**dict(EVENT, run=catalog)))
             for start in range(0, 52, 4):
                 siblings = [ActivityEvent(**dict(EVENT, run=catalog, execution=str(i), parent="one",
