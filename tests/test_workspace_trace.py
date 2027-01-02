@@ -160,8 +160,6 @@ def test_trace_tree_task_binding_and_idempotent_backfill():
 
 @database_test
 def test_trace_pages_include_all_siblings_and_preserve_board_revision():
-    from src.holostark.rethink import r
-
     async def run():
         async with temporary_workspace() as store:
             # Await the project changefeed before measuring the effect of trace writes.
@@ -170,7 +168,7 @@ def test_trace_pages_include_all_siblings_and_preserve_board_revision():
             changed = store.board_changed
             async with await store._connect() as conn:
                 project = {"id": catalog, "title": "Catalog", "chats": [{"run": catalog, "title": "General"}]}
-                await r.table("projects").insert(project).run(conn)
+                await store.log.r.table("projects").insert(project).run(conn)
             await asyncio.wait_for(changed.wait(), 4)
 
             await store.record_activity(ActivityEvent(**dict(EVENT, run=catalog)))
