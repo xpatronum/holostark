@@ -30,12 +30,10 @@ holostark-agent = "src.holostark.hub.cli:main"
 
 [project.optional-dependencies]
 stt = ["holostark[mic,capture]"]
-tts = ["numpy>=1.26,<3", "soundfile>=0.13,<1", "huggingface-hub==0.36.2"]
-all = ["holostark[stt,tts,evaluation]"]
-# Keep the original setup commands and extra names usable in existing installations.
+# Streaming speech uses the base HTTP client. Keep the extra for existing installs.
+tts = []
+all = ["holostark[stt,tts]"]
 board = []
-lab = ["holostark[tts]"]
-evaluation = ["scipy>=1.15,<2", "faster-whisper==1.2.1", "ctranslate2==4.8.1", "av==18.0.0"]
 mic = ["numpy>=1.26,<3", "soxr==1.2.0", "torch==2.9.1", "torchaudio==2.9.1", "onnxruntime>=1.20,<2"]
 capture = [
     "PyAudioWPatch==0.2.12.9; sys_platform == 'win32'",
@@ -60,15 +58,13 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.setuptools]
-packages = ["holostark", "src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "src.holostark.sdk", "src.holostark.hub", "src.holostark.hub.api", "src.holostark.hub.storing", "configs", "configs.tts"]
+packages = ["holostark", "src.asr", "src.llm", "src.harness", "src.tts", "src.holostark", "src.holostark.launcher", "src.holostark.sdk", "src.holostark.hub", "src.holostark.hub.api", "src.holostark.hub.storing", "configs"]
 
 [tool.setuptools.package-data]
 "configs" = ["*.example.yaml"]
 "src.asr" = ["live_ui/*"]
 "src.holostark" = ["ui/*"]
 "src.holostark.launcher" = ["*.cmake"]
-"src.tts" = ["ui/*"]
-"configs.tts" = ["*.service.in"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

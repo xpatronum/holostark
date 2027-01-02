@@ -19,6 +19,7 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "configs"
 
 @pytest.mark.parametrize("name, harness, model", [
     ("codex", CodexHarness, None),
+    ("speech", CodexHarness, None),
     ("hermes", HermesHarness, None),
     ("local-llm", DirectHarness, OpenAICompatibleProvider),
     ("openai", DirectHarness, OpenAICompatibleProvider),
@@ -131,8 +132,6 @@ def test_cli_resolves_config_before_chdir(monkeypatch, tmp_path):
     cli._run(cli._parser().parse_args(["run", "--config", path.name]), host)
     assert Path.cwd() == cli.ROOT
     assert os.environ["HOLOSTARK_CONFIG"] == str(path)
-    with pytest.raises(ValueError, match="only applies to the console"):
-        cli._run(cli._parser().parse_args(["run", "lab", "--config", str(path)]), host)
 
 
 @pytest.mark.parametrize("override", [True, False])

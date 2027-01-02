@@ -41,13 +41,13 @@ def test_install_extras_are_additive():
     assert {"numpy", "soxr", "torch", "torchaudio", "onnxruntime"} <= packages("stt")
     assert "PyAudioWPatch" not in packages("stt")
     assert "PyAudioWPatch" in packages("stt", "win32")
-    assert {"soundfile", "huggingface-hub"} <= packages("tts") == packages("lab")
-    assert packages("stt") & packages("tts") == {"numpy"}
-    assert packages("all") == packages("stt") | packages("tts") | packages("evaluation")
+    assert not packages("tts")
+    assert packages("all") == packages("stt")
+    assert not {"lab", "evaluation"} & extras.keys()
 
 
 def test_agent_console_imports_with_no_audio_packages(tmp_path):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("HOLOSTARK_", "DRAMA3_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HOLOSTARK_")}
     env["HOLOSTARK_HOME"] = str(tmp_path)
     subprocess.run([sys.executable, "-I", "-B", "-c", """
 import sys
@@ -76,28 +76,18 @@ with TestClient(create_app(), base_url="http://127.0.0.1:8097") as client:
     assert client.app.state.executor is None
     assert client.get("/").status_code == 200
 assert "src.asr.live_signal" not in sys.modules
-assert "src.tts.drama3" not in sys.modules
+assert "src.tts.streaming" not in sys.modules
 """, str(ROOT)], env=env, cwd=tmp_path, check=True, timeout=30)
     assert not (tmp_path / ".models").exists()
 
 
-@pytest.mark.parametrize("stt,tts", [(False, False), (True, False), (False, True), (True, True)])
-def test_builtin_providers_follow_installed_packages(voice_packages, stt, tts):
-    available = {"mic": stt, "lab": tts}
-    voice_packages(*(name for name, enabled in available.items() if enabled))
+@pytest.mark.parametrize("stt", [False, True])
+def test_packages_alone_never_select_a_voice(voice_packages, stt):
+    voice_packages(*(["mic"] if stt else []))
     providers = build_registry().describe()
     assert ("gigaam" in providers["asr"]) == stt
-    assert ("drama3" in providers["speech"]) == tts
+    assert not providers["speech"]
     assert providers["text"]
-
-
-def test_base_can_use_an_explicit_speech_endpoint(voice_packages, monkeypatch):
-    voice_packages()
-    monkeypatch.setenv("HOLOSTARK_DEFAULT_ASR", "gigaam")
-    monkeypatch.setenv("HOLOSTARK_DRAMA3_BASE_URL", "https://example.invalid/v1")
-    providers = build_registry()
-    assert providers.default_speech() == "drama3"
-    assert not providers.describe()["asr"]
 
 
 def test_base_websocket_without_speech_selection(voice_packages):
@@ -113,19 +103,17 @@ def test_base_websocket_without_speech_selection(voice_packages):
 def test_setup_presets_select_capture_only_on_supported_hosts(monkeypatch):
     linux, windows, wsl = (Host(name, "x86_64") for name in ("linux", "windows", "wsl"))
     assert cli._features(["stt"], linux) == ["mic"]
-    assert cli._features(["tts"], windows) == ["lab"]
     assert cli._features(["stt", "mic"], windows) == ["mic", "capture"]
-    assert cli._features(["all"], linux) == ["lab", "mic", "evaluation"]
+    assert cli._features(["all"], linux) == ["mic"]
     monkeypatch.setattr(cli.capture, "windows_command", lambda: None)
     assert cli._features(["stt"], wsl) == ["mic"]
     monkeypatch.setattr(cli.capture, "windows_command", lambda: ["py.exe"])
-    assert cli._features(["all"], wsl) == ["lab", "mic", "evaluation", "capture"]
+    assert cli._features(["all"], wsl) == ["mic", "capture"]
 
 
-@pytest.mark.parametrize("args,extra", [(["transcribe", "test.wav"], "stt"), (["run", "lab"], "tts")])
-def test_missing_voice_command_explains_install(voice_packages, capsys, args, extra):
+def test_missing_transcription_dependencies_explain_install(voice_packages, capsys):
     voice_packages()
     with pytest.raises(SystemExit) as exc:
-        cli.main(args)
+        cli.main(["transcribe", "test.wav"])
     assert exc.value.code == 1
-    assert f"uv pip install 'holostark[{extra}]'" in capsys.readouterr().err
+    assert "uv pip install 'holostark[stt]'" in capsys.readouterr().err

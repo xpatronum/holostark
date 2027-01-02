@@ -47,6 +47,32 @@ class Endpoint(Settings):
         return SecretStr(key)
 
 
+class SpeechEndpoint(Endpoint):
+    """One explicitly selected speech service. The UI sees only the display label."""
+
+    provider: Literal["openai_compatible", "elevenlabs"]
+    label: str = Field(default="TTS", max_length=80)
+    model: str
+    voice: str
+    sample_rate: int = Field(ge=8000, le=96000)
+    stream_format: Literal["audio", "sse"] = "audio"
+
+    @model_validator(mode="after")
+    def check_voice(self):
+        if self.provider == "elevenlabs":
+            if self.stream_format != "audio":
+                raise ValueError("ElevenLabs expects a raw audio stream")
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", self.voice):
+                raise ValueError("use a voice ID without path components")
+            if self.sample_rate not in (8000, 16000, 22050, 24000, 44100, 48000):
+                raise ValueError("unsupported PCM sample rate for ElevenLabs")
+        return self
+
+
+class VoiceSettings(VoicePolicy):
+    tts: SpeechEndpoint | None = None
+
+
 class BoardSettings(Settings):
     type: Literal["workspace", "holostar"]
     port: int = Field(default=8787, ge=1, le=65535)
@@ -235,7 +261,7 @@ class SpeechSettings(Settings):
     board_reply: str | None = Field(default=None, max_length=100)
     waiting_reply: str | None = Field(default=None, max_length=100)
     waiting_delay: float = Field(default=4.5, gt=0, le=60)
-    preload_cues: bool = True
+    preload_cues: bool = False
     cue_timeout: float = Field(default=2, gt=0, le=10)
     queue_size: int = Field(default=24, ge=1, le=128)
     first_timeout: float = Field(default=30, gt=0, le=150)
@@ -332,7 +358,7 @@ class ConsoleConfig(Settings):
     delegation: DelegationSettings | None = None
     agent_controls: dict[ControlId, AgentControl] = Field(default_factory=dict, max_length=24)
     board: Annotated[BoardSettings | LocalBoardSettings | RethinkSettings, Field(discriminator="type")] | None = None
-    voice: VoicePolicy = Field(default_factory=VoicePolicy)
+    voice: VoiceSettings = Field(default_factory=VoiceSettings)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
     history_turns: int = Field(default=6, ge=0, le=50)
     harness: Annotated[Codex | Hermes | Direct, Field(discriminator="type")] = Field(

@@ -19,7 +19,6 @@ def voice_packages(monkeypatch):
     def select(*names):
         packages = {module for name in names for module in features.FEATURES[name]}
         monkeypatch.setattr(features, "find_spec", lambda module: True if module in packages else None)
-        monkeypatch.delenv("HOLOSTARK_DRAMA3_BASE_URL", raising=False)
         monkeypatch.delenv("HOLOSTARK_DEFAULT_ASR", raising=False)
         monkeypatch.delenv("HOLOSTARK_PLUGINS", raising=False)
         monkeypatch.delenv("HOLOSTARK_MIC", raising=False)

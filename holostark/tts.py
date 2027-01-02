@@ -1,4 +1,4 @@
-"""Contracts for real-time PCM and the offline voice laboratory."""
+"""Public interfaces for streaming speech and external synthesis engines."""
 import abc
 from collections.abc import AsyncIterator
 from pathlib import Path

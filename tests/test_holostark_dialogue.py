@@ -20,18 +20,21 @@ BASE = "http://127.0.0.1:8097"
 WS = "ws://127.0.0.1:8097/dialogue"
 
 
-@pytest.mark.parametrize("ready,expected", [(True, "drama3"), (False, "off")])
-def test_default_speech_without_microphone(monkeypatch, ready, expected, voice_packages):
-    from src.tts.streaming import Drama3Provider
+def speech_configuration(enabled):
+    tts = dict(provider="openai_compatible", base_url="https://example.invalid/v1",
+               model="chosen", voice="sample", sample_rate=24000)
+    return live.ConsoleConfig(voice={"tts": tts if enabled else None})
 
-    voice_packages("lab")
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_default_speech_without_microphone(monkeypatch, configured):
     monkeypatch.setenv("HOLOSTARK_MIC", "off")
-    monkeypatch.setattr(Drama3Provider, "available_by_default", lambda self: ready)
-    with TestClient(live.create_app(native=False), base_url=BASE) as client:
+    app = live.create_app(native=False, console_config=speech_configuration(configured))
+    with TestClient(app, base_url=BASE) as client:
         status = client.get("/api/status").json()
         assert status["profile"] is None
-        assert status["default_speech"] == expected
-        assert "drama3" in status["providers"]["speech"]
+        assert status["default_speech"] == ("tts" if configured else "off")
+        assert ("tts" in status["providers"]["speech"]) == configured
 
 
 def test_speech_selection_keeps_plugin_factories_lazy():
@@ -134,7 +137,7 @@ def lab(monkeypatch, tmp_path):
     voice = Voice(model)
     registry = Registry()
     registry.add("text", "codex", "Codex", lambda: model)
-    registry.add("speech", "drama3", "Voice", lambda: voice)
+    registry.add("speech", "tts", "Voice", lambda: voice)
     app = live.create_app(tmp_path / "fake", native=False, providers=registry)
     with TestClient(app, base_url=BASE) as client:
         assert client.get("/api/status").json()["profile"] is None
@@ -234,8 +237,8 @@ def test_cancel_before_next_turn_and_continue_listening(lab):
 
 @pytest.mark.parametrize("with_tts", [False, True])
 def test_third_party_factory_selected_by_id_for_warmup_and_playback(tmp_path, monkeypatch, voice_packages, with_tts):
-    voice_packages(*(["lab"] if with_tts else []))
     """A plugin works without edits to the app, UI, dialogue or built-in providers."""
+    voice_packages()
     monkeypatch.setenv("HOLOSTARK_MIC", "off")
     monkeypatch.setenv("HOLOSTAR_INBOX", str(tmp_path))
     monkeypatch.setenv("HOLOSTARK_PLUGINS", "custom_providers")
@@ -262,10 +265,11 @@ def register(registry):
     registry.add("speech", "myspeech", "16 kHz", Speech)
 """)
     try:
-        with TestClient(live.create_app(native=False), base_url=BASE) as client:
+        app = live.create_app(native=False, console_config=speech_configuration(with_tts))
+        with TestClient(app, base_url=BASE) as client:
             token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
             providers = client.get("/api/status").json()["providers"]
-            assert set(providers["speech"]) == ({"drama3", "myspeech"} if with_tts else {"myspeech"})
+            assert set(providers["speech"]) == ({"tts", "myspeech"} if with_tts else {"myspeech"})
             assert set(providers["text"]) == {"codex", "mytext"}
             assert client.post("/api/warmup?speech=myspeech", headers={"X-Voice-Token": token}).is_success
             with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
@@ -300,7 +304,7 @@ def test_audio_provider_switch_keeps_context_and_rejects_invalid_changes(lab):
         assert ws.receive_json()["type"] == "ready"
         ws.send_json(dict(type="ask", text="first"))
         assert "audio" not in messages(ws)
-        for kind, key in [("speech", "drama3"), ("asr", "other")]:
+        for kind, key in [("speech", "tts"), ("asr", "other")]:
             switch = dict(type="provider", kind=kind, key=key)
             ws.send_json(switch)
             assert ws.receive_json() == switch
@@ -327,7 +331,7 @@ def test_audio_provider_switch_keeps_context_and_rejects_invalid_changes(lab):
 def test_wake_acknowledgement_speaks_without_harness_or_history(lab):
     client, token, model, voice = lab
     with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
-        ws.send_json(dict(token=token, speech="drama3"))
+        ws.send_json(dict(token=token, speech="tts"))
         assert ws.receive_json()["type"] == "ready"
         ws.send_json(dict(type="mic", source="browser"))
         assert ws.receive_json()["type"] == "listening"
@@ -419,7 +423,7 @@ def test_voice_pause_is_silent_and_next_question_does_not_need_a_name(lab, monke
 
     monkeypatch.setattr(Input, "feed", feed)
     with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
-        ws.send_json(dict(token=token, speech="drama3"))
+        ws.send_json(dict(token=token, speech="tts"))
         assert ws.receive_json()["type"] == "ready"
         ws.send_json(dict(type="mic", source="browser"))
         assert ws.receive_json()["type"] == "listening"
@@ -441,3 +445,30 @@ def test_voice_pause_is_silent_and_next_question_does_not_need_a_name(lab, monke
         assert [m[-1]["content"] for m in model.inputs] == ["wait", "Стоп, а почему так?"]
         assert len(model.inputs[-1]) == 2
         assert voice.phrases[1:] == ["Первая.", "Вторая"]
+
+
+def test_failed_speech_factory_keeps_the_dialogue_and_existing_voice(lab):
+    client, token, model, voice = lab
+
+    def unavailable():
+        raise RuntimeError("private-key")
+
+    client.app.state.providers.add("speech", "down", "Unavailable", unavailable)
+    with client.websocket_connect(WS, headers={"origin": BASE}) as ws:
+        ws.send_json(dict(token=token, speech="down"))
+        ready = ws.receive_json()
+        assert ready["type"] == "ready" and ready["speech"] == "off"
+        assert ready["message"] and "private-key" not in str(ready)
+        ws.send_json(dict(type="ask", text="one"))
+        events = messages(ws)
+        assert events[-1] == "done" and "audio" not in events
+        ws.send_json(dict(type="provider", kind="speech", key="tts"))
+        assert ws.receive_json()["key"] == "tts"
+        ws.send_json(dict(type="provider", kind="speech", key="down"))
+        failure = ws.receive_json()
+        assert failure["type"] == "provider" and "private-key" not in str(failure)
+        ws.send_json(dict(type="ask", text="two"))
+        assert "audio" in messages(ws)
+        assert any(m["content"] == "one" for m in model.inputs[-1])
+    response = client.post("/api/warmup?speech=down", headers={"X-Voice-Token": token})
+    assert response.status_code == 503 and "private-key" not in response.text

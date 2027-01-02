@@ -25,8 +25,7 @@ class Registry(IRegistry):
     interfaces = {"text": (ILLMProvider, IAgentHarness), "speech": ISpeechProvider,
                   "asr": IRecognitionProvider, "wake": IWakeDetector}
 
-    def __init__(self, *, speech_ready: Callable[[], bool] | None = None):
-        self._speech_ready = speech_ready
+    def __init__(self):
         self._catalog: dict[str, dict[str, tuple[str, Callable[[], Provider]]]] = {
             kind: {} for kind in self.interfaces
         }
@@ -47,11 +46,6 @@ class Registry(IRegistry):
             raise ValueError(f"Unknown default provider for {kind}")
         self._catalog[kind] = {key: entries[key], **entries}
 
-    def default_speech(self) -> str:
-        if self._speech_ready is not None and not self._speech_ready():
-            return "off"
-        return super().default_speech()
-
     def describe(self) -> dict[str, dict[str, str]]:
         return {kind: {k: v[0] for k, v in entries.items()} for kind, entries in self._catalog.items()}
 
@@ -64,7 +58,13 @@ class Registry(IRegistry):
             key = next(iter(entries), None)
         if not isinstance(key, str) or key not in entries:
             raise ProviderError("Неизвестный провайдер. Обновите страницу.")
-        provider = entries[key][1]()
+        try:
+            provider = entries[key][1]()
+        except Exception:
+            # Factory failures can include credentials or internal endpoints.
+            if kind == "speech":
+                raise ProviderError("Не удалось подключить озвучку.") from None
+            raise
         if not isinstance(provider, self.interfaces[kind]):
             raise ProviderError("Плагин не поддерживает выбранный режим.")
         if isinstance(provider, ISpeechProvider) and (
@@ -75,7 +75,7 @@ class Registry(IRegistry):
 
 
 def _options(endpoint: Endpoint) -> dict:
-    options = endpoint.model_dump(exclude={"type", "api_key"})
+    options = endpoint.model_dump(exclude={"type", "api_key", "provider", "label"})
     if endpoint.api_key:
         options["api_key"] = endpoint.api_key.get_secret_value()
     return options
@@ -121,14 +121,11 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
 def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None, workers=None) -> Registry:
     """Composition root. Factories run only when the user selects a provider."""
     config = config or load_config()
-    # An explicitly configured HTTP server also works without the local Voice Lab.
-    if os.getenv("HOLOSTARK_DRAMA3_BASE_URL") or not features.missing("lab"):
-        from src.tts.streaming import Drama3Provider
+    registry = Registry()
+    if voice := config.voice.tts:
+        from src.tts.streaming import SpeechClient
 
-        registry = Registry(speech_ready=lambda: Drama3Provider().available_by_default())
-        registry.add("speech", "drama3", f"Drama 3 · {Drama3Provider.voice_id()}", partial(Drama3Provider, clips={}))
-    else:
-        registry = Registry()
+        registry.add("speech", "tts", voice.label, partial(SpeechClient, type=voice.provider, **_options(voice)))
     if board is None and isinstance(config.board, BoardSettings):
         board = HoloStarReader(config.board.port, socket=config.board.socket)
     _register_harness(registry, config, board, workers)

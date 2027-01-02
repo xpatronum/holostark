@@ -31,7 +31,6 @@ from src.holostark.events import VoiceEvents
 from src.holostark.config import Codex, ConsoleConfig, LocalBoardSettings, RethinkSettings, SpeechSettings, load_config
 from src.holostark.live_status import LiveStatus
 from src.holostark.workspace import ActivityHistory, WorkspaceBacklog, WorkspaceReader, install_workspace
-from src.holostark.launcher.native import LocalDrama3
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
 from src.holostark.mask import IDisplay, IEventSink, IRegistry
@@ -84,7 +83,7 @@ def _profile(config: ConsoleConfig, path: Path | None, factory) -> ISpeakerProfi
 
 
 async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
-    # Keep local synthesis warm without guessing or caching a model-generated introduction.
+    # Allow an opted-in plugin to prepare only fixed cues.
     wake = (settings.wake_reply, settings.repeat_wake_reply) if settings.model_cues else ()
     fixed = (*wake, settings.web_reply, settings.board_reply, settings.waiting_reply)
     if settings.cue_provider.mode != "same_turn":
@@ -101,7 +100,7 @@ async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
             if isinstance(provider, ISpeechProvider):
                 await provider.prepare(phrases)
     except Exception as exc:
-        log.warning("Could not preload local voice cues (%s)", type(exc).__name__)
+        log.warning("Could not preload voice cues (%s)", type(exc).__name__)
 
 
 def create_app(profile_path=None, port=8097, native=True, providers: IRegistry | None = None,
@@ -182,13 +181,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
             command = windows_command() if native and app.state.profile else None
             app.state.devices = await asyncio.to_thread(endpoints, command) if command else None
             app.state.command = command if app.state.devices else None
-            local_tts = native and providers is None and not features.missing("lab")
-            if local_tts and not os.getenv("HOLOSTARK_DRAMA3_BASE_URL") and LocalDrama3.config_path(ROOT).is_file():
-                from src.tts.drama3 import DramaEngine
-                runtime = DramaEngine.console_runtime()
-            else:
-                runtime = nullcontext()
-            async with runtime, store.lifetime() if store else nullcontext():
+            async with store.lifetime() if store else nullcontext():
                 preload = None
                 if native and providers is None and config.speech.preload_cues and app.state.providers.describe().get("speech"):
                     preload = asyncio.create_task(_prepare_cues(app.state.providers, config.speech))
@@ -343,6 +336,8 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                 return JSONResponse({"error": str(exc)}, 503)
             except TimeoutError:
                 return JSONResponse({"error": "Прогрев занял больше 90 секунд."}, 504)
+            except Exception:
+                return JSONResponse({"error": "Ошибка синтеза речи."}, 503)
 
     @app.post("/api/profile")
     async def settings(request: Request):

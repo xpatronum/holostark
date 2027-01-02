@@ -1,6 +1,10 @@
 // The local API also serves non-browser clients. Keep its wire format stable
 // and translate only known status and error messages at the point of display.
 const messages = new Map([
+  ["Не удалось подключить озвучку.", "Could not connect to the speech provider."],
+  ["Сервер озвучки не ответил вовремя.", "The speech server timed out."],
+  ["Нет соединения с сервером озвучки.", "Could not reach the speech server."],
+  ["Некорректный поток аудио от сервера озвучки.", "Invalid audio stream from the speech server."],
   ["Проекты не загрузились. Обновите страницу.", "Couldn’t load projects. Reload the page."],
   ["Нет доступа к микрофону браузера.", "Browser microphone access is unavailable."],
   ["Браузер не поддерживает звук 16 кГц.", "Your browser does not support 16 kHz audio."],
@@ -122,6 +126,8 @@ const messages = new Map([
 ]);
 
 export function englishMessage(text) {
+  const speechStatus = /^Сервер озвучки вернул HTTP (\d{3})\.$/.exec(text);
+  if (speechStatus) return "The speech server returned HTTP " + speechStatus[1] + ".";
   const minimum = /^Слишком коротко\. Говорите хотя бы (\d+(?:\.\d+)?) с\.$/.exec(text);
   if (minimum) return "Too short. Speak for at least " + minimum[1] + " s.";
   return messages.get(text) ?? text;

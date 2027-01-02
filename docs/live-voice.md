@@ -152,14 +152,7 @@ The console listens on the loopback interface and can access the Windows microph
 
 ## Create a test reply
 
-With [Drama 3](drama3.md) running, generate the WAV file for the profile page. Replace `0011` with your reference ID and use text in the language of that reference.
-
-```bash
-mkdir -p outputs/live_voice
-curl -fsS http://127.0.0.1:8095/v1/audio/speech -H 'Content-Type: application/json' \
-  -d '{"model":"drama-3","voice":"0011","input":"I can hear you clearly, sir. Connection established.","seed":3407,"max_tokens":256}' \
-  -o outputs/live_voice/response.wav
-```
+To play a sample on the profile page, save a short WAV file as `outputs/live_voice/response.wav`. The console uses [the selected speech service](speech.md) for dialogue replies.
 
 ## Tests
 

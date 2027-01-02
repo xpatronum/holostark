@@ -1,5 +1,5 @@
 include docker-compose.rethinkdb.yaml uv.lock TODO.md
-include docs/agents.md docs/workspace.md docs/holostark.md docs/drama3.md docs/live-voice.md
+include docs/agents.md docs/workspace.md docs/holostark.md docs/speech.md docs/live-voice.md
 include docs/agent-tracing.md
 include docs/images/agent-trace.png docs/images/agent-workspace.png docs/images/jarvis-en.png docs/images/prism-console.png
 include docs/images/local-agent-board.png

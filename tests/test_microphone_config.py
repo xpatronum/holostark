@@ -28,7 +28,6 @@ def managed(monkeypatch, tmp_path, voice_packages):
     monkeypatch.setattr(cli, "_sync", Mock())
     monkeypatch.setattr(cli.os, "execv", Mock())
     monkeypatch.setattr(native, "setup_mic", Mock())
-    monkeypatch.setattr(native, "setup_lab", Mock(side_effect=AssertionError))
     monkeypatch.setattr(models, "MIC_FILES", {"fixture": ("https://example.invalid", sha256(b"mic").hexdigest())})
     monkeypatch.setattr(models.JarvisModel, "digest", sha256(b"jarvis").hexdigest())
     monkeypatch.setattr(models, "urlopen", Mock(side_effect=[BytesIO(b"mic"), BytesIO(b"jarvis")]))

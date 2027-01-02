@@ -376,7 +376,14 @@ function connect() {
       if(socket!==ws)return;
       if(typeof data!=="string"){if(!display?.inWorkspace&&!rejecting&&replying)player.play(data);return}
       const event=JSON.parse(data);
-      if(event.type==="ready"){capabilities=event.capabilities||{};resolve();update();return}
+      if(event.type==="ready"){
+        capabilities=event.capabilities||{};
+        if(event.speech==="off"){
+          $("speech").dataset.selected=$("speech").value="off";
+          notice(event.message);
+        }
+        resolve();update();return;
+      }
       if(event.type==="turn"||event.type==="navigate"){
         for(const id of ["prismDetail","prompts"])if($(id).open)$(id).close();
       }

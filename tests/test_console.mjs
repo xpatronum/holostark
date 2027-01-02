@@ -51,7 +51,7 @@ Object.assign(globalThis,{
 async function boot(overrides={}){
   fixtures={default_speech:'off',default_asr:'jarvis',profile:{ready:true,count:3},
             devices:{mic:{name:'stub'},loopback:{name:'speakers'}},shortcuts:{'включи экран':'screen'},
-            providers:{text:{codex:'Codex'},speech:{drama3:'Drama 3'},asr:{gigaam:'GigaAM',jarvis:'Jarvis'}},...overrides};
+            providers:{text:{codex:'Codex'},speech:{tts:'Sample voice'},asr:{gigaam:'GigaAM',jarvis:'Jarvis'}},...overrides};
   elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,new Element(id)]));
   await import(pathToFileURL(ui+'console.js').href+'?holo='+(++current));
   assert.equal($('linkState').textContent,'На связи');
@@ -166,7 +166,7 @@ const active=(timeout='03:00')=>{
 test('agent-only installs keep both composers usable without audio or stale provider choices',async t=>{
   const open=t.mock.fn();
   navigator.mediaDevices={getUserMedia:open};
-  preferences.set('holostark.speech','drama3');
+  preferences.set('holostark.speech','tts');
   preferences.set('holostark.asr.v2','gigaam');
   t.after(()=>{delete navigator.mediaDevices;preferences.clear()});
   const request=t.mock.method(globalThis,'fetch');
@@ -220,17 +220,17 @@ test('recognition-only installs support enrollment and microphone input without 
 });
 
 test('speech-only installs offer warmup without advertising microphone input',async t=>{
-  const providers={text:{codex:'Codex'},asr:{},speech:{drama3:'Drama 3'}};
-  await boot({providers,default_speech:'drama3',default_asr:null,profile:null});
+  const providers={text:{codex:'Codex'},asr:{},speech:{tts:'Sample voice'}};
+  await boot({providers,default_speech:'tts',default_asr:null,profile:null});
   assert.equal($('speechSetting').hidden,false);
   assert.equal($('warm').hidden,false);
   for(const id of ['screenMic','listen','profileNav','profile','meters','asrSetting','sourceSetting'])
     assert.equal($(id).hidden,true,id);
-  assert.deepEqual(socket.sent[0],{token:'dummy',harness:'codex',speech:'drama3'});
+  assert.deepEqual(socket.sent[0],{token:'dummy',harness:'codex',speech:'tts'});
   const request=t.mock.method(globalThis,'fetch',async()=>({ok:true,json:async()=>({ms:4})}));
   t.mock.method(globalThis,'setTimeout',()=>{});
   await $('warm').click();
-  assert.equal(request.mock.calls[0].arguments[0],'/api/warmup?speech=drama3');
+  assert.equal(request.mock.calls[0].arguments[0],'/api/warmup?speech=tts');
   assert.equal($('warm').hidden,true);
   socket.close();
 });
@@ -267,11 +267,11 @@ test('no capture API or disabled microphone keeps voice controls unavailable',as
   assert.equal($('sourceName').title,'stub');
 });
 test('a configured server-side wake detector does not prevent connecting',async()=>{
-  await boot({default_speech:'drama3',providers:{
-    text:{codex:'Codex'},speech:{drama3:'Drama 3'},asr:{jarvis:'Jarvis'},wake:{'jarvis-v2':'Jarvis v2'}
+  await boot({default_speech:'tts',providers:{
+    text:{codex:'Codex'},speech:{tts:'Sample voice'},asr:{jarvis:'Jarvis'},wake:{'jarvis-v2':'Jarvis v2'}
   }});
   assert.equal(socket.sent[0].asr,'jarvis');
-  assert.equal(socket.sent[0].speech,'drama3');
+  assert.equal(socket.sent[0].speech,'tts');
   assert.equal(socket.sent[0].wake,undefined);
 });
 test('ASR migration and explicit choice require confirmation',async()=>{
@@ -312,7 +312,7 @@ test('a bare wake plays PCM and the next voice command can interrupt playback',a
       return {connect(){},disconnect(){},start(){played.push(this)},stop(){this.stopped=true}};
     }
   };
-  await boot({default_speech:'drama3'});await listen();
+  await boot({default_speech:'tts'});await listen();
   result({awaiting_command:true});
   socket.incoming({type:'turn',text:'Джарвис.'});
   socket.incoming({type:'delta',text:'Слушаю, сэр.',ms:1});
@@ -409,7 +409,7 @@ test('entering the board mutes capture and stops current and late playback',asyn
     createBuffer(){return {duration:1,getChannelData:()=>new Float32Array(2)}}
     createBufferSource(){return {connect(){},disconnect(){},start(){played.push(this)},stop(){this.stopped=true}}}
   };
-  await boot({default_speech:'drama3'});
+  await boot({default_speech:'tts'});
   await listen();
   const audio=()=>{
     socket.incoming({type:'audio',rate:24000,ms:100});
@@ -426,4 +426,17 @@ test('entering the board mutes capture and stops current and late playback',asyn
   assert.equal(played.length,1);
   assert.equal($('workspaceView').hidden,false);
   assert.equal($('display').hidden,true);
+});
+
+test('a failed speech connection falls back to text without replacing the saved preference',async t=>{
+  preferences.set('holostark.speech','tts');
+  t.after(()=>preferences.clear());
+  await boot({default_speech:'tts'});
+  socket.incoming({type:'ready',speech:'off',message:'Speech unavailable'});
+  assert.equal($('speech').value,'off');
+  assert.equal($('speech').dataset.selected,'off');
+  assert.equal($('notice').textContent,'Speech unavailable');
+  assert.equal(preferences.get('holostark.speech'),'tts');
+  assert.equal($('warm').hidden,true);
+  socket.close();
 });

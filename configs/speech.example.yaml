@@ -1,0 +1,16 @@
+# Copy voice.tts into your console YAML and choose a running service.
+# Replace the URL, model, voice and PCM rate with values from that service.
+voice:
+  tts:
+    provider: openai_compatible
+    label: Speech
+    base_url: http://127.0.0.1:9001/v1
+    model: your-speech-model
+    voice: your-voice
+    sample_rate: 24000
+    stream_format: audio  # Use sse for base64 speech.audio.delta streams.
+    # api_key: "${TTS_API_KEY}"
+
+# Speech output works with typed messages alone.
+microphone:
+  enabled: false

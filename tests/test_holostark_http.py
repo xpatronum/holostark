@@ -1,180 +1,92 @@
-"""Offline transport tests. The mocked response is delivered in network chunks."""
-import asyncio
-import json
+"""Exercise external speech through the same YAML and console paths as a real launch."""
+import re
+import sys
+import types
 
+from fastapi.testclient import TestClient
 import httpx
 import pytest
+import yaml
 
-from src.holostark.errors import ProviderError
-from src.tts.streaming import Drama3Provider
+from src.holostark.app import create_app
+from src.holostark.config import load_config
+from src.holostark.registry import build_registry
 
-
-class Chunks(httpx.AsyncByteStream):
-    def __init__(self, chunks):
-        self.chunks = chunks
-        self.read = 0
-        self.closed = False
-
-    async def __aiter__(self):
-        for chunk in self.chunks:
-            self.read += 1
-            yield chunk
-
-    async def aclose(self):
-        self.closed = True
+URL = "http://127.0.0.1:8097"
+SETTINGS = dict(provider="openai_compatible", base_url="https://tts.example.invalid/api/v1/",
+                voice="speaker-id", model="selected", sample_rate=24000, label="My voice")
 
 
-@pytest.fixture
-def serve(monkeypatch):
+def config(tmp_path, **options):
+    path = tmp_path / "voice.yaml"
+    path.write_text(yaml.safe_dump({"voice": {"tts": SETTINGS | options}}))
+    return load_config(path)
+
+
+@pytest.mark.parametrize("provider", ["openai_compatible", "elevenlabs"])
+def test_only_the_selected_provider_receives_a_request(tmp_path, monkeypatch, voice_packages, provider):
+    voice_packages()
+    monkeypatch.setenv("SYNTH_TOKEN", "private-key")
+    cfg = config(tmp_path, provider=provider, api_key="${SYNTH_TOKEN}")
     client = httpx.AsyncClient
-    for key in ("BASE_URL", "MODEL", "VOICE", "API_KEY"):
-        monkeypatch.delenv(f"HOLOSTARK_DRAMA3_{key}", raising=False)
-    monkeypatch.delenv("DRAMA3_REFERENCES", raising=False)
-    monkeypatch.delenv("DRAMA3_NATIVE_PORT", raising=False)
+    requests = []
 
-    def start(*chunks, status=200, mime="text/event-stream"):
-        stream = Chunks(chunks)
-        requests = []
+    def serve(request):
+        requests.append(request)
+        return httpx.Response(200, headers={"Content-Type": "audio/pcm"}, content=bytes(256))
 
-        def handler(request):
-            requests.append(request)
-            return httpx.Response(status, headers={"Content-Type": mime}, stream=stream)
-
-        monkeypatch.setattr(httpx, "AsyncClient",
-                            lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
-        return requests, stream
-
-    return start
-
-
-DONE = b"data: [DONE]\n\n"
-AUDIO = b'data: {"type":"speech.audio.delta","audio":"AQI="}\n\n'
-
-
-@pytest.mark.parametrize("status,ready", [("ok", True), ("starting", False)])
-def test_local_speech_default_checks_health(serve, monkeypatch, status, ready):
-    monkeypatch.setenv("DRAMA3_NATIVE_PORT", "19001")
-
-    def health(url, *, timeout, trust_env):
-        assert url == "http://127.0.0.1:19001/health"
-        assert timeout <= 1 and not trust_env
-        return httpx.Response(200, json={"status": status})
-
-    monkeypatch.setattr(httpx, "get", health)
-    assert Drama3Provider().available_by_default() is ready
-
-
-def test_speech_default_handles_offline_local_and_skips_remote_probe(serve, monkeypatch):
-    def offline(*args, **kwargs):
-        raise httpx.ConnectError("offline")
-
-    monkeypatch.setattr(httpx, "get", offline)
-    assert not Drama3Provider().available_by_default()
-    monkeypatch.setenv("HOLOSTARK_DRAMA3_BASE_URL", "https://remote.invalid/v1")
-    monkeypatch.setattr(httpx, "get", lambda *a, **kw: pytest.fail("unexpected remote request"))
-    assert Drama3Provider().available_by_default()
-
-
-def test_drama_audio_chunks_and_voice(serve):
-    requests, stream = serve(AUDIO, AUDIO, b'data: {"type":"speech.audio.done"}\n\n', DONE)
-    provider = Drama3Provider()
-    assert provider.sample_rate == 44100
-    assert collect(provider.stream("Привет")) == [b"\x01\x02"] * 2
-    assert stream.closed
-    assert str(requests[0].url) == "http://127.0.0.1:18095/v1/audio/speech"
-    data = json.loads(requests[0].content)
-    assert (data["voice"], data["response_format"], data["stream_format"]) == ("0011", "pcm", "sse")
-
-
-def test_drama_cancel(serve):
-    _, stream = serve(AUDIO, AUDIO)
-
-    async def run():
-        output = Drama3Provider().stream("Привет")
-        assert await anext(output) == b"\x01\x02"
-        await output.aclose()
-
-    asyncio.run(run())
-    assert stream.read == 1 and stream.closed
-
-
-def test_only_prepared_local_cues_are_reused_for_the_same_voice(serve, monkeypatch, voice_packages):
-    from src.holostark.registry import build_registry
-
-    voice_packages("lab")
-    registry = build_registry()
-    end = b'data: {"type":"speech.audio.done"}\n\n'
-    requests, _ = serve(AUDIO, AUDIO, end)
-    phrase = "Секунду."
-    asyncio.run(registry.create("speech", "drama3").prepare((phrase, phrase)))
-    assert collect(registry.create("speech", "drama3").stream(phrase)) == [b"\x01\x02" * 2]
-    assert len(requests) == 1
-    for _ in range(2):
-        requests, _ = serve(AUDIO, end)
-        assert collect(registry.create("speech", "drama3").stream("Ответ.")) == [b"\x01\x02"]
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(**dict(kw, transport=httpx.MockTransport(serve))))
+    with TestClient(create_app(console_config=cfg), base_url=URL) as browser:
+        status = browser.get("/api/status")
+        assert status.json()["providers"]["speech"] == {"tts": "My voice"}
+        assert status.json()["default_speech"] == "tts"
+        assert not any(v in status.text for v in ("private-key", "example.invalid", "speaker-id"))
+        assert not requests
+        token = re.search('name="voice-token" content="([^"]+)', browser.get("/").text)[1]
+        assert browser.post("/api/warmup?speech=tts", headers={"X-Voice-Token": token}).is_success
         assert len(requests) == 1
-    monkeypatch.setenv("HOLOSTARK_DRAMA3_VOICE", "another")
-    requests, _ = serve(AUDIO, end)
-    assert collect(registry.create("speech", "drama3").stream(phrase)) == [b"\x01\x02"]
-    assert len(requests) == 1
-    monkeypatch.setenv("HOLOSTARK_DRAMA3_BASE_URL", "https://remote.invalid/v1")
-    asyncio.run(registry.create("speech", "drama3").prepare((phrase,)))
-    assert len(requests) == 1
+        request = requests[0]
+        if provider == "openai_compatible":
+            assert request.url.path == "/api/v1/audio/speech"
+            assert request.headers["authorization"] == "Bearer private-key"
+        else:
+            assert request.url.path == "/api/v1/text-to-speech/speaker-id/stream"
+            assert request.headers["xi-api-key"] == "private-key"
 
 
-def collect(output):
-    async def run():
-        return [chunk async for chunk in output]
-    return asyncio.run(run())
-
-
-@pytest.mark.parametrize("chunk", [
-    AUDIO,
-    b'data: {"type":"speech.audio.delta","audio":"AA=="}\n\n',
-    b'data: {"type":"speech.audio.delta","audio":"bad!"}\n\n',
-    b'data: {"error":"private"}\n\n',
-    b'event: error\ndata: private\n\n',
-    DONE,
+@pytest.mark.parametrize("bad", [
+    {"provider": "unknown"}, {"api_key": "private-key"}, {"api_key": "${ABSENT_TOKEN}"},
+    {"base_url": "https://private-key@host/path"}, {"base_url": "http://host/?key=private-key"},
+    {"provider": "elevenlabs", "voice": "../other"}, {"provider": "elevenlabs", "stream_format": "sse"},
+    {"provider": "elevenlabs", "sample_rate": 96000}, {"sample_rate": True}, {"sample_rate": 0},
+    {"label": " "}, {"model": ""}, {"voice": ""}, {"stream_format": "mp3"},
 ])
-def test_bad_streams(serve, chunk):
-    _, stream = serve(chunk)
-    with pytest.raises(ProviderError) as error:
-        collect(Drama3Provider().stream("test"))
-    assert "private" not in str(error.value)
-    assert stream.closed
+def test_bad_options_fail_at_load_without_disclosing_secrets(tmp_path, monkeypatch, bad):
+    monkeypatch.delenv("ABSENT_TOKEN", raising=False)
+    with pytest.raises(ValueError) as error:
+        config(tmp_path, **bad)
+    assert "voice.tts" in str(error.value)
+    assert "private-key" not in str(error.value)
 
 
-def test_no_credentials_or_server_body_in_errors(serve, monkeypatch):
-    monkeypatch.setenv("HOLOSTARK_DRAMA3_BASE_URL", "https://private/path")
-    monkeypatch.setenv("HOLOSTARK_DRAMA3_API_KEY", "private")
-    serve(b"private", status=401)
-    with pytest.raises(ProviderError, match="401") as error:
-        collect(Drama3Provider().stream("test"))
-    assert "private" not in str(error.value)
+def test_plugin_registration_is_lazy_even_with_native_capture(monkeypatch, voice_packages):
+    voice_packages()
+    created = []
+
+    def register(registry):
+        registry.add("speech", "test", "Plugin", lambda: created.append(True))
+
+    monkeypatch.setitem(sys.modules, "test_tts", types.SimpleNamespace(register=register))
+    monkeypatch.setenv("HOLOSTARK_PLUGINS", "test_tts")
+    with TestClient(create_app(), base_url=URL) as client:
+        assert client.get("/api/status").json()["default_speech"] == "test"
+    assert not created
 
 
-def test_reference_and_native_port_match_lab(serve, monkeypatch):
-    monkeypatch.setenv("DRAMA3_REFERENCES", "0007,0012")
-    monkeypatch.setenv("DRAMA3_NATIVE_PORT", "18101")
-    requests, _ = serve(AUDIO, b'data: {"type":"speech.audio.done"}\n\n')
-    assert collect(Drama3Provider().stream("Привет")) == [bytes((1, 2))]
-    assert requests[0].url.port == 18101
-    assert json.loads(requests[0].content)["voice"] == "0007"
-
-
-@pytest.mark.parametrize("local", [True, False])
-def test_drama_connection_hint_is_specific_to_local_endpoint(monkeypatch, local):
-    if local:
-        monkeypatch.delenv("HOLOSTARK_DRAMA3_BASE_URL", raising=False)
-    else:
-        monkeypatch.setenv("HOLOSTARK_DRAMA3_BASE_URL", "https://private.invalid/v1")
-    client = httpx.AsyncClient
-
-    def refused(request):
-        raise httpx.ConnectError("private", request=request)
-
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(refused), **kw))
-    with pytest.raises(ProviderError) as exc:
-        collect(Drama3Provider().stream("test"))
-    assert ("holostark doctor" in str(exc.value)) is local
-    assert "private" not in str(exc.value)
+def test_endpoint_is_optional_and_independent_from_text_settings(tmp_path, voice_packages):
+    voice_packages()
+    cfg = config(tmp_path, stream_format="sse", sample_rate=44100)
+    speech = build_registry(cfg).create("speech")
+    assert speech.sample_rate == 44100
+    assert cfg.llm is None
+    assert not build_registry().describe()["speech"]
