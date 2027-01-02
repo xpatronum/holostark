@@ -3,20 +3,21 @@
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import aclosing, asynccontextmanager, nullcontext, suppress
 from functools import partial
 import logging
 import os
 from pathlib import Path
 import secrets
+from threading import Event
 import time
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, RedirectResponse, Response
 
-from holostark.stt import ISpeakerProfile
+from holostark.stt import ISpeakerProfile, speaker_profile
 from holostark.tts import ISpeechProvider
-from src.asr.capture import endpoints, packets, windows_command
+from src.asr.capture import endpoints, packets, profile_packets, windows_command
 from src.holostark import features
 from src.holostark.commands import PHRASES
 from src.holostark.errors import Conflict, ProviderError
@@ -34,7 +35,7 @@ from src.holostark.workspace import ActivityHistory, WorkspaceBacklog, Workspace
 from src.holostark.registry import build_registry
 from src.holostark.launcher.platform import PROJECT, ROOT
 from src.holostark.mask import IDisplay, IEventSink, IRegistry
-from src.holostark.transport import install_dialogue
+from src.holostark.transport import install_dialogue, open_listener
 
 UI = PROJECT / "src/asr/live_ui"
 CONSOLE = PROJECT / "src/holostark/ui"
@@ -57,29 +58,43 @@ def _listener(*args, **kwargs):
     return Listener(*args, **kwargs)
 
 
-def _profile(config: ConsoleConfig, path: Path | None, factory) -> ISpeakerProfile | None:
-    if not config.microphone.active:
-        return None
-    target = path or OUTPUT / "profile.json"
-    if factory is not None:
-        return factory(target)
+def _configure_microphone(state, config: ConsoleConfig, path: Path | None, factory) -> None:
+    """Enable input only when the requested chain can be used without skipping any gate."""
+    voice = config.voice
+    wake_id = voice.wakeword if isinstance(voice.wakeword, str) else "http" if voice.wakeword else None
+    state.activation = "wake" if wake_id else "name" if voice.wake_name else "manual"
+    state.follow_up_seconds = voice.follow_up_seconds if state.activation != "manual" else 0
+    state.wake_name = voice.wake_name
+    state.minimum_db = config.microphone.minimum_db
+    state.wake_factory = None
+    state.profile = None
+    state.microphone = False
+    providers = state.providers
+    catalog = providers.describe()
+    if not config.microphone.active or not catalog.get("asr"):
+        return
     if features.missing("mic"):
-        return None
-    from src.asr.voice_profile import MODEL, VoiceProfile
-
-    if path is None and not MODEL.is_file():
-        return None
-    try:
-        # Native modules may be installed but fail to load on this host.
-        import onnxruntime  # noqa: F401
-        import torch
-        import torchaudio  # noqa: F401
-
-        torch.set_num_threads(2)
-    except (ImportError, OSError):
-        log.warning("Microphone dependencies unavailable. Starting in text mode.")
-        return None
-    return VoiceProfile(target, policy=config.voice)
+        log.warning("Microphone disabled. Install holostark[stt] to use voice input.")
+        return
+    if wake_id:
+        if wake_id not in catalog.get("wake", {}):
+            log.warning("Microphone disabled. The selected wake detector is unavailable.")
+            return
+        state.wake_factory = partial(providers.create, "wake", wake_id)
+    if factory is not None or voice.speaker:
+        target = path or OUTPUT / "profile.json"
+        try:
+            if factory is not None:
+                profile = factory(target)
+            else:
+                encoder = providers.create("speaker", voice.speaker)
+                profile = speaker_profile(target, encoder=encoder, policy=voice)
+            profile.status()
+            state.profile = profile
+        except Exception as exc:
+            log.warning("Microphone disabled. Speaker profile unavailable (%s).", type(exc).__name__)
+            return
+    state.microphone = True
 
 
 async def _prepare_cues(registry: IRegistry, settings: SpeechSettings) -> None:
@@ -167,18 +182,15 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         app.state.backlog = backlog
         if board and display_factory is HoloStar:
             app.state.display_factory = BacklogScreen if backlog else WorkspaceScreen
-        app.state.providers = providers or build_registry(config, board=board, workers=app.state.controls.workers)
-        # Only server configuration can choose the detector. Create it on the mic worker.
-        app.state.wake_factory = (partial(app.state.providers.create, "wake")
-                                  if app.state.providers.describe().get("wake") else None)
+        app.state.providers = providers or build_registry(config, board=board, workers=app.state.controls.workers,
+                                                          select_asr=config.microphone.active)
         app.state.history_turns = config.history_turns
         app.state.speech_settings = config.speech
-        app.state.voice = config.voice
-        app.state.profile = _profile(config, profile_path, profile_factory)
-        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice") if app.state.profile else nullcontext()
+        _configure_microphone(app.state, config, profile_path, profile_factory)
+        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice") if app.state.microphone else nullcontext()
         with worker as executor:
             app.state.executor = executor
-            command = windows_command() if native and app.state.profile else None
+            command = windows_command() if native and app.state.microphone else None
             app.state.devices = await asyncio.to_thread(endpoints, command) if command else None
             app.state.command = command if app.state.devices else None
             async with store.lifetime() if store else nullcontext():
@@ -270,11 +282,15 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
     def status():
         registry: IRegistry = app.state.providers
         catalog = registry.describe()
-        return dict(profile=app.state.profile.status() if app.state.profile else None,
+        if not app.state.microphone:
+            catalog = {**catalog, "asr": {}, "wake": {}, "speaker": {}}
+        return dict(microphone=app.state.microphone, activation=app.state.activation,
+                    wake_name=app.state.wake_name,
+                    profile=app.state.profile.status() if app.state.profile else None,
                     devices=app.state.devices,
                     phrases=PHRASES, limits=LIMITS, busy=busy.locked(),
                     providers=catalog, default_speech=registry.default_speech(),
-                    follow_up_seconds=app.state.voice.follow_up_seconds,
+                    follow_up_seconds=app.state.follow_up_seconds,
                     default_asr=next(iter(catalog.get("asr", {})), None),
                     board=app.state.board is not None,
                     native_workspace=app.state.workspace is not None,
@@ -349,9 +365,9 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         async with busy:
             try:
                 if isinstance(data, dict) and data.get("reset") is True:
-                    return app.state.profile.reset()
+                    return await asyncio.to_thread(app.state.profile.reset)
                 if isinstance(data, dict) and "threshold" in data:
-                    return app.state.profile.set_threshold(data["threshold"])
+                    return await asyncio.to_thread(app.state.profile.set_threshold, data["threshold"])
                 raise ValueError("Неверная настройка.")
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, 400)
@@ -380,42 +396,43 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
                 raise ValueError("Микрофон занят другой вкладкой.")
             async with busy:
                 profile = app.state.profile
-                if not profile:
+                if not app.state.microphone or profile is None:
                     raise ValueError("Микрофон не настроен.")
-                info = profile.status()
+                info = await run(profile.status)
                 if mode != "enroll" and not info["ready"]:
                     raise ValueError("Сначала запишите три образца.")
                 if mode == "enroll" and info["count"] >= info["limit"]:
                     raise ValueError("Профиль заполнен.")
-                listener = partial(_listener, wake_factory=app.state.wake_factory)
-                engine = await run(listener, profile, mode, bool(command))
-                iterator = packets(ws.receive, command)
-                started = time.monotonic()
-                try:
+                asr = cfg.get("asr")
+                stopped = Event()
+                async with (
+                    open_listener(app.state, _listener, mode, bool(command), asr, stopped) as engine,
+                    aclosing(profile_packets(ws.receive, command, engine, stopped)) as blocks,
+                ):
+                    started = time.monotonic()
                     await ws.send_json(dict(type="ready"))
                     async with asyncio.timeout(LIMITS[mode] + 6):
-                        async for block in iterator:
+                        async for block in blocks:
                             if time.monotonic() - started > LIMITS[mode]:
                                 break
                             events = await run(engine.feed, block)
+                            if stopped.is_set():
+                                break
                             for event in events:
                                 await ws.send_json(event)
                             if engine.done:
                                 break
-                finally:
-                    await iterator.aclose()
-                    await run(engine.close)
             await ws.send_json(dict(type="end"))
         except (WebSocketDisconnect, OSError) as exc:
             if isinstance(exc, WebSocketDisconnect):
                 return
             with suppress(Exception):
                 await ws.send_json(dict(type="error", message="Ошибка устройства. Выберите другой микрофон."))
-        except (TimeoutError, ValueError) as exc:
+        except (TimeoutError, ValueError, ProviderError) as exc:
             with suppress(Exception):
                 await ws.send_json(dict(type="error", message=str(exc) or "Время записи закончилось."))
-        except Exception:
-            log.exception("Live session failed")
+        except Exception as exc:
+            log.warning("Live session failed (%s)", type(exc).__name__)
             with suppress(Exception):
                 await ws.send_json(dict(type="error", message="Ошибка обработки звука. Повторите запись."))
         finally:

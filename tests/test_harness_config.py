@@ -20,6 +20,7 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "configs"
 @pytest.mark.parametrize("name, harness, model", [
     ("codex", CodexHarness, None),
     ("speech", CodexHarness, None),
+    ("voice", CodexHarness, None),
     ("hermes", HermesHarness, None),
     ("local-llm", DirectHarness, OpenAICompatibleProvider),
     ("openai", DirectHarness, OpenAICompatibleProvider),
@@ -127,7 +128,7 @@ def test_cli_resolves_config_before_chdir(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.os, "environ", os.environ.copy())
     monkeypatch.setattr(cli.os, "execv", Mock())
     path = tmp_path / "my server.yaml"
-    path.write_text("harness: {type: codex}\nmicrophone: {enabled: false}")
+    path.write_text("harness: {type: codex}")
     host = platform.Host("linux", "x86_64")
     cli._run(cli._parser().parse_args(["run", "--config", path.name]), host)
     assert Path.cwd() == cli.ROOT

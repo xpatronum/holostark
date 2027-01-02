@@ -3,12 +3,12 @@ import abc
 from collections.abc import Callable
 from typing import ClassVar, Protocol
 
-from holostark.stt import IRecognitionProvider, IWakeDetector
+from holostark.stt import IRecognitionProvider, ISpeakerEncoder, IWakeDetector
 from holostark.tts import ISpeechProvider
 from src.harness.mask import IAgentHarness, ScreenCard, ScreenReport
 from src.llm.mask import ILLMProvider
 
-Provider = IRecognitionProvider | IWakeDetector | ILLMProvider | IAgentHarness | ISpeechProvider
+Provider = IRecognitionProvider | ISpeakerEncoder | IWakeDetector | ILLMProvider | IAgentHarness | ISpeechProvider
 
 
 class IRegistry(abc.ABC):

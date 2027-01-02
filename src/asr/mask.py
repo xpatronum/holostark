@@ -3,6 +3,7 @@
 from holostark.stt import (
     Detection,
     IRecognitionProvider,
+    ISpeakerEncoder,
     ISpeakerProfile,
     IWakeDetector,
     ProfileStatus,
@@ -10,4 +11,7 @@ from holostark.stt import (
     Verification,
 )
 
-__all__ = ["Detection", "IRecognitionProvider", "ISpeakerProfile", "IWakeDetector", "ProfileStatus", "Samples", "Verification"]
+__all__ = [
+    "Detection", "IRecognitionProvider", "ISpeakerEncoder", "ISpeakerProfile",
+    "IWakeDetector", "ProfileStatus", "Samples", "Verification",
+]

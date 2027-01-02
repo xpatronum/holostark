@@ -1,5 +1,5 @@
 import {bind, label, locale, onLanguageChange, serverMessage, t} from "./i18n.js";
-import {capture, configureSources} from "./capture.js";
+import {activationGuide, capture, configureSources, ProviderSelection} from "./capture.js";
 const $ = id => document.getElementById(id);
 const token = document.querySelector("meta[name=voice-token]").content;
 const score = n => n == null ? "—" : n.toFixed(3).replace(".", t(",", "."));
@@ -43,7 +43,7 @@ function threshold(value) {
 }
 function sourceLabel() {
   const source = $("source").value;
-  if (source === "windows") bind($("device"), () => info.devices.mic.name + t(" · звук ПК · SpeexDSP"," · PC audio · SpeexDSP"));
+  if (source === "windows") bind($("device"), () => info.devices.mic.name + t(" · звук ПК · эхоподавление"," · PC audio · echo cancellation"));
   else if (source === "browser") label($("device"), "Микрофон браузера по умолчанию · встроенное эхоподавление",
     "Default browser microphone · built-in echo cancellation");
   else label($("device"), "Нет доступного источника звука","No audio source available");
@@ -51,10 +51,11 @@ function sourceLabel() {
 function draw() {
   const p = profile, recording = Boolean(session);
   const enroll = addSample || !p.ready;
-  const canStart = !recording && Boolean($("source").value);
+  const canStart = !recording && Boolean($("source").value && $("asr").value);
   $("start").disabled = !canStart;
   $("stop").disabled = !recording;
   $("source").disabled = recording;
+  $("asr").disabled = recording;
   $("reset").disabled = recording || p.count === 0;
   $("sample").disabled = recording || !info.reply;
   $("reply").disabled = !info.reply || recording;
@@ -83,8 +84,8 @@ function draw() {
     "Профиль готов. Можно добавить ещё одну фразу с другого расстояния или с другой интонацией.",
     "Your profile is ready. Try adding a phrase from a different distance or in a different tone.");
   else label($("guide"),
-    "Запишите три фразы в тишине, по одной за раз. Говорите с обычного расстояния до микрофона.",
-    "Record three phrases in a quiet room, one at a time. Stay at your usual distance from the microphone.");
+    "Запишите фразы в тишине, по одной за раз. Говорите с обычного расстояния до микрофона.",
+    "Record phrases in a quiet room, one at a time. Stay at your usual distance from the microphone.");
   bind($("start"), () => enroll ? t("Записать фразу ","Record phrase ") + (p.count + 1) :
     t("Включить микрофон","Turn on microphone"));
   const prompt = $("prompt");
@@ -94,10 +95,11 @@ function draw() {
     prompt.removeAttribute("lang");
   } else {
     bind($("label"), () => enroll ? t("Прочитайте вслух после старта","Read aloud in Russian when recording starts") :
-      t("Скажите, например","Try saying this in Russian"));
+      t("Проверка голоса","Voice test"));
     // The recognizer checks the exact enrollment phrase supplied by the server.
-    prompt.lang = "ru";
-    bind(prompt, () => enroll ? info.phrases[p.count] : "Джарвис, ты меня слышишь? Проверь связь.");
+    if (enroll) prompt.lang = "ru";
+    else prompt.removeAttribute("lang");
+    bind(prompt, () => enroll ? info.phrases[p.count] : activationGuide(info));
   }
   $("partial").hidden = true;
   sourceLabel();
@@ -167,11 +169,11 @@ function result(s, event) {
   if ($("list").children.length > 12) $("list").lastChild.remove();
   $("partial").hidden = true;
   if (s.mode === "noise") return;
-  if (event.wake) {
+  if (event.matched && (event.wake || (event.manual && event.text?.trim()))) {
     s.answer = $("reply").checked;
-    message("Голос совпал. Джарвис услышал обращение.", "Voice matched. Jarvis heard the wake word.", "ok");
-  } else if (event.matched) message("Голос совпал. Начните фразу со слова «Джарвис», чтобы услышать ответ.",
-    "Voice matched. Start with “Jarvis” to hear a reply.", "ok");
+    message("Голос совпал. Команда распознана.", "Voice matched. Command recognized.", "ok");
+  } else if (event.matched) message("Голос совпал. Повторите команду по подсказке.",
+    "Voice matched. Follow the prompt to repeat your command.", "ok");
   else message(event.reason, null, "warn");
 }
 function noiseStats({results,falseHits,max}) {
@@ -249,7 +251,8 @@ function meter(s,e) {
 async function start(mode) {
   if (session) return;
   playing?.stop();
-  const source = $("source").value;
+  const source = $("source").value, asr = $("asr").value;
+  if (!source || !asr) return;
   const s = session = {mode,results:0,falseHits:0};
   draw();
   similarity(null);
@@ -262,7 +265,7 @@ async function start(mode) {
     if (source === "browser") await browserCapture(s);
     if (session !== s) return;
     const ws = s.ws = new WebSocket("ws://" + location.host + "/listen");
-    ws.onopen = () => ws.send(JSON.stringify({token,mode,source}));
+    ws.onopen = () => ws.send(JSON.stringify({token,mode,source,asr}));
     ws.onmessage = m => {
       if (s !== session) return;
       const e = JSON.parse(m.data);
@@ -278,8 +281,8 @@ async function start(mode) {
           profile = e.profile;
           addSample = false;
           s.results++;
-          if (profile.ready) message("Профиль сохранён. Теперь проверьте обращение к Джарвису.",
-            "Profile saved. Try addressing Jarvis now.","ok");
+          if (profile.ready) message("Профиль сохранён. Теперь попробуйте голосовую команду.",
+            "Profile saved. Try a voice command now.","ok");
           else message("Образец принят. Запишите следующую фразу.","Sample accepted. Record the next phrase.","ok");
           break;
         case "error": end(s,e.message); break;
@@ -326,16 +329,28 @@ request("/api/status").then(r=>{
   info=r;
   $("linkDot").classList.add("on");
   label($("linkState"),"На связи","Connected");
+  const providers = Object.entries(r.providers?.asr || {});
+  $("profileNav").hidden=!r.profile || r.microphone===false || !providers.length;
+  if ($("profileNav").hidden) {
+    document.querySelectorAll("main :is(button,select,input)").forEach(el => el.disabled = true);
+    label($("status"),"Профиль недоступен","Profile unavailable");
+    if (!r.microphone || !providers.length) {
+      label($("label"),"Микрофон недоступен","Microphone unavailable");
+      label($("guide"),"Для настройки профиля нужен голосовой ввод.","Voice input is required to set up a profile.");
+      return message("Проверьте настройки микрофона и распознавания речи.",
+        "Check the microphone and speech recognition settings.","warn");
+    }
+    label($("label"),"Проверка голоса отключена","Voice verification off");
+    label($("guide"),"Для настройки профиля подключите сервис проверки голоса.",
+      "Connect a speaker verification service to set up a profile.");
+    return message("В диалоге можно использовать микрофон без профиля.",
+      "You can use the microphone in chat without a profile.");
+  }
+  for (const [id,name] of providers) $("asr").add(new Option(name === id ? name : `${name} (${id})`,id));
+  ProviderSelection.recognition($("asr")).restore(r.default_asr);
+  $("asrSetting").hidden = false;
   configureSources($("source"), r);
   if (!r.reply) $("reply").checked=false;
-  if (!r.profile) {
-    document.querySelectorAll("main :is(button,select,input)").forEach(el => el.disabled = true);
-    label($("status"),"Микрофон отключён","Microphone off");
-    label($("label"),"Микрофон недоступен","Microphone unavailable");
-    label($("guide"),"Настройка голоса доступна после подключения микрофона.","Connect a microphone to set up your voice.");
-    return message("Для настройки профиля установите модели и зависимости микрофона.",
-      "Install the microphone models and dependencies to set up your profile.","warn");
-  }
   profile=r.profile;
   draw();
   if (!$("source").value) return message("Этот браузер не поддерживает доступ к микрофону. Откройте профиль в другом браузере.",

@@ -5,28 +5,18 @@ from collections.abc import Callable
 from contextlib import ExitStack
 import ctypes as ct
 from difflib import SequenceMatcher
-import re
+from threading import Event
 
 import numpy as np
 
 from src.holostark.commands import PHRASES, is_call, words
 from src.holostark.launcher.capture import speex_library
-from src.holostark.launcher.platform import ROOT
 
-from .live_gigaam import GigaAM
 from .mask import IRecognitionProvider, ISpeakerProfile, IWakeDetector
 from .wakeword import WakePrefix
 
-MODELS = ROOT / ".models/speaker-probe"
 RATE = 16000
 FRAME = 512
-
-
-# Only an acoustic hit can disambiguate a mistranscribed name such as "Java".
-# Preserve the rest of the command, including punctuation used by stop handling.
-_ACOUSTIC_ADDRESS = re.compile(
-    r"^\W*(?:(?:эй|привет|слушай|окей|алло|hey)\W+)?"
-    r"(?:дж[ае]р?[ -]?в[ие][сзш]?|дж[ае](?:р|рал|л)[аиеы][сз]|жарвис|jarvis|javis|java|д?жава)\b", re.IGNORECASE)
 
 
 def prompt_matches(prompt, text):
@@ -72,38 +62,37 @@ class Echo:
 
 
 class VoiceActivity:
-    def __init__(self):
-        import onnxruntime as rt
-        options = rt.SessionOptions()
-        options.intra_op_num_threads = options.inter_op_num_threads = 1
-        self.model = rt.InferenceSession(str(MODELS / "silero_vad_v6.onnx"), options,
-                                         providers=["CPUExecutionProvider"])
-        self.h = np.zeros((1, 1, 128), np.float32)
-        self.c = np.zeros_like(self.h)
-        self.context = np.zeros(64, np.float32)
+    """Local RMS gate. Remove DC and let Listener debounce onset and silence."""
 
-    def __call__(self, x):
-        window = np.concatenate((self.context, x))
-        self.context = x[-64:]
-        prob, self.h, self.c = self.model.run(None, {"input": window[None], "h": self.h, "c": self.c})
-        return float(prob[0])
+    def __init__(self, minimum_db: float):
+        self.minimum = 10 ** (minimum_db / 20)
+
+    def __call__(self, frame):
+        return bool(np.std(frame) >= self.minimum)
 
 
 class Listener:
     """One bounded recording session. No transcript or microphone audio is written."""
 
-    def __init__(self, profile: ISpeakerProfile, mode: str, native: bool,
-                 recognizer: Callable[[], IRecognitionProvider] = GigaAM, *,
-                 wake_factory: Callable[[], IWakeDetector] | None = None):
+    def __init__(self, profile: ISpeakerProfile | None, mode: str, native: bool,
+                 recognizer: Callable[[], IRecognitionProvider], *,
+                 wake_factory: Callable[[], IWakeDetector] | None = None,
+                 wake_name: str | None = None, minimum_db: float = -44, stopped: Event | None = None):
+        if mode != "dialogue" and profile is None:
+            raise ValueError("Микрофон не настроен.")
+        self.stopped = stopped or Event()
         self.profile = profile
         self.mode = mode
-        self.vad = VoiceActivity()
+        self.vad = VoiceActivity(minimum_db)
         self.wake = None
+        self.wake_name = wake_name
+        self.manual = not wake_name and wake_factory is None
         with ExitStack() as stack:
-            self.asr = recognizer()
-            stack.callback(self.asr.close)
-            if (wake_factory and mode in ("dialogue", "listen")
-                    and not getattr(type(self.asr), "handles_wake_word", False)):
+            self.asr = None
+            if mode != "noise":
+                self.asr = recognizer()
+                stack.callback(self.asr.close)
+            if wake_factory and mode in ("dialogue", "listen"):
                 self.wake = WakePrefix(wake_factory())
                 stack.callback(self.wake.close)
             self.echo = Echo() if native else None
@@ -112,6 +101,7 @@ class Listener:
             self._resources = stack.pop_all()
         self.left = np.empty(0, np.float32)
         self.done = False
+        self.processing = False
         self._reset()
 
     def _reset(self):
@@ -136,12 +126,10 @@ class Listener:
         self.left = data[end:].copy()
         events = []
         for x in data[:end].reshape(-1, FRAME):
-            if self.done:
+            if self.done or self.stopped.is_set():
                 break
-            probability = self.vad(x)
-            active = probability >= (0.36 if self.frames else 0.57)
-            # Silero can detect very quiet dialogue left after AEC and join it to
-            # a real command. Use hysteresis only when a render signal is present.
+            active = self.vad(x)
+            # Raise the floor for residual dialogue when a render signal is present.
             if self.echo and ref > -65:
                 floor = min(0.009, max(0.003, 10 ** ((ref - 17) / 20)))
                 active = active and np.mean(x*x) >= (floor if self.frames else 1.3 * floor)**2
@@ -151,8 +139,6 @@ class Listener:
                 if self.loud < 3:
                     continue
                 self.frames = list(self.history)
-                if self.wake:
-                    self.wake.start(np.concatenate(self.frames))
                 self.voiced = self.loud
                 if self.mode == "enroll":
                     self.asr.start()
@@ -162,8 +148,6 @@ class Listener:
                 if self.mode == "enroll":
                     self.pending.append(x)
                 self.quiet = 0 if active else self.quiet + 1
-                if self.wake:
-                    self.wake.push(x)
                 self.voiced += int(active)
             if len(self.pending) >= 6:
                 self.text = self.asr.push(np.concatenate(self.pending))
@@ -172,8 +156,12 @@ class Listener:
                 self.preview = self.profile.preview(np.concatenate(self.frames[-63:]))
             if self.quiet >= (30 if self.mode == "enroll" else 21) or len(self.frames) >= 405:
                 if self.voiced >= (7 if self.mode == "dialogue" else 10):
-                    result = self.finish(follow_up=follow_up)
-                    if self.mode != "dialogue" or result["matched"]:
+                    self.processing = True
+                    try:
+                        result = self.finish(follow_up=follow_up)
+                    finally:
+                        self.processing = False
+                    if self.mode != "dialogue" or result["matched"] is not False:
                         events.append(result)
                 else:
                     self._reset()
@@ -184,7 +172,11 @@ class Listener:
         return events
 
     def _recognize(self, audio, *, follow_up):
-        if follow_up:
+        if self.stopped.is_set():
+            return ""
+        if self.profile is None:
+            self.asr.start()
+        elif follow_up:
             self.asr.start_follow_up()
         elif self.mode == "dialogue":
             self.asr.start_verified()
@@ -192,8 +184,10 @@ class Listener:
             self.asr.start()
         step = 6 * FRAME
         for offset in range(0, len(audio), step):
+            if self.stopped.is_set():
+                return ""
             self.asr.push(audio[offset:offset + step])
-        return self.asr.finish()
+        return "" if self.stopped.is_set() else self.asr.finish()
 
     def finish(self, *, follow_up: bool = False):
         if not self.frames:
@@ -207,30 +201,42 @@ class Listener:
             self.done = True
             if pending:
                 self.asr.push(np.concatenate(pending))
+            if self.stopped.is_set():
+                raise ValueError("Время записи закончилось.")
             text = self.asr.finish()
+            if self.stopped.is_set():
+                raise ValueError("Время записи закончилось.")
             number = self.profile.status()["count"]
             if number >= len(PHRASES):
                 raise ValueError("Профиль заполнен.")
             if not prompt_matches(PHRASES[number], text):
                 raise ValueError("Не удалось разобрать фразу с экрана. Повторите её целиком в тишине.")
             return dict(type="enrolled", profile=self.profile.enroll(audio))
-        detected = self.wake and self.wake.finish()
-        continuing = self.mode == "dialogue" and follow_up
-        if continuing:
+        continuing = self.mode == "dialogue" and not self.manual and follow_up
+        if self.profile is None:
+            result = dict(matched=None, score=None)
+        elif continuing:
             result = self.profile.verify_follow_up(audio)
-        elif detected:
+        elif self.wake:
             result = self.profile.verify_wake(audio)
         else:
             result = self.profile.verify(audio)
-        accepted = result["matched"] and self.mode in ("listen", "dialogue")
-        text = self._recognize(audio, follow_up=continuing) if accepted else ""
-        wake = accepted and is_call(text)
-        if detected and accepted and not continuing and not wake:
-            text, replacements = _ACOUSTIC_ADDRESS.subn("Джарвис", text, count=1)
-            wake = bool(replacements)
-        if result.get("name_only"):
-            text = "Джарвис" if wake else ""
-        if wake and self.mode == "listen":
+
+        # Verify the speaker before either remote call. A configured detector
+        # must accept the prefix before a full recording may reach STT.
+        accepted = self.mode != "noise" and (self.profile is None or result["matched"] is True)
+        if accepted and self.wake and not continuing and not self.stopped.is_set():
+            self.wake.start(audio)
+            accepted = not self.stopped.is_set() and self.wake.finish()
+        text = ""
+        if accepted and not self.stopped.is_set():
+            if result.get("name_only"):
+                text = self.wake_name or ""
+            else:
+                text = self._recognize(audio, follow_up=continuing)
+        addressed = bool(self.wake_name and is_call(text, self.wake_name))
+        wake = bool(words(text) and (addressed or self.wake and not continuing and accepted))
+        if (self.manual and self.mode == "dialogue") or (self.mode == "listen" and (wake or self.manual)):
             self.done = True
-        return dict(type="result", text=text, wake=wake, seconds=duration,
-                    follow_up=accepted and continuing and not wake and bool(words(text)), **result)
+        return dict(type="result", text=text, wake=wake, seconds=duration, manual=self.manual,
+                    follow_up=continuing and not wake and bool(words(text)), **result)

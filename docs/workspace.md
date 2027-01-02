@@ -99,7 +99,7 @@ docker compose -f docker-compose.rethinkdb.yaml up -d --wait
 uv run --locked holostark run --board --no-mic --config configs/rethinkdb.example.yaml
 ```
 
-Open [the screen](http://127.0.0.1:8097/#board). This command starts in keyboard mode. For voice input, use `uv run --locked --extra stt holostark run --board --config configs/rethinkdb.example.yaml`. To keep your harness and voice configuration, put the following section in your existing `configs/console.local.yaml` and run `uv run --locked holostark run --board`.
+Open [the screen](http://127.0.0.1:8097/#board). This command starts in keyboard mode. To keep your harness settings, put the following section in `configs/console.local.yaml` and run `uv run --locked holostark run --board`. For microphone input, also configure [`voice.stt`](../configs/voice.example.yaml) in that file and use `uv run --locked --extra stt holostark run --board`.
 
 ```yaml
 board:

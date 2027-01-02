@@ -1,0 +1,38 @@
+# Copy the parts you use into configs/console.local.yaml. Keep just one voice block.
+# Start the services separately, then set the URLs and model IDs they expose.
+# The assistant uses your Codex CLI login unless you configure another harness.
+voice:
+  stt:
+    provider: openai_compatible
+    label: Transcription
+    base_url: http://127.0.0.1:9000/v1
+    model: your-transcription-model
+    # language: ru
+    # api_key: "${STT_API_KEY}"
+
+  # Without activation settings one click records a single phrase.
+  # To check the transcript after STT, set only wake_name.
+  # wake_name: "Окей Луна"
+
+  # To filter the first 1.75 s BEFORE STT, choose a detector.
+  # This is the exact POST URL. See docs/live-voice.md for the request format.
+  # wakeword:
+  #   provider: http
+  #   base_url: http://127.0.0.1:9002/detect
+  #   api_key: "${WAKE_API_KEY}"
+  # follow_up_seconds: 0  # Require activation on every phrase.
+
+  # Optional speaker verification via a trusted Python plugin.
+  # speaker: my-encoder
+
+  # Output works on its own. See configs/speech.example.yaml and docs/speech.md.
+  # tts:
+  #   provider: openai_compatible
+  #   base_url: http://127.0.0.1:9001/v1
+  #   model: your-speech-model
+  #   voice: your-voice
+  #   sample_rate: 24000
+
+microphone:
+  enabled: true
+  minimum_db: -44

@@ -1,15 +1,41 @@
 """Authenticated, same-origin WebSocket. The browser never decides speaker matches."""
 import asyncio
-from contextlib import suppress
+from contextlib import ExitStack, aclosing, asynccontextmanager, suppress
 from functools import partial
 import json
+from threading import Event
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from .commands import is_call, words
+from .display import HoloStar
 from .mask import IRegistry
 from .errors import ProviderError
 from .conversation import Conversation, VoiceAction
+
+
+@asynccontextmanager
+async def open_listener(state, listener, mode, native, asr, stopped: Event):
+    """Serialize construction, audio and cleanup on the dedicated single worker."""
+    loop = asyncio.get_running_loop()
+    resources = ExitStack()
+
+    def create():
+        engine = listener(state.profile, mode, native, partial(state.providers.create, "asr", asr),
+                          wake_factory=state.wake_factory, wake_name=state.wake_name,
+                          minimum_db=state.minimum_db, stopped=stopped)
+        resources.callback(engine.close)
+        return engine
+
+    try:
+        yield await loop.run_in_executor(state.executor, create)
+    finally:
+        # Cancelling the coroutine cannot stop synchronous calls already on the
+        # wire. Block any subsequent upload, even if a detector returns a hit.
+        stopped.set()
+        close = state.executor.submit(resources.close)
+        if not asyncio.current_task().cancelling():
+            await asyncio.wrap_future(close)
 
 
 class Microphone:
@@ -18,21 +44,35 @@ class Microphone:
         self.packets, self.listener, self.conversation = packets, listener, conversation
         self.limit, self.asr = limit, asr
         self.task = None
+        self.engine = None
+        self.stopped = Event()
+        self.ack_pending = False
         self.source = None
         self.queue = asyncio.Queue(maxsize=18)
 
     async def stop(self):
         self.conversation.window.close()
         if self.task:
+            self.stopped.set()
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
+            # A task cancelled before its first instruction never reaches finally.
+            await self._acknowledge_mute()
+
+    async def _acknowledge_mute(self):
+        if self.ack_pending:
+            with suppress(WebSocketDisconnect, OSError, RuntimeError):
+                await self.socket.send_json({"type": "muted"})
+            self.ack_pending = False
 
     def start(self, source):
         if self.listening:
             raise ProviderError("Микрофон уже включён.")
         if source not in ("windows", "browser"):
             raise ProviderError("Неизвестный источник.")
+        self.stopped = Event()
+        self.ack_pending = True
         self.source = source
         self.queue = asyncio.Queue(maxsize=18)
         self.task = asyncio.create_task(self._run())
@@ -44,6 +84,10 @@ class Microphone:
     def feed(self, data):
         if not self.listening or self.source != "browser":
             return
+        # Skip new browser frames while a synchronous provider is processing
+        # the previous phrase. Never queue another command during that call.
+        if getattr(self.engine, "processing", False):
+            return
         if self.queue.full():
             raise ProviderError("Микрофон перегружен. Повторите запись.")
         self.queue.put_nowait({"type": "websocket.receive", "bytes": data})
@@ -51,16 +95,19 @@ class Microphone:
     async def _route(self, event, continuing: bool):
         if event["type"] != "result":
             return await self.socket.send_json(event)
-        if not event.get("matched"):
+        state = self.app.state
+        if event.get("matched") is False or (state.profile is not None and event.get("matched") is not True):
             return
         text = event["text"]
         tokens = words(text)
-        wake = bool(event.get("wake") and is_call(text))
+        addressed = bool(state.wake_name and is_call(text, state.wake_name))
+        manual = state.activation == "manual" and bool(event.get("manual"))
+        wake = bool(event.get("wake") and (state.activation == "wake" or addressed))
         follow_up = bool(continuing and event.get("follow_up") and tokens and not wake)
         event.update(wake=wake, follow_up=follow_up)
-        if not (wake or follow_up):
+        if not tokens or not (wake or follow_up or manual):
             return await self.socket.send_json(event)
-        command = tokens[1:] if wake else tokens
+        command = tokens[len(words(state.wake_name)):] if wake and addressed else tokens
         action = VoiceAction.classify(command, active=continuing or self.conversation.busy)
         window = self.conversation.window
         event["follow_up_seconds"] = 0 if action is VoiceAction.STOP else window.renew()
@@ -83,38 +130,37 @@ class Microphone:
             if self.busy.locked():
                 raise ProviderError("Микрофон занят другой вкладкой.")
             async with self.busy:
-                if not state.profile:
+                if not state.microphone:
                     raise ProviderError("Микрофон не настроен.")
-                if not state.profile.status()["ready"]:
+                if state.profile is not None and not (await run(state.profile.status))["ready"]:
                     raise ProviderError("Сначала запишите три образца в профиле.")
                 command = state.command if self.source == "windows" else None
                 if self.source == "windows" and not command:
                     raise ProviderError("Захват Windows недоступен. Выберите браузер.")
-                listener = partial(self.listener, wake_factory=state.wake_factory)
-                engine = await run(listener, state.profile, "dialogue", bool(command),
-                                   lambda: state.providers.create("asr", self.asr))
-                iterator = self.packets(self.queue.get, command)
-                try:
+                async with (
+                    open_listener(state, self.listener, "dialogue", bool(command), self.asr, self.stopped) as engine,
+                    aclosing(self.packets(self.queue.get, command)) as blocks,
+                ):
+                    self.engine = engine
                     await send({"type": "listening", "seconds": self.limit})
                     async with asyncio.timeout(self.limit):
                         window = self.conversation.window
-                        async for block in iterator:
+                        async for block in blocks:
                             generation, continuing = window.generation, window.active
                             for event in await run(engine.feed, block, continuing):
                                 if generation == window.generation:
                                     await self._route(event, continuing)
-                finally:
-                    await iterator.aclose()
-                    await run(engine.close)
+                            if getattr(engine, "done", False):
+                                break
         except TimeoutError:
             await send({"type": "notice", "message": "Время прослушивания истекло."})
         except Exception as exc:
             await send({"type": "notice", "message": str(exc) if isinstance(exc, ProviderError)
                         else "Проверьте доступ к микрофону и модель распознавания."})
         finally:
+            self.engine = None
             self.conversation.window.close()
-            with suppress(WebSocketDisconnect, OSError, RuntimeError):
-                await send({"type": "muted"})
+            await self._acknowledge_mute()
 
 
 class DialogueSession:
@@ -131,6 +177,8 @@ class DialogueSession:
         elif (kind not in ("asr", "speech") or not isinstance(key, str)
               or key not in self.providers.describe().get(kind, {})):
             raise ProviderError("Неизвестный провайдер.")
+        elif kind == "asr" and not self.mic.app.state.microphone:
+            raise ProviderError("Микрофон не настроен.")
         elif kind == "speech":
             self.chat.set_speech(self.providers.create("speech", key))
         else:
@@ -172,6 +220,8 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             if not isinstance(cfg, dict) or cfg.get("token") != token:
                 return await ws.close(code=1008)
             display = app.state.display_factory(ws) if app.state.display_factory is not None else None
+            if isinstance(display, HoloStar):
+                display.wake_name = app.state.wake_name
             providers: IRegistry = app.state.providers
             speech = cfg.get("speech")
             if speech is None:
@@ -186,7 +236,7 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             harness = providers.create("harness", cfg.get("harness", cfg.get("text")))
             chat = Conversation(ws, harness, voice, events(), app.state.history_turns,
                                 speech_settings=app.state.speech_settings,
-                                follow_up_seconds=app.state.voice.follow_up_seconds)
+                                follow_up_seconds=app.state.follow_up_seconds)
             # The profile lab keeps its own bounded recording timer.
             mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"),
                              None if chat.window.seconds else limit)
@@ -201,7 +251,11 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
                 if message["type"] == "websocket.disconnect":
                     return
                 if message.get("bytes") is not None:
-                    mic.feed(message["bytes"])
+                    try:
+                        mic.feed(message["bytes"])
+                    except ProviderError as exc:
+                        await mic.stop()
+                        await ws.send_json({"type": "notice", "message": str(exc)})
                     continue
                 await session.handle(json.loads(message["text"]))
         except (WebSocketDisconnect, OSError):

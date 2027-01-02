@@ -2,11 +2,14 @@
 
 import abc
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NotRequired, Protocol, TypedDict, runtime_checkable
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+
+    from src.asr.policy import VoicePolicy
 
     Samples = NDArray[np.float32]
 else:
@@ -23,7 +26,7 @@ class Detection:
 
 
 class IWakeDetector(abc.ABC):
-    """Local keyword spotting on mono float32 at 16 kHz. A hit never authenticates a speaker."""
+    """Keyword spotting on mono float32 at 16 kHz. A hit never authenticates a speaker."""
 
     @abc.abstractmethod
     def reset(self) -> None:
@@ -45,6 +48,7 @@ class IWakeDetector(abc.ABC):
 class IRecognitionProvider(abc.ABC):
     """Single synchronous stream. All calls run on the microphone worker."""
 
+    # Retained for existing plugins. The server always enforces its own detector.
     handles_wake_word = False
 
     @abc.abstractmethod
@@ -52,7 +56,7 @@ class IRecognitionProvider(abc.ABC):
         """Reset for a new utterance, discarding any unfinished stream."""
 
     def start_verified(self) -> None:
-        """Begin a verified initial request, still requiring the wake name."""
+        """Begin an initial request after the configured speaker check."""
         self.start()
 
     def start_follow_up(self) -> None:
@@ -91,6 +95,25 @@ class Verification(TypedDict):
     name_only: NotRequired[bool]
 
 
+@runtime_checkable
+class ISpeakerEncoder(Protocol):
+    """A trusted plugin providing speaker embeddings for mono float32 at 16 kHz.
+
+    Keep encoder_id stable for compatible embeddings. Change it whenever
+    model weights or preprocessing produce a different embedding space.
+    """
+
+    @property
+    def encoder_id(self) -> str: ...
+
+    @property
+    def dimensions(self) -> int: ...
+
+    def __call__(self, samples: Samples, /) -> Samples:
+        """Return a finite, L2-normalized vector of shape (dimensions,)."""
+        ...
+
+
 class ISpeakerProfile(abc.ABC):
     """One local speaker. All audio inputs are mono float32 at 16 kHz."""
 
@@ -125,3 +148,12 @@ class ISpeakerProfile(abc.ABC):
     @abc.abstractmethod
     def reset(self) -> ProfileStatus:
         """Delete enrollment and calibration state."""
+
+
+def speaker_profile(
+    path: Path, *, encoder: ISpeakerEncoder, policy: "VoicePolicy | None" = None
+) -> ISpeakerProfile:
+    """Create a local profile using the supplied encoder. Requires NumPy."""
+    from src.asr.voice_profile import VoiceProfile
+
+    return VoiceProfile(path, encoder=encoder, policy=policy)

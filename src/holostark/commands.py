@@ -15,9 +15,13 @@ PHRASES = [
 
 
 def words(text):
-    return re.findall(r"[а-яa-z0-9]+", text.lower().replace("ё", "е"))
+    return re.findall(r"[^\W_]+", text.casefold().replace("ё", "е"))
 
 
-def is_call(text):
+def is_call(text, name=None):
     tokens = words(text)
+    if name is not None:
+        prefix = words(name)
+        return bool(prefix and tokens[:len(prefix)] == prefix)
+    # Also recognize the console persona in typed display shortcuts.
     return bool(tokens and tokens[0] in {"джарвис", "джервис", "джарвес", "jarvis"})

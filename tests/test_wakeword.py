@@ -1,6 +1,5 @@
 """Exercise streaming and server-side activation without a microphone or model downloads."""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,12 +7,8 @@ import numpy as np
 import pytest
 
 from src.asr import live_signal
-from src.asr.audio_cpp import LIBRARY
 from src.asr.mask import Detection, IWakeDetector
-from src.asr.wakeword import AudioCppWakeDetector, WakePrefix
-from src.holostark.launcher import models
-from src.holostark.launcher.models import JarvisModel
-from src.holostark.registry import build_registry
+from src.asr.wakeword import WakePrefix
 
 
 class Detector(IWakeDetector):
@@ -55,115 +50,126 @@ def test_prefix_is_bounded_and_flushes_only_once():
     assert detector.samples == 290
 
 
-def listener(monkeypatch, detector, transcript, **decision):
-    monkeypatch.setattr(live_signal, "VoiceActivity", lambda: lambda x: float(x[0] != 0))
-    profile = SimpleNamespace(verify=Mock(return_value=decision), verify_wake=Mock(return_value=decision))
+def speech(frames=20):
+    signal = np.tile([1800, -1800], 256 * frames).astype("<i2").tobytes()
+    return signal + bytes(21 * 512 * 2)
+
+
+def listener(detector, transcript, *, name=None, profile=None):
     asr = Mock()
     asr.finish.return_value = transcript
-    return live_signal.Listener(profile, "dialogue", False, lambda: asr, wake_factory=lambda: detector)
+    return live_signal.Listener(profile, "dialogue", False, lambda: asr,
+                                wake_factory=(lambda: detector) if detector else None,
+                                wake_name=name)
 
 
-@pytest.mark.parametrize("address", ["Джарвиш", "Джавис", "Джарви", "Java", "Привет, Джарвис"])
-def test_acoustic_hit_precedes_silence_and_preserves_command(monkeypatch, address):
-    detector = Detector()
-    engine = listener(monkeypatch, detector, address + ", стоп!", matched=True)
-    engine.feed(bytes(4 * 512 * 2))
-    engine.feed(np.full(20 * 512, 1800, "<i2").tobytes())
-    assert detector.samples == 7 * 512  # VAD preroll and the three onset frames
-    engine.profile.verify_wake.assert_not_called()
-    engine.asr.start.assert_not_called()
-    event, _ = engine.feed(bytes(21 * 512 * 2))
-    assert event["wake"] and event["text"] == "Джарвис, стоп!"
-    engine.profile.verify_wake.assert_called_once()
+@pytest.mark.parametrize("hit", ["tail", "push", None])
+def test_detector_gates_full_audio_even_if_transcript_would_match(hit):
+    detector = Detector(hit)
+    engine = listener(detector, "Какой сегодня день?", name="Рэй")
+    engine.asr.handles_wake_word = True
+    events = engine.feed(speech(75))
+    event, meter = events
+    assert meter["type"] == "meter" and not engine.done
+    assert detector.samples == 28000
+    assert detector.events == ["reset", "push", "finish"]
+    assert event["matched"] is None and event["score"] is None
+    if hit:
+        assert event["wake"] and event["text"] == "Какой сегодня день?"
+        engine.asr.finish.assert_called_once()
+        engine.asr.start.assert_called_once()
+        engine.asr.start_verified.assert_not_called()
+    else:
+        assert not event["wake"] and not event["text"]
+        engine.asr.finish.assert_not_called()
+        engine.asr.push.assert_not_called()
+        # Even the configured name cannot trigger a fallback on a second miss.
+        engine.asr.finish.return_value = "Рэй, остановись"
+        assert not engine.feed(speech())[0]["wake"]
+        engine.asr.start_verified.assert_not_called()
     engine.close()
     assert detector.closed
     engine.asr.close.assert_called_once()
 
 
-@pytest.mark.parametrize("hit,transcript,expected", [
-    ("tail", "Джарви, ответь", True),
-    ("push", "Расскажи про Джарвиса", False),
-    ("push", "Посмотри журнал", False),
-    (None, "Java, ответь", False),
-    (None, "Джарвис, ответь", True),
-])
-def test_only_leading_names_and_verified_text_fallback(monkeypatch, hit, transcript, expected):
-    engine = listener(monkeypatch, Detector(hit), transcript, matched=True)
-    block = np.repeat([2000, 0], [20 * 512, 21 * 512]).astype("<i2").tobytes()
-    event, _ = engine.feed(block)
-    assert event["wake"] is expected
+def test_denied_voice_never_reaches_detector_or_stt_and_name_only_cannot_run_a_command():
+    detector = Detector()
+    profile = SimpleNamespace(verify_wake=Mock(return_value=dict(matched=False)))
+    engine = listener(detector, "Рэй, покажи доску", name="Рэй", profile=profile)
+    meter, = engine.feed(speech())
+    assert meter["type"] == "meter" and not meter["text"]
+    assert not detector.events
+    engine.asr.start_verified.assert_not_called()
+    profile.verify_wake.return_value = dict(matched=True, name_only=True)
+    event, _ = engine.feed(speech())
+    assert event["wake"] and event["text"] == "Рэй"
+    engine.asr.finish.assert_not_called()
     engine.close()
 
 
-def test_acoustic_hit_cannot_authorize_a_command(monkeypatch):
-    detector = Detector()
-    engine = listener(monkeypatch, detector, "Джарвис, покажи доску", matched=False)
-    block = np.repeat([2000, 0], [20 * 512, 21 * 512]).astype("<i2").tobytes()
-    meter, = engine.feed(block)
-    assert meter["type"] == "meter" and meter["text"] == ""
-    engine.asr.start.assert_not_called()
-    engine.profile.verify_wake.return_value = dict(matched=True, name_only=True)
-    event, _ = engine.feed(block)
-    assert event["wake"] and event["text"] == "Джарвис"
+def test_followup_skips_only_detector_and_rechecks_speaker():
+    detector = Detector(None)
+    profile = SimpleNamespace(verify_follow_up=Mock(side_effect=[dict(matched=False), dict(matched=True)]))
+    engine = listener(detector, "Подожди", profile=profile)
+    meter, = engine.feed(speech(), follow_up=True)
+    assert meter["type"] == "meter"
+    engine.asr.start_follow_up.assert_not_called()
+    event, _ = engine.feed(speech(), follow_up=True)
+    assert event["follow_up"] and not event["wake"] and event["matched"]
+    assert not detector.events
+    engine.asr.start_follow_up.assert_called_once()
+    assert profile.verify_follow_up.call_count == 2
+    engine.close()
+
+
+@pytest.mark.parametrize("name,transcript,expected", [
+    ("Окей, Луна", "ОКЕЙ ЛУНА, погода", True),
+    ("Окей, Луна", "Покажи Луну", False),
+    ("Окей, Луна", "Окей, Лунатик", False),
+    ("Café", "CAFÉ, hello", True),
+    ("Луна", "Джарвис, привет", False),
+])
+def test_configured_name_requires_leading_words(name, transcript, expected):
+    engine = listener(None, transcript, name=name)
+    event, _ = engine.feed(speech())
+    assert event["wake"] is expected
+    assert not event["manual"] and not engine.done
+    engine.close()
+
+
+def test_manual_accepts_one_utterance_only():
+    engine = listener(None, "Заметка")
+    event, = engine.feed(speech() * 2, follow_up=True)
+    assert engine.done and event["manual"] and not event["follow_up"] and not event["wake"]
+    assert event["matched"] is None
+    assert engine.feed(speech()) == []
+    engine.asr.finish.assert_called_once()
     engine.close()
 
 
 @pytest.mark.parametrize("mode", ["enroll", "noise"])
-def test_enrollment_and_background_checks_skip_detector(monkeypatch, mode):
-    monkeypatch.setattr(live_signal, "VoiceActivity", Mock())
+def test_enrollment_and_background_checks_skip_detector(mode):
     factory = Mock(side_effect=AssertionError)
-    engine = live_signal.Listener(Mock(), mode, False, Mock(), wake_factory=factory)
+    asr = Mock()
+    engine = live_signal.Listener(Mock(), mode, False, asr, wake_factory=factory)
     engine.close()
     factory.assert_not_called()
+    if mode == "noise":
+        asr.assert_not_called()
 
 
-@pytest.mark.skipif(not (JarvisModel().path.is_file() and LIBRARY.is_file()),
-                    reason="Needs an installed Jarvis v2 GGUF and audio.cpp")
-def test_native_silence_and_session_reuse():
-    detector = AudioCppWakeDetector(JarvisModel().verified())
-    try:
-        for _ in range(2):
-            detector.reset()
-            for _ in range(80):
-                assert detector.push(np.zeros(512, np.float32)) == []
-            assert detector.finish() == []
-        with pytest.raises(RuntimeError):
-            detector.finish()
-    finally:
-        detector.close()
-    detector.close()
-    with pytest.raises(RuntimeError):
-        detector.reset()
+def test_local_gate_rejects_dc_and_silence_and_honors_configured_floor():
+    frame = np.tile([.01, -.01], 256).astype(np.float32)
+    assert live_signal.VoiceActivity(-44)(frame)
+    assert not live_signal.VoiceActivity(-37)(frame)
+    for value in (0, .5):
+        assert not live_signal.VoiceActivity(-80)(np.full(512, value, dtype=np.float32))
 
 
-def test_registry_prefers_an_explicit_wake_plugin_and_loads_weights_lazily(tmp_path, monkeypatch, voice_packages):
-    voice_packages("mic")
-    monkeypatch.setattr(models, "ROOT", tmp_path)
-    monkeypatch.delenv("HOLOSTARK_PLUGINS", raising=False)
-    assert build_registry().describe()["wake"] == {}
-    model = JarvisModel()
-    model.path.parent.mkdir(parents=True)
-    model.path.write_bytes(b"broken")
-    registry = build_registry()
-    assert list(registry.describe()["wake"]) == ["jarvis-v2"]
-    with pytest.raises(RuntimeError, match="SHA-256"):
-        registry.create("wake")
-    plugin = SimpleNamespace(register=lambda r: r.add("wake", "mine", "My detector", Detector))
-    monkeypatch.setitem(sys.modules, "sample_detector", plugin)
-    monkeypatch.setenv("HOLOSTARK_PLUGINS", "sample_detector")
-    registry = build_registry()
-    assert list(registry.describe()["wake"]) == ["mine"]
-    assert isinstance(registry.create("wake"), Detector)
-
-
-def test_recognizer_with_its_own_detector_skips_duplicate_model(monkeypatch):
-    class IntegratedRecognizer:
-        handles_wake_word = True
-        close = Mock()
-
-    monkeypatch.setattr(live_signal, "VoiceActivity", Mock())
-    factory = Mock(side_effect=AssertionError)
-    engine = live_signal.Listener(Mock(), "dialogue", False, IntegratedRecognizer, wake_factory=factory)
-    engine.close()
-    factory.assert_not_called()
-    IntegratedRecognizer.close.assert_called_once()
+def test_detector_setup_failure_releases_recognizer_without_fallback():
+    asr = Mock()
+    with pytest.raises(RuntimeError, match="unavailable"):
+        live_signal.Listener(None, "dialogue", False, lambda: asr,
+                             wake_factory=Mock(side_effect=RuntimeError("unavailable")))
+    asr.close.assert_called_once()
+    asr.start_verified.assert_not_called()

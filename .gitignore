@@ -26,6 +26,8 @@ build/
 dist/
 # Local voices, weights, profiles, inference results and logs
 .models/
+/lib/libspeexdsp.so*
+/lib/libspeexdsp.dll
 data/
 outputs/
 logs/

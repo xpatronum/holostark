@@ -49,9 +49,9 @@ Object.assign(globalThis,{
   fetch:async()=>({ok:true,json:async()=>fixtures})
 });
 async function boot(overrides={}){
-  fixtures={default_speech:'off',default_asr:'jarvis',profile:{ready:true,count:3},
+  fixtures={default_speech:'off',default_asr:'jarvis',activation:'name',wake_name:'Джарвис',profile:{ready:true,count:3},
             devices:{mic:{name:'stub'},loopback:{name:'speakers'}},shortcuts:{'включи экран':'screen'},
-            providers:{text:{codex:'Codex'},speech:{tts:'Sample voice'},asr:{gigaam:'GigaAM',jarvis:'Jarvis'}},...overrides};
+            providers:{text:{codex:'Codex'},speech:{tts:'Sample voice'},asr:{secondary:'Secondary',jarvis:'Jarvis'}},...overrides};
   elements=new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,new Element(id)]));
   await import(pathToFileURL(ui+'console.js').href+'?holo='+(++current));
   assert.equal($('linkState').textContent,'На связи');
@@ -167,7 +167,7 @@ test('agent-only installs keep both composers usable without audio or stale prov
   const open=t.mock.fn();
   navigator.mediaDevices={getUserMedia:open};
   preferences.set('holostark.speech','tts');
-  preferences.set('holostark.asr.v2','gigaam');
+  preferences.set('holostark.asr.v2','secondary');
   t.after(()=>{delete navigator.mediaDevices;preferences.clear()});
   const request=t.mock.method(globalThis,'fetch');
   const text={codex:'Codex'};
@@ -197,11 +197,11 @@ test('agent-only installs keep both composers usable without audio or stale prov
 });
 
 test('recognition-only installs support enrollment and microphone input without playback',async t=>{
-  const providers={text:{codex:'Codex'},asr:{gigaam:'GigaAM'},speech:{}};
+  const providers={text:{codex:'Codex'},asr:{secondary:'Secondary'},speech:{}};
   const assign=t.mock.fn();
   location.assign=assign;
   t.after(()=>delete location.assign);
-  await boot({providers,profile:{ready:false,count:0}});
+  await boot({providers,microphone:true,profile:{ready:false,count:0}});
   for(const id of ['listen','meters','screenMic','profile','profileNav','sourceSetting','asrSetting'])
     assert.equal($(id).hidden,false,id);
   await $('listen').click();
@@ -209,7 +209,7 @@ test('recognition-only installs support enrollment and microphone input without 
   await boot({providers});
   assert.equal($('speechSetting').hidden,true);
   assert.equal($('warm').hidden,true);
-  assert.deepEqual(socket.sent[0],{token:'dummy',harness:'codex',asr:'gigaam',speech:'off'});
+  assert.deepEqual(socket.sent[0],{token:'dummy',harness:'codex',asr:'secondary',speech:'off'});
   await listen();
   result();
   socket.incoming({type:'turn',text:'Question'});
@@ -266,21 +266,94 @@ test('no capture API or disabled microphone keeps voice controls unavailable',as
   assert.equal($('source').hidden,true);
   assert.equal($('sourceName').title,'stub');
 });
+test('a disabled microphone overrides an ASR catalog and a ready profile',async()=>{
+  await boot({microphone:false});
+  for(const id of ['screenMic','listen','meters','profile','profileNav','sourceSetting','asrSetting'])
+    assert.equal($(id).hidden,true,id);
+  assert.equal($('listen').disabled,true);
+  assert.equal('asr' in socket.sent[0],false);
+  assert.equal($('source').options.length,0);
+  assert.doesNotMatch($('privacy').textContent,/микрофона/);
+});
+test('manual input works without enrollment and releases browser tracks on muted',async t=>{
+  const track={stop:t.mock.fn()};
+  const open=t.mock.fn(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]}));
+  const close=t.mock.fn(async()=>{});
+  navigator.mediaDevices={getUserMedia:open};
+  globalThis.AudioContext=class {
+    sampleRate=16000;
+    async resume(){}
+    createScriptProcessor(){return {connect(){}}}
+    createMediaStreamSource(){return {connect(){}}}
+    close=close;
+  };
+  t.after(()=>{delete navigator.mediaDevices;delete globalThis.AudioContext});
+  await boot({microphone:true,profile:null,activation:'manual',wake_name:null,devices:null});
+  assert.equal(open.mock.callCount(),0);
+  assert.equal(socket.sent[0].asr,'jarvis');
+  for(const id of ['listen','meters','screenMic','sourceSetting','asrSetting'])
+    assert.equal($(id).hidden,false,id);
+  for(const id of ['profile','profileNav','similarity'])assert.equal($(id).hidden,true,id);
+  assert.match($('privacy').textContent,/голосовым сервисам/);
+  assert.match($('guide').textContent,/одну фразу/);
+  await $('listen').click();
+  assert.equal(open.mock.callCount(),1);
+  assert.deepEqual(socket.sent.at(-1),{type:'mic',source:'browser'});
+  socket.incoming({type:'listening',seconds:null});
+  assert.doesNotMatch($('privacy').textContent,/до ручного отключения/);
+  socket.incoming({type:'follow_up',seconds:120});
+  assert.equal($('mic-mode').textContent,'Слушаю одну фразу');
+  socket.incoming({type:'notice',message:'test'});
+  socket.incoming({type:'result',matched:false,manual:true,text:'test'});
+  assert.equal($('notice').hidden,false);
+  socket.incoming({type:'result',matched:null,manual:true,text:'test'});
+  assert.equal($('notice').hidden,true);
+  socket.incoming({type:'muted'});
+  assert.equal($('mic-status').hidden,true);
+  assert.equal(track.stop.mock.callCount(),1);
+  assert.equal(close.mock.callCount(),1);
+  socket.close();
+  assert.equal(track.stop.mock.callCount(),1);
+});
+test('wake labels are literal, localized, and optional on servers without a profile',async()=>{
+  const {setLanguage}=await import('../src/holostark/ui/i18n.js');
+  const word='<b>Альфа</b>';
+  await boot({microphone:true,profile:null,activation:'wake',wake_name:word});
+  assert.equal($('guide').textContent,`Начните фразу со слова «${word}»`);
+  await $('listen').click();
+  socket.incoming({type:'listening'});
+  assert.equal($('mic-mode').textContent,`Жду «${word}»`);
+  try {
+    setLanguage('en',false);
+    assert.equal($('mic-mode').textContent,`Waiting for “${word}”`);
+    assert.match($('privacy').textContent,/Configured voice services/);
+  } finally {setLanguage('ru',false)}
+  socket.incoming({type:'result',wake:false,text:'skip'});
+  assert.doesNotMatch($('notice').textContent,/Голос узнал/);
+  socket.incoming({type:'result',wake:true,text:word,follow_up_seconds:180});
+  active();
+  socket.close();
+  await boot({activation:undefined,wake_name:undefined});
+  assert.equal($('guide').textContent,'Начните фразу со слова активации');
+  await $('listen').click();
+  socket.incoming({type:'listening'});
+  assert.equal($('mic-mode').textContent,'Жду слово активации');
+});
 test('a configured server-side wake detector does not prevent connecting',async()=>{
   await boot({default_speech:'tts',providers:{
-    text:{codex:'Codex'},speech:{tts:'Sample voice'},asr:{jarvis:'Jarvis'},wake:{'jarvis-v2':'Jarvis v2'}
+    text:{codex:'Codex'},speech:{tts:'Sample voice'},asr:{jarvis:'Jarvis'},wake:{'http':'HTTP'}
   }});
   assert.equal(socket.sent[0].asr,'jarvis');
   assert.equal(socket.sent[0].speech,'tts');
   assert.equal(socket.sent[0].wake,undefined);
 });
 test('ASR migration and explicit choice require confirmation',async()=>{
-  preferences.set('holostark.asr','gigaam');await boot();assert.equal(socket.sent[0].asr,'jarvis');
-  $('asr').value='gigaam';$('asr').onchange();socket.incoming({type:'provider',message:'rejected'});
+  preferences.set('holostark.asr','secondary');await boot();assert.equal(socket.sent[0].asr,'jarvis');
+  $('asr').value='secondary';$('asr').onchange();socket.incoming({type:'provider',message:'rejected'});
   assert.equal($('asr').value,'jarvis');
-  $('asr').value='gigaam';$('asr').onchange();socket.incoming({type:'provider',kind:'asr',key:'gigaam'});
-  await boot();assert.equal(socket.sent[0].asr,'gigaam');
-  preferences.clear();await boot({default_asr:'missing'});assert.equal(socket.sent[0].asr,'gigaam');
+  $('asr').value='secondary';$('asr').onchange();socket.incoming({type:'provider',kind:'asr',key:'secondary'});
+  await boot();assert.equal(socket.sent[0].asr,'secondary');
+  preferences.clear();await boot({default_asr:'missing'});assert.equal(socket.sent[0].asr,'secondary');
 });
 test('bare wake opens dialogue, unverified or rejected phrases cannot activate, long session and server timeout',async()=>{
   await boot();await listen();waiting();
@@ -348,17 +421,64 @@ test('follow-up without name interrupts without sending anything, server done re
   result({wake:false,follow_up:true,text:'стоп',follow_up_seconds:0});waiting();
   socket.incoming({type:'cancelled'});waiting();
 });
+test('a configured multiword shortcut preserves a streaming reply and typed persona commands',async t=>{
+  const pushState=t.mock.fn();
+  globalThis.history={pushState};
+  t.after(()=>delete globalThis.history);
+  for(const name of ['Окей Луна','你好 Lúna']){
+    await boot({wake_name:name,shortcuts:{'покажи экран':'screen'}});
+    await $('listen').click();
+    socket.incoming({type:'listening'});
+    socket.incoming({type:'turn',text:'Question'});
+    socket.incoming({type:'delta',text:'Partial ',ms:30});
+    result({text:name.toUpperCase()+', пожалуйста, покажи экран'});
+    socket.incoming({type:'navigate',view:'screen'});
+    socket.incoming({type:'delta',text:'reply',ms:60});
+    assert.equal($('messages').children.at(-1).children[1].textContent,'Partial reply');
+    const sent=socket.sent.length;
+    $('question').value='Jarvis, покажи экран';
+    await $('compose').onsubmit({preventDefault(){}});
+    assert.equal(socket.sent.length,sent);
+    socket.close();
+  }
+  assert.equal(pushState.mock.callCount(),4);
+});
+test('stop holds both microphone buttons until muted or socket disconnect',async()=>{
+  await boot({activation:'manual',wake_name:null,profile:null,microphone:true});
+  await $('listen').click();
+  socket.incoming({type:'listening'});
+  await $('listen').click();
+  assert.equal($('listen').disabled,true);
+  assert.equal($('screenMic').disabled,true);
+  await $('listen').click();
+  assert.deepEqual(socket.sent.slice(1),[{type:'mic',source:'windows'},{type:'mute'}]);
+  socket.incoming({type:'muted'});
+  assert.equal($('listen').disabled,false);
+  await $('listen').click();
+  socket.incoming({type:'listening'});
+  assert.equal($('mic-status').hidden,false);
+  await $('listen').click();
+  const old=socket;
+  old.close();
+  await $('listen').click();
+  assert.notEqual(socket,old);
+  socket.incoming({type:'listening'});
+  old.incoming({type:'muted'});
+  assert.equal($('mic-status').hidden,false);
+  socket.close();
+});
 test('cancel/reset/mute/disconnect clear session, late done ignored',async()=>{
   await boot();await listen();result();active();socket.incoming({type:'turn',text:'x'});
   $('interrupt').click();waiting();socket.incoming({type:'done',follow_up_seconds:180});waiting();
   result();active();$('clear').click();waiting();
   result();active();await $('listen').click();assert.equal($('mic-status').hidden,true);
   assert.doesNotMatch($('privacy').textContent,/до ручного отключения/);
+  socket.incoming({type:'muted'});
   await listen();waiting();result();active();socket.close();assert.equal($('mic-status').hidden,true);
   await listen();waiting();
 });
-test('legacy finite mic limit and ASR defaults survive disabled storage',async()=>{
-  localStorage.getItem=localStorage.setItem=()=>{throw Error('disabled')};
+test('legacy finite mic limit and ASR defaults survive disabled storage',async t=>{
+  for(const key of ['getItem','setItem'])t.mock.method(localStorage,key,()=>{throw Error('disabled')});
   await boot();assert.equal(socket.sent[0].asr,'jarvis');await listen(120);
   assert.equal($('mic-timer').textContent,'02:00');time(61);assert.equal($('mic-timer').textContent,'00:59');
   socket.incoming({type:'muted'});assert.equal($('mic-status').hidden,true)
@@ -439,4 +559,34 @@ test('a failed speech connection falls back to text without replacing the saved 
   assert.equal(preferences.get('holostark.speech'),'tts');
   assert.equal($('warm').hidden,true);
   socket.close();
+});
+
+test('voice profile shows the selected recognizer and sends that ID for enrollment and testing',async t=>{
+  const dir=new URL('../src/asr/live_ui/',import.meta.url);
+  const page=readFileSync(new URL('index.html',dir),'utf8').replace('APP_HEADER',readFileSync(ui+'header.html','utf8'));
+  // The server mounts the profile and console modules together under /assets.
+  const source=readFileSync(new URL('live.js',dir),'utf8').replaceAll('from "./','from "'+pathToFileURL(ui).href);
+  globalThis.ResizeObserver=class {observe(){}};
+  globalThis.getComputedStyle=()=>({getPropertyValue(){}});
+  t.after(()=>{delete globalThis.ResizeObserver;delete globalThis.getComputedStyle;preferences.clear()});
+  for(const [saved,expected,mode] of [['alt','alt','enroll'],['missing','main','listen']]){
+    preferences.set('holostark.asr.v2',saved);
+    fixtures={microphone:true,profile:{ready:mode==='listen',required:1,count:0,limit:4,threshold:.8},
+      devices:{mic:{name:'mock'},loopback:{}},phrases:['test'],limits:{listen:30,enroll:30},
+      providers:{asr:{alt:'Alternate',main:'Primary'}},default_asr:'main'};
+    elements=new Map([...page.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,new Element(id)]));
+    $('wave').getContext=()=>({fillRect(){}});
+    await import('data:text/javascript,'+encodeURIComponent(source)+'#'+mode);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal($('asrSetting').hidden,false);
+    assert.equal($('asr').value,expected);
+    assert.equal($('asr').disabled,false);
+    if(mode==='listen')$('asr').value='alt';
+    await $('start').click();
+    assert.equal($('asr').disabled,true);
+    assert.deepEqual(socket.sent,[{token:'dummy',mode,source:'windows',asr:'alt'}]);
+    socket.readyState=3;
+    socket.incoming({type:'end'});
+    assert.equal($('asr').disabled,false);
+  }
 });

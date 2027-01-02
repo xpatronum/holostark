@@ -5,25 +5,23 @@ from importlib import import_module
 import os
 import re
 
-from holostark.stt import IRecognitionProvider, IWakeDetector
+from holostark.stt import IRecognitionProvider, ISpeakerEncoder, IWakeDetector
 from holostark.tts import ISpeechProvider
 from src.harness.direct import DirectHarness
 from src.harness.mask import IAgentHarness
 from src.llm.mask import ILLMProvider
-from . import features
 from .board import HoloStarReader, IBoardReader
 from .config import (BoardSettings, Codex, ConsoleConfig, DisabledCues, Endpoint, Hermes,
-                     ModelSettings, OpenAICompatible, ParallelCues, SpeechSettings, load_config)
+                     ModelSettings, OpenAICompatible, ParallelCues, SpeechSettings, WakeEndpoint, load_config)
 from .cues import DisabledVoiceCues, IVoiceCueProvider, ParallelVoiceCues, SameTurnVoiceCues
 from .errors import ProviderError
-from .launcher.models import JarvisModel
 from .mask import IRegistry, Provider
 
 
 class Registry(IRegistry):
     # Keep one assistant selector for existing clients and text plugins.
     interfaces = {"text": (ILLMProvider, IAgentHarness), "speech": ISpeechProvider,
-                  "asr": IRecognitionProvider, "wake": IWakeDetector}
+                  "asr": IRecognitionProvider, "wake": IWakeDetector, "speaker": ISpeakerEncoder}
 
     def __init__(self):
         self._catalog: dict[str, dict[str, tuple[str, Callable[[], Provider]]]] = {
@@ -64,6 +62,8 @@ class Registry(IRegistry):
             # Factory failures can include credentials or internal endpoints.
             if kind == "speech":
                 raise ProviderError("Не удалось подключить озвучку.") from None
+            if kind in ("asr", "wake", "speaker"):
+                raise ProviderError("Не удалось подключить голосовой ввод.") from None
             raise
         if not isinstance(provider, self.interfaces[kind]):
             raise ProviderError("Плагин не поддерживает выбранный режим.")
@@ -118,7 +118,8 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
         registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(_model(config.llm)))
 
 
-def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None, workers=None) -> Registry:
+def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None,
+                   workers=None, select_asr: bool = True) -> Registry:
     """Composition root. Factories run only when the user selects a provider."""
     config = config or load_config()
     registry = Registry()
@@ -129,23 +130,18 @@ def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader |
     if board is None and isinstance(config.board, BoardSettings):
         board = HoloStarReader(config.board.port, socket=config.board.socket)
     _register_harness(registry, config, board, workers)
-    microphone = config.microphone.active and not features.missing("mic")
-    if microphone:
-        from src.asr.live_gigaam import GigaAM
+    if stt := config.voice.stt:
+        from src.asr.http import TranscriptionClient
 
-        registry.add("asr", "gigaam", "GigaAM v4", GigaAM)
+        registry.add("asr", "stt", stt.label, partial(TranscriptionClient, **_options(stt)))
+    if isinstance(config.voice.wakeword, WakeEndpoint):
+        from src.asr.http import WakeClient
+
+        registry.add("wake", "http", "HTTP", partial(WakeClient, **_options(config.voice.wakeword)))
     for name in os.getenv("HOLOSTARK_PLUGINS", "").split(","):
         if name.strip():
             import_module(name.strip()).register(registry)
     preferred = os.getenv("HOLOSTARK_DEFAULT_ASR")
-    if preferred and config.microphone.active and registry.describe()["asr"]:
+    if select_asr and preferred and registry.describe()["asr"]:
         registry.prefer("asr", preferred)
-    # An explicitly configured plugin takes precedence over the installed model.
-    model = JarvisModel()
-    wake = config.microphone.wake_word
-    if microphone and wake and model.path.is_file() and not registry.describe()["wake"]:
-        from src.asr.wakeword import AudioCppWakeDetector
-
-        registry.add("wake", "jarvis-v2", "Jarvis v2",
-                     lambda: AudioCppWakeDetector(model.verified(), threshold=wake.threshold))
     return registry

@@ -43,7 +43,7 @@ APP_HEADER
             <span id="mic-timer" role="timer" hidden></span>
           </p>
         </div>
-        <button id="listen" class="primary" hidden disabled><svg><use href="#mic"/></svg><span data-en="Turn on microphone">Включить микрофон</span></button>
+        <button id="listen" aria-describedby="privacy" class="primary" hidden disabled><svg><use href="#mic"/></svg><span data-en="Turn on microphone">Включить микрофон</span></button>
       </div>
       <div id="meters" class="meters mono" hidden>
         <span id="level">ВХОД &nbsp; — дБ</span>
@@ -134,7 +134,7 @@ APP_HEADER
   <div id="screenBar">
     <div id="screenActions">
       <span id="screenInfo" role="status"></span>
-      <button id="screenMic" hidden disabled><svg><use href="#mic"/></svg><span data-en="Microphone">Микрофон</span></button>
+      <button id="screenMic" aria-describedby="privacy" hidden disabled><svg><use href="#mic"/></svg><span data-en="Microphone">Микрофон</span></button>
       <button id="screenStop" hidden data-en="Stop"><svg><use href="#stop"/></svg>Стоп</button>
     </div>
   </div>
