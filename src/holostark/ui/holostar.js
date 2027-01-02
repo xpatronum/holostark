@@ -619,6 +619,9 @@ export class ProjectBoard {
     } : null);
     fields.append(el("strong",item.title));
     if (item.body || item.note) fields.append(el("p",item.body || item.note));
+    if (!item.callsign && item.result?.trim()) {
+      fields.append(el("strong",() => t("Ответ агента","Agent response")),el("p",item.result));
+    }
     if (edit) {
       state = this.field(() => t("Статус","Status"),"select");
       options(state,[...states],item.state);

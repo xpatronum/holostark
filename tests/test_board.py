@@ -81,6 +81,20 @@ def test_read_filters_reject_arbitrary_operations(args):
 
 
 @pytest.mark.anyio
+async def test_task_results_only_reach_the_interactive_screen():
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=WORKSPACE))
+    for interactive in (False, True):
+        board = HoloStarReader(8787, transport=transport, interactive=interactive)
+        snapshot = await board.snapshot()
+        assert "private-result" not in snapshot.model_dump_json()
+        screen = await board.screen()
+        assert ("private-result" in screen.model_dump_json()) is interactive
+        if interactive:
+            assert screen.tasks[0].result == "private-result"
+            assert not screen.tasks[1].result
+
+
+@pytest.mark.anyio
 async def test_board_reads_are_coalesced_and_expired_snapshots_are_not_reused():
     calls = []
 

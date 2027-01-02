@@ -14,13 +14,13 @@ class Node {
   focus() {}
 }
 
-function fixture(t,item=pending) {
+function fixture(t,item=pending,native=true) {
   const ui={};
   const calls=[];
   globalThis.document={createElement:tag=>new Node(tag)};
   t.after(()=>delete globalThis.document);
   const board=Object.create(ProjectBoard.prototype);
-  board.native=true;
+  board.native=native;
   board.channels=[];
   board.host={hidden:false};
   board.data={tasks:[item],cards:[]};
@@ -34,6 +34,15 @@ function fixture(t,item=pending) {
   const input=fields.find(node=>node.tag==='label')?.nodes.find(child=>child.tag==='textarea');
   return {board,ui,calls,fields,input,submit:()=>ui.editor.onsubmit({preventDefault(){}})};
 }
+
+test('an assigned task shows the agent result as plain text alongside the original request',t=>{
+  const task={run:'catalog',agent:'editor',title:'Review',state:'blocked',ts:3,
+    body:'Check my draft',result:'Missing input\\n<img src=x onerror=alert(1)>'};
+  const {fields}=fixture(t,task,false);
+  assert.deepEqual(fields.filter(node=>node.tag==='p').map(node=>node.textContent),[task.body,task.result]);
+  const empty=fixture(t,{...task,result:''},false);
+  assert.deepEqual(empty.fields.filter(node=>node.tag==='p').map(node=>node.textContent),[task.body]);
+});
 
 test('the native question form submits just the answer and revision once, never a state or chat message',async t=>{
   const {ui,calls,fields,input,submit}=fixture(t);

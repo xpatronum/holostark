@@ -138,6 +138,7 @@ class DetailedEvent(StatusChange):
 
 class DetailedTask(Task):
     body: str = ""
+    result: str | None = None
 
 
 class DetailedFrame(BoardFrame):
