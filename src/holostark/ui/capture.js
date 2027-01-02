@@ -1,15 +1,42 @@
 import {bind, t} from "./i18n.js";
 
+// Store only provider choices confirmed by the server.
+export class ProviderSelection {
+  static recognition(select) {
+    return new ProviderSelection(select,"holostark.asr.v2");
+  }
+  constructor(select,key) {
+    this.select=select;
+    this.key=key;
+  }
+  restore(fallback) {
+    let saved;
+    try {saved=localStorage.getItem(this.key)} catch {}
+    const choices=new Set([...this.select.options].map(option=>option.value));
+    if(choices.has(saved))this.select.value=saved;
+    else if(choices.has(fallback))this.select.value=fallback;
+  }
+  remember(value) {
+    try {localStorage.setItem(this.key,value)} catch {}
+  }
+}
+
+export function activationGuide({activation, wake_name}) {
+  if (activation === "manual") return t("Включите микрофон и скажите одну фразу", "Turn on the microphone and say one phrase");
+  return wake_name ? t(`Начните фразу со слова «${wake_name}»`, `Start by saying “${wake_name}”`) :
+    t("Начните фразу со слова активации", "Start with the wake word");
+}
+
 // WASAPI runs on the server. Browser capture depends on the current page.
-export function configureSources(select, {profile, devices}, name) {
+export function configureSources(select, {profile, microphone = Boolean(profile), devices}, name) {
   const browser = () => t("Браузер", "Browser");
   select.replaceChildren();
-  if (profile && devices?.mic && devices.loopback) {
+  if (microphone && devices?.mic && devices.loopback) {
     const native = new Option("Windows · AEC", "windows");
     native.title = devices.mic.name;
     select.add(native);
   }
-  if (profile && navigator.mediaDevices?.getUserMedia) {
+  if (microphone && navigator.mediaDevices?.getUserMedia) {
     select.add(bind(new Option("", "browser"), browser));
   }
   select.hidden = select.options.length < 2;

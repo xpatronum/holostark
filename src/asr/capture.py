@@ -1,6 +1,6 @@
 """Browser and Windows WASAPI packet capture for the microphone worker."""
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import aclosing, asynccontextmanager, suppress
 import json
 import subprocess
 
@@ -68,3 +68,32 @@ async def packets(receive, command):
                     if task:
                         task.cancel()
                 await asyncio.gather(*(t for t in (stop, read) if t), return_exceptions=True)
+
+
+async def profile_packets(receive, command, engine, stopped):
+    """Keep reading stop/disconnect while a profile check waits for a service."""
+    frames = asyncio.Queue(maxsize=18)
+
+    async def read():
+        try:
+            async with aclosing(packets(receive, command)) as source:
+                async for block in source:
+                    if not getattr(engine, "processing", False):
+                        if frames.full():
+                            raise ValueError("Микрофон перегружен. Повторите запись.")
+                        frames.put_nowait(block)
+        finally:
+            stopped.set()
+            while not frames.empty():
+                frames.get_nowait()
+            frames.put_nowait(None)
+
+    producer = asyncio.create_task(read())
+    try:
+        while (block := await frames.get()) is not None:
+            yield block
+        await producer
+    finally:
+        stopped.set()
+        producer.cancel()
+        await asyncio.gather(producer, return_exceptions=True)

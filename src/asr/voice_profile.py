@@ -1,4 +1,4 @@
-"""One local WeSpeaker profile. Input is mono float32 at 16 kHz after AEC/VAD."""
+"""Local voice profile with a plugin-provided speaker encoder. Input is mono float32 at 16 kHz after AEC/VAD."""
 
 import json
 import math
@@ -9,12 +9,9 @@ from threading import RLock
 
 import numpy as np
 
-from src.holostark.launcher.platform import ROOT
-from .mask import ISpeakerProfile, ProfileStatus, Samples, Verification
+from .mask import ISpeakerEncoder, ISpeakerProfile, ProfileStatus, Samples, Verification
 from .policy import VoicePolicy
-from .speaker import ENCODER_SHA256, SpeakerEncoder
 
-MODEL = ROOT / ".models/Wespeaker--resnet34/model.onnx"
 RATE = 16000
 REQUIRED = 3
 MAX_SAMPLES = 8
@@ -54,36 +51,70 @@ def _threshold(value):
     return float(value)
 
 
+def _unit_vectors(values, dimensions):
+    if values.ndim != 2 or values.shape[1] != dimensions or values.dtype.kind not in "fiu":
+        raise ValueError("Invalid speaker vector format")
+    with np.errstate(over="ignore"):
+        # Copy results in case a plugin reuses its output buffer across windows.
+        vectors = values.astype(np.float32)
+        if not np.isfinite(vectors).all() or not np.allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-4):
+            raise ValueError("Expected finite unit speaker vectors")
+    return vectors
+
+
 class VoiceProfile(ISpeakerProfile):
-    def __init__(self, path: Path, *, policy: VoicePolicy | None = None):
+    def __init__(self, path: Path, *, encoder: ISpeakerEncoder, policy: VoicePolicy | None = None):
+        if not isinstance(encoder, ISpeakerEncoder) or not callable(encoder):
+            raise TypeError("Expected a callable ISpeakerEncoder")
+        self._encoder = encoder
+        self._encoder_id = encoder.encoder_id
+        self._dimensions = encoder.dimensions
+        if not isinstance(self._encoder_id, str) or not self._encoder_id.strip() or not self._encoder_id.isprintable():
+            raise ValueError("Expected a non-empty speaker encoder_id")
+        if type(self._dimensions) is not int or self._dimensions <= 0:
+            raise ValueError("Expected positive integer speaker dimensions")
         self._policy = policy
         self.path = Path(path)
         self._lock = RLock()
-        self._vectors = np.empty((0, 256), dtype=np.float32)
+        self._vectors = np.empty((0, self._dimensions), dtype=np.float32)
         self._manual = None
         if self.path.exists():
             try:
                 state = json.loads(self.path.read_text(encoding="utf-8"))
-                vectors = np.array(state["vectors"], dtype=np.float32)
+                if state["encoder"] != self._encoder_id or len(state["vectors"]) > MAX_SAMPLES:
+                    raise ValueError
+                vectors = np.asarray(state["vectors"])
                 if vectors.shape == (0,):
-                    vectors = vectors.reshape(0, 256)
-                if (state["encoder"] != ENCODER_SHA256 or vectors.ndim != 2 or vectors.shape[1] != 256
-                        or len(vectors) > MAX_SAMPLES
-                        or not np.allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-4)
-                        or (len(vectors) and np.min(vectors @ vectors.T) < 0.1799)):
+                    vectors = vectors.reshape(0, self._dimensions)
+                vectors = _unit_vectors(vectors, self._dimensions)
+                if len(vectors) and np.min(vectors @ vectors.T) < 0.1799:
                     raise ValueError
                 self._vectors = vectors
                 self._manual = _threshold(state["threshold"])
             except (TypeError, KeyError, ValueError, OverflowError) as exc:
                 raise ValueError("Повреждён профиль голоса или изменилась модель.") from exc
-        self._encoder = SpeakerEncoder(MODEL)
+
+    def _check_encoder(self):
+        if self._encoder.encoder_id != self._encoder_id or self._encoder.dimensions != self._dimensions:
+            raise ValueError("Speaker encoder changed")
+
+    def _encode(self, samples):
+        try:
+            self._check_encoder()
+            # Preserve the original signal for subsequent overlapping windows.
+            vector = np.asarray(self._encoder(samples.copy()))
+            self._check_encoder()
+            return _unit_vectors(vector[None, ...], self._dimensions)[0]
+        except Exception:
+            # Plugin errors can contain private endpoint details. Fail closed.
+            raise ValueError("Ошибка кодировщика голоса.") from None
 
     def _save(self, vectors, manual):
         self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fp:
-                json.dump({"encoder": ENCODER_SHA256, "vectors": vectors.tolist(),
+                json.dump({"encoder": self._encoder_id, "vectors": vectors.tolist(),
                            "threshold": manual}, fp, allow_nan=False)
             os.replace(tmp, self.path)
         finally:
@@ -130,7 +161,7 @@ class VoiceProfile(ISpeakerProfile):
         for start in starts:
             window = x[start:start + size]
             if np.std(window) >= 0.003:
-                yield self._encoder(window)
+                yield self._encode(window)
 
     def enroll(self, audio: Samples) -> ProfileStatus:
         with self._lock:
@@ -139,7 +170,7 @@ class VoiceProfile(ISpeakerProfile):
             x = _speech(audio, 2)
             if len(x) > RATE * 10:
                 raise ValueError("Запишите фразу длиной от 2 до 10 секунд.")
-            vector = self._encoder(x)
+            vector = self._encode(x)
             if len(self._vectors):
                 scores = self._vectors @ vector
                 if max(scores) >= 0.995:
@@ -159,9 +190,9 @@ class VoiceProfile(ISpeakerProfile):
                 return None
             try:
                 x = _speech(audio[-2 * RATE:], 0.65)
+                return float(self._center() @ self._encode(x))
             except ValueError:
                 return None
-            return float(self._center() @ self._encoder(x))
 
     def verify(self, audio: Samples) -> Verification:
         return self._verify(audio, follow_up=False)
@@ -193,16 +224,19 @@ class VoiceProfile(ISpeakerProfile):
             elif keyword and len(x) < RATE and not info["manual"]:
                 threshold = min(threshold, 0.40)
             center = self._center()
-            score = float(center @ self._encoder(x))
-            if score < threshold:
-                return result("Сходство с профилем ниже порога.", score)
-            # A long, strongly matched prefix must not mask a different speaker
-            # taking over the command. Short windows have lower scores than full clips.
-            window_floor = (max(0.15, threshold * 0.5, score * 0.35) if adaptive and follow_up
-                            else max(0.15, threshold * 0.55, score * 0.45))
-            for window in self._windows(x):
-                if center @ window < window_floor:
-                    return result("Часть фразы не совпала с профилем. Повторите без помех.", score)
+            try:
+                score = float(center @ self._encode(x))
+                if score < threshold:
+                    return result("Сходство с профилем ниже порога.", score)
+                # A long, strongly matched prefix must not mask a different speaker
+                # taking over the command. Short windows have lower scores than full clips.
+                window_floor = (max(0.15, threshold * 0.5, score * 0.35) if adaptive and follow_up
+                                else max(0.15, threshold * 0.55, score * 0.45))
+                for window in self._windows(x):
+                    if center @ window < window_floor:
+                        return result("Часть фразы не совпала с профилем. Повторите без помех.", score)
+            except ValueError as exc:
+                return result(str(exc))
             match = result("Голос совпал с профилем.", score, True)
             if keyword and not adaptive and score < info["threshold"]:
                 match["name_only"] = True

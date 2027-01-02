@@ -1,38 +1,20 @@
 import {bind, label, locale, onLanguageChange, serverMessage, t} from "./i18n.js";
 import {reactor} from "./reactor.js";
-import {capture, configureSources} from "./capture.js";
+import {activationGuide, capture, configureSources, ProviderSelection} from "./capture.js";
 import {HoloStar} from "./display.js";
 import {renderAnswer} from "./answer.js";
 
 const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=voice-token]").content;
 const pulse=reactor($("reactor"),$("samples"));
-let info, ws, mic, response, warming=false, pending=false, replying=false, rejecting=false, first;
+let info, ws, mic, muting=false, response, warming=false, pending=false, replying=false, rejecting=false, first;
 let switching, stopping=false, capabilities={};
 const settings=["source","asr","text","speech"];
 const send=data=>ws.send(JSON.stringify(data));
 const seconds=ms=>(ms/1000).toFixed(2).replace(".",t(",","."))+t(" с"," s");
 
-// Store only provider choices confirmed by the server.
-class ProviderSelection {
-  constructor(select,key) {
-    this.select=select;
-    this.key=key;
-  }
-  restore(fallback) {
-    let saved;
-    try {saved=localStorage.getItem(this.key)} catch {}
-    const choices=new Set([...this.select.options].map(option=>option.value));
-    if(choices.has(saved))this.select.value=saved;
-    else if(choices.has(fallback))this.select.value=fallback;
-  }
-  remember(value) {
-    try {localStorage.setItem(this.key,value)} catch {}
-  }
-}
 const speechSelection=new ProviderSelection($("speech"),"holostark.speech");
-// The old GigaAM default was not an explicit choice of wake mode.
-const asrSelection=new ProviderSelection($("asr"),"holostark.asr.v2");
+const asrSelection=ProviderSelection.recognition($("asr"));
 
 function configureProviders() {
   // An unenrolled profile can still offer setup. Wake detection stays server-side.
@@ -41,16 +23,17 @@ function configureProviders() {
   $("speechSetting").hidden=!$("speech").options.length;
   $("speech").add(label(new Option("","off"),"Без озвучки","Off"));
   speechSelection.restore(info.default_speech);
-  const hasInput=!!info.profile && !!$("asr").options.length;
-  for(const id of ["listen","screenMic","meters","profileNav","profile","sourceSetting","asrSetting"])
+  const hasInput=(info.microphone??!!info.profile) && !!$("asr").options.length;
+  for(const id of ["listen","screenMic","meters","sourceSetting","asrSetting"])
     $(id).hidden=!hasInput;
+  for(const id of ["profileNav","profile","similarity"])$(id).hidden=!hasInput||!info.profile;
   if(!hasInput)return;
   asrSelection.restore(info.default_asr);
   configureSources($("source"),info,$("sourceName"));
-  bind($("profile"),()=>info.profile.ready?
+  if(info.profile)bind($("profile"),()=>info.profile.ready?
     t("Профиль голоса · Образцов ","Voice profile · Samples ")+info.profile.count+" ↗":
     t("Настроить голос ↗","Set up voice ↗"));
-  if(info.profile.ready && $("source").value)
+  if((!info.profile||info.profile.ready) && $("source").value)
     label($("introPrompt"),"Задайте вопрос голосом или напишите сообщение.","Ask a question out loud or type a message.");
 }
 
@@ -63,19 +46,22 @@ class MicrophoneSession {
   }
   // This clock only displays the window granted by the server.
   followUp(seconds) {
-    if(!this.ready||!Number.isFinite(seconds))return;
+    if(!this.ready||info.activation==="manual"||!Number.isFinite(seconds))return;
     this.dialogueUntil=seconds>0?Date.now()+seconds*1000:0;
   }
   render() {
     const now=Date.now(), active=this.dialogueUntil>now;
     const until=active?this.dialogueUntil:this.listenUntil;
     const mode=$("mic-mode"), timer=$("mic-timer");
-    const label=active?t("Можно без имени","No wake word needed"):t("Жду «Джарвис»","Waiting for “Jarvis”");
+    const label=info.activation==="manual"?t("Слушаю одну фразу","Listening for one phrase"):
+      active?t("Можно без имени","No wake word needed"):
+      info.wake_name?t(`Жду «${info.wake_name}»`,`Waiting for “${info.wake_name}”`):
+      t("Жду слово активации","Waiting for the wake word");
     if(mode.textContent!==label)mode.textContent=label;
     timer.hidden=until===null;
     if(timer.hidden)return;
     const left=Math.max(0,Math.ceil((until-now)/1000));
-    timer.setAttribute("aria-label",active?t("До следующего обращения по имени","Time before the wake word is required"):
+    timer.setAttribute("aria-label",active?t("До следующего запроса слова активации","Time before the wake word is required"):
       t("До выключения микрофона","Time until the microphone turns off"));
     timer.textContent=[Math.floor(left/60),left%60].map(n=>String(n).padStart(2,"0")).join(":");
   }
@@ -168,6 +154,7 @@ function privacy() {
 function update() {
   const playing=player.sources.size>0, busy=replying||playing||pending;
   const hasMic=!!$("source").value;
+  const needsProfile=info?.profile&&!info.profile.ready;
   const connected=ws?.readyState===WebSocket.OPEN;
   $("linkDot").classList.toggle("on",connected);
   $("linkState").textContent=connected?t("На связи","Connected"):ws?t("Подключение","Connecting"):t("Нет связи","Offline");
@@ -179,15 +166,15 @@ function update() {
   if(mic?.ready)mic.render();
   else $("guide").textContent=playing?t("Можно прервать ответ","You can interrupt this reply"):
     busy?t("Готовлю ответ","Preparing a reply"):
-    !hasMic?t("Доступен ввод с клавиатуры","Type a message to get started"):!info.profile.ready?
-    t("Для голосового ввода запишите три фразы в профиле","Record three phrases in your profile to use voice input"):
-    t("Начните фразу со слова «Джарвис»","Start by saying “Jarvis”");
+    !hasMic?t("Доступен ввод с клавиатуры","Type a message to get started"):needsProfile?
+    t("Для голосового ввода запишите фразы в профиле","Record phrases in your profile to use voice input"):
+    activationGuide(info);
   $("listen").classList.toggle("recording",!!mic);
   $("listen").querySelector("span").textContent=mic?t("Выключить микрофон","Turn off microphone"):
-    !hasMic?t("Микрофон недоступен","Microphone unavailable"):info.profile.ready?
-    t("Включить микрофон","Turn on microphone"):t("Настроить микрофон","Set up microphone");
+    !hasMic?t("Микрофон недоступен","Microphone unavailable"):needsProfile?
+    t("Настроить микрофон","Set up microphone"):t("Включить микрофон","Turn on microphone");
   $("listen").querySelector("use").setAttribute("href",mic?"#mic-off":"#mic");
-  $("listen").disabled=!mic&&(!hasMic||pending||!!switching);
+  $("listen").disabled=!mic&&(!hasMic||muting||pending||!!switching);
   $("warm").hidden=!info||busy||$("speech").value==="off"||!!$("timing").textContent;
   $("warm").disabled=warming||$("warm").hidden;
   $("warm").lastChild.textContent=warming?t("Идёт прогрев…","Warming up…"):t("Прогреть голос","Warm up voice");
@@ -207,7 +194,10 @@ function update() {
   for(const key of settings)$(key).disabled=!!mic||busy||!!switching||stopping||
     (!hasMic&&["source","asr"].includes(key))||(key==="speech"&&$("speechSetting").hidden);
   $("clear").disabled=!info;
-  $("privacy").textContent=privacy()+(mic?.ready&&mic.listenUntil===null?
+  const audioNotice=hasMic?t("Звук микрофона передаётся настроенным голосовым сервисам.",
+    "Configured voice services receive your microphone audio."):"";
+  $("screenMic").title=$("listen").title=audioNotice;
+  $("privacy").textContent=(audioNotice?audioNotice+" ":"")+privacy()+(mic?.ready&&info.activation!=="manual"&&mic.listenUntil===null?
     t(" Микрофон работает до ручного отключения."," The microphone stays on until you turn it off."):"");
 }
 function scroll(){ $("thread").scrollTop=$("thread").scrollHeight }
@@ -260,15 +250,18 @@ function resetMeters(){
   label($("level"),"ВХОД  — дБ","INPUT  — dB");
   label($("similarity"),"СХОДСТВО  —","MATCH  —");
 }
-function micOff(){
+function micOff(awaitingMute=false){
+  muting=awaitingMute;
   const session=mic;mic=null;
   session?.close?.();
   resetMeters();
   update();
 }
 function mute(){
-  if(mic && ws?.readyState===1)send({type:"mute"});
-  micOff();
+  // No server session exists while the browser is asking for permission.
+  const requested=mic?.requested && ws?.readyState===WebSocket.OPEN;
+  if(requested)send({type:"mute"});
+  micOff(requested);
 }
 // A warmup timer must never clear a later reply's timings.
 let warmReset;
@@ -317,16 +310,17 @@ function handle(e){
     label($("level"),"ВХОД  "+db+" дБ","INPUT  "+db+" dB");
     return;
   } else if(e.type==="result"){
-    if(!mic?.ready||!e.matched)return;
+    if(!mic?.ready||e.matched===false||(info.profile&&!e.matched))return;
     const match=e.score==null?"—":e.score.toFixed(3);
     label($("similarity"),"СХОДСТВО  "+match.replace(".",","),"MATCH  "+match);
-    if(e.wake||e.follow_up){
+    if(e.wake||e.follow_up||(e.manual&&e.text?.trim())){
       mic.followUp(e.follow_up_seconds);
       if(!display?.shortcut(e.text||""))interrupt();
       notice();
     }else if(!replying&&!pending&&!player.sources.size){
-      if(mic.dialogueUntil>Date.now())notice("Не разобрал фразу. Повторите, пожалуйста.","I didn’t catch that. Please try again.");
-      else notice("Голос узнал. Не разобрал обращение «Джарвис».","Voice recognized. I didn’t hear “Jarvis”.");
+      if(mic.dialogueUntil>Date.now()||e.manual)notice("Не разобрал фразу. Повторите, пожалуйста.","I didn’t catch that. Please try again.");
+      else if(info.profile)notice("Голос узнал. Не услышал слово активации.","Voice recognized. I didn’t hear the wake word.");
+      else notice("Не услышал слово активации.","I didn’t hear the wake word.");
     }
   } else if(!rejecting && replying){
     if(e.type==="activity"){
@@ -362,7 +356,7 @@ function handle(e){
 let ready;
 function connect() {
   if(ws && ws.readyState<2)return ready;
-  if(mic?.ready)micOff();
+  if(mic?.ready||muting)micOff();
   const socket=ws=new WebSocket("ws://"+location.host+"/dialogue");
   socket.binaryType="arraybuffer";
   update();
@@ -479,7 +473,7 @@ $("clear").onclick=()=>{
 };
 $("listen").onclick=async()=>{
   if($("listen").disabled)return;
-  if(!info.profile?.ready){location.assign("/profile");return}
+  if(info.profile&&!info.profile.ready){location.assign("/profile");return}
   if(mic){mute();return}
   const session=mic=new MicrophoneSession();notice();update();
   try {
@@ -495,7 +489,9 @@ $("listen").onclick=async()=>{
       if(session!==mic){session.close();return}
     }
     send({type:"mic",source});
+    session.requested=true;
   } catch(e) {
+    if(session!==mic)return;
     micOff();
     if(e.name==="NotAllowedError")notice("Разрешите доступ к микрофону браузера.","Allow microphone access in your browser.");
     else notice(e.message);
@@ -527,11 +523,11 @@ onLanguageChange(()=>{
 });
 resetMeters();
 clock();setInterval(clock,1000);
-$("profileNav").hidden=true;
 try {
   const r=await fetch("/api/status"); if(!r.ok)throw Error();
   info=await r.json();
   if(display){
+    display.wakeName=info.wake_name;
     display.shortcuts=new Map(Object.entries(info.shortcuts));
     if(!info.board)label($("workspaceState"),"Источник проектов не подключён.","No project source connected.");
     else display.enableWorkspace(token,info.backlog,info.native_workspace,info.agent_controls,info.collaboration,info.agent_monitors,info.local_agents)

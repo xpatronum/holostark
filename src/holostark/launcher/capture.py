@@ -2,6 +2,7 @@
 
 from importlib import metadata
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,8 +16,15 @@ HELPER = PROJECT / "src/asr/windows_capture.py"
 
 
 def speex_library() -> Path:
+    if path := os.getenv("HOLOSTARK_SPEEX_LIBRARY"):
+        return (ROOT / Path(path).expanduser()).resolve()
     name = "libspeexdsp.dll" if detect_host().system == "windows" else "libspeexdsp.so.1"
-    return ROOT / ".models/speaker-probe" / name
+    return ROOT / "lib" / name
+
+
+def supported(system: str) -> bool:
+    """Check helper availability without executing Windows programs."""
+    return system == "windows" or (system == "wsl" and bool(shutil.which("py.exe") and shutil.which("wslpath")))
 
 
 def windows_command() -> list[str] | None:
@@ -24,7 +32,7 @@ def windows_command() -> list[str] | None:
     system = detect_host().system
     if system == "windows":
         return [sys.executable, "-I", "-B", "-u", str(HELPER)]
-    if system != "wsl" or not shutil.which("py.exe") or not shutil.which("wslpath"):
+    if not supported(system):
         return None
     try:
         path = subprocess.check_output(["wslpath", "-w", str(HELPER)], text=True,

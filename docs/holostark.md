@@ -4,23 +4,22 @@
 
 ## How a turn works
 
-The FastAPI application in [app.py](../src/holostark/app.py) calls [`build_registry()`](../src/holostark/registry.py) to register provider factories. The console reads the provider names from `GET /api/status` without loading the models. Voice controls appear when their providers are available. The [base install](../README.md#choose-an-installation) works with text alone.
+The FastAPI application in [app.py](../src/holostark/app.py) calls [`build_registry()`](../src/holostark/registry.py) to register provider factories. The console reads the provider names from `GET /api/status` without contacting the HTTP voice services. Voice controls appear when their providers are available. The [base install](../README.md#choose-an-installation) works with text alone.
 
 ```text
-Keyboard ─────────────────────────────────────────────────────────────┐
-Microphone → Echo cancellation → VAD ┬→ WeSpeaker → GigaAM → Address ─┤
-                                     └→ Jarvis v2 (optional) ──┘      │
-                                                                      ↓
-                                                                Conversation
-                                                                      ↓
-                                                               IAgentHarness
-                                                                      ↓
-Browser ←─────────────────────────────────────────────────────── Text deltas
-   ↑                                                                  ↓
+Keyboard ───────────────────────────────────────────────────────────┐
+Microphone → Level gate → [Speaker check] → [Wake detector] → STT ──┤
+                                                                    ↓
+                                                              Conversation
+                                                                    ↓
+                                                             IAgentHarness
+                                                                    ↓
+Browser ←───────────────────────────────────────────────────── Text deltas
+   ↑                                                                ↓
    └── PCM16 audio ← ISpeechProvider ← Bounded queue ← Complete phrases
 ```
 
-Jarvis v2 scores the start of the utterance while audio arrives. After speech ends, WeSpeaker checks the speaker before GigaAM transcribes the command. A detector hit can help correct a misheard name in the [address check](live-voice.md#microphone-settings). The listener also accepts an exact leading name without a hit.
+By default the console needs no audio services. Add `voice.stt` for one phrase per click. Optional gates run on the microphone worker. With `voice.wake_name` alone, the name check happens **after** STT. A selected detector must accept the prefix **before** transcription, except during an active follow-up window. See [input modes and privacy](live-voice.md#microphone-settings).
 
 Each WebSocket connection owns one [`Conversation`](../src/holostark/conversation.py). As text arrives, the server sends it to the browser and queues complete phrases for synthesis. The browser keeps receiving text if synthesis fails.
 
@@ -53,7 +52,7 @@ Copy an example to `configs/local.yaml`, which Git ignores. Adjust the settings,
 uv run --locked holostark run --no-mic --config configs/local.yaml
 ```
 
-The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the launcher reads `configs/console.local.yaml` in the workspace if present. The defaults use Codex and [automatic microphone setup](live-voice.md#microphone-settings). Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
+The CLI resolves relative paths from the current directory. `--config` takes precedence over `HOLOSTARK_CONFIG`. Without either setting, the launcher reads `configs/console.local.yaml` in the workspace if present. The defaults use Codex with voice input and output disabled. Restart the console to reload the file. Invalid settings or missing referenced keys stop startup.
 
 Use `api_key: ${NAME}` to read a key from the server environment or `api_key: null` for an unauthenticated local server. Only `api_key` supports expansion. Keep secrets out of YAML and use HTTPS for remote endpoints. The browser receives registered IDs and labels. It cannot change endpoints, keys or model options.
 
@@ -137,10 +136,12 @@ Run `uv run holostark doctor` to inspect the host. Set environment variables bef
 
 | Variable | Purpose and default |
 |---|---|
-| `HOLOSTARK_HOME` | Workspace for models, data and output. Defaults to the checkout for editable installs and a per-user data directory for wheels. |
+| `HOLOSTARK_HOME` | Workspace for settings, profiles and output. Defaults to the checkout for editable installs and a per-user data directory for wheels. |
 | `HOLOSTARK_CONFIG` | Optional console YAML path. The default harness is Codex. |
 | `LIVE_VOICE_PORT` | Console port. Defaults to `8097`. |
-| `HOLOSTARK_MIC` | Set to `off` to skip microphone preparation and input. Otherwise the YAML settings apply. |
+| `HOLOSTARK_MIC` | Set to `off` to disable microphone input. Otherwise the YAML settings apply. |
+| `HOLOSTARK_DEFAULT_ASR` | Preferred recognizer ID for the console and file transcription. |
+| `HOLOSTARK_SPEEX_LIBRARY` | Optional SpeexDSP path for Windows echo cancellation. |
 | `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Codex executable, model and reasoning effort. Defaults to `codex`, the CLI's configured model and `low`. |
 | `HOLOSTARK_PLUGINS` | Comma-separated list of trusted Python modules to import. |
 
@@ -150,7 +151,7 @@ Import the agent SDK and the voice contracts from the public package. They are a
 
 ```python
 from holostark.agents import LocalAgent
-from holostark.stt import IRecognitionProvider, ISpeakerProfile, IWakeDetector
+from holostark.stt import IRecognitionProvider, ISpeakerEncoder, ISpeakerProfile, IWakeDetector
 from holostark.tts import ISpeechProvider, IVoiceEngine
 ```
 
@@ -178,8 +179,9 @@ A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The r
 - **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
 - **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for the answer and ends a successful turn with one `TurnCompleted`. A harness with a separate user-facing commentary channel can set `supports_voice_cues = True`. When `request.cue_prompt` is present, emit at most one `VoiceCue` before tools or answer text. Never forward reasoning or tool output as a cue. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
 - **Spoken introductions** use [`IVoiceCueProvider`](../src/holostark/cues.py). Inject one through `Conversation(cue_provider=...)`. Its synchronous `plan(query, style)` returns a `CuePlan` with either a main-turn prompt, an async generation callback or neither. Keep network I/O inside the callback, bound its runtime and propagate cancellation.
-- **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../holostark/stt.py). A dedicated worker calls `start()`, passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. Release the session in `close()`. After speaker verification in the console the worker calls `start_verified()` for the initial address or `start_follow_up()` inside the conversation window. Both default to `start()`. Wake-aware plugins can retry a missed name locally in the first case and skip keyword detection in the second. The server enforces the [window and speaker checks](live-voice.md#continue-without-repeating-the-name).
-- **Wake word** (`"wake"`) implements [`IWakeDetector`](../holostark/stt.py). Register a zero-argument factory in a trusted plugin with `registry.add("wake", "custom", "Custom detector", MyDetector)` to replace the [audio.cpp implementation](../src/asr/wakeword.py). The server uses the first registered detector and owns one instance per listening session. The worker calls `reset()` at speech onset, pushes 16 kHz mono float32 frames and collects new `Detection` values from `push` and `finish`. A new `reset` can discard a short, incomplete utterance. The worker calls `close()` when listening stops. The browser cannot select a detector or assert a match.
+- **Recognition** (`"asr"`) implements [`IRecognitionProvider`](../holostark/stt.py). A dedicated worker passes mono 16 kHz float32 samples to `push(samples)` and reads the final transcript from `finish()`. When a speaker profile is present the console calls `start_verified()` for a verified initial request and `start_follow_up()` for a verified continuation. Both default to `start()`, which is also used for file transcription, enrollment and input without a speaker profile. Implement `close()` to release resources.
+- **Wake word** (`"wake"`) implements [`IWakeDetector`](../holostark/stt.py). Select the registered ID in `voice.wakeword`. The worker calls `reset()`, passes up to 1.75 seconds of 16 kHz mono float32 audio and collects `Detection` values from `push()` and `finish()`. A configured detector must approve new requests. The browser cannot select it or assert a hit.
+- **Speaker encoder** (`"speaker"`) implements [`ISpeakerEncoder`](../holostark/stt.py). Set `voice.speaker` to the registered ID. The local profile stores embeddings tied to that encoder. See [custom providers](live-voice.md#custom-providers).
 
 To replace speaker verification, set the `profile_factory` argument of `create_app` to a function that accepts a path and returns an [`ISpeakerProfile`](../holostark/stt.py). To change how the server reports activity, set `events` to a zero-argument factory that returns an [`IEventSink`](../src/holostark/mask.py).
 
@@ -223,7 +225,7 @@ Open `/#board` for the standalone project workspace. Direct entry does not open 
 | “Покажи запуски” with the workspace enabled | Shows up to 50 recent launches for the current turn. A launch with a channel ID opens that channel. |
 | “Открой экран” | Opens the standalone project screen. Use browser history to return to the conversation. |
 
-The console gets keyboard shortcuts from `GET /api/status`. A verified wake request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks`, `roster` and `analytics`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The optional Codex delegation tool reports the channel and short title. Launches from other harnesses without a channel are informational.
+The console gets keyboard shortcuts from `GET /api/status`. An accepted voice request or an API client using `ask` for a shortcut receives `navigate` with view `screen`, `last`, `agents` or `voice`. A connected workspace adds `workspace`, `tasks`, `roster` and `analytics`. These actions leave the current turn and history intact. Only a harness that reports launches can populate the list. The optional Codex delegation tool reports the channel and short title. Launches from other harnesses without a channel are informational.
 
 A harness can emit a `ScreenReport` during a turn. In the assistant view the console attaches the last report to the reply when it receives `text_done`. Reports from an unfinished turn are discarded on cancellation. See [charts and board reports](workspace.md#voice-and-charts).
 
@@ -246,8 +248,10 @@ The application constructor accepts `create_app(display_factory=HoloStar, start_
 Read the token from the `voice-token` meta tag on `/` and open a same-origin WebSocket to `/dialogue`. Within five seconds, send the token and the provider IDs listed by `GET /api/status`. For a text-only session, replace the placeholder in this example with the page token.
 
 ```json
-{"token":"<page-token>","harness":"codex","speech":"off","asr":"gigaam"}
+{"token":"<page-token>","harness":"codex","speech":"off"}
 ```
+
+For voice input check `microphone`, `activation` (`manual`, `name` or `wake`), `wake_name`, `profile` and `providers.asr` in `GET /api/status`. An optional `asr` field selects a registered recognizer by ID. A `result` with `matched: null` means no speaker verification was requested. In manual mode the server sends `muted` after one phrase.
 
 The assistant IDs come from `providers.text`. Older clients may send `text` in place of `harness` in the handshake. Omitting a provider field selects the first registered factory of that type. Use `"speech":"tts"` for the configured HTTP provider. A failed speech factory results in `ready` with `speech: "off"` and a short message. Wait for `ready` before sending commands. Codex reports `capabilities.web_search` and `capabilities.read_board` on this event.
 
@@ -268,4 +272,4 @@ An `audio` event gives the sample rate in `rate`. A progress cue has `cue: true`
 
 ## Data flow
 
-The built-in GigaAM and WeSpeaker providers process audio locally. The selected assistant receives typed messages or verified voice requests along with recent conversation history. [Parallel voice cues](#parallel-voice-cues) can send the current request to a second model. The speech provider receives spoken introductions and answer phrases. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.
+The [configured input services](live-voice.md#microphone-settings) receive audio according to the activation mode. The selected assistant receives typed messages or accepted transcripts along with recent conversation history. [Parallel voice cues](#parallel-voice-cues) can send the current request to a second model. The speech provider receives spoken introductions and answer phrases. The screen keeps its state in the current tab. Set `HOLOSTAR_INBOX` to an existing directory to export fixed activity and turn status metadata as JSON. This export is off by default. Resetting local context has no effect on a provider's own storage. Keep the server ports private.

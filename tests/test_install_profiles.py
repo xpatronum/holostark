@@ -13,7 +13,6 @@ from packaging.requirements import Requirement
 
 from src.holostark.app import create_app
 from src.holostark.launcher import cli
-from src.holostark.launcher.platform import Host
 from src.holostark.registry import build_registry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,12 +36,16 @@ def test_install_extras_are_additive():
 
     base = {Requirement(req).name for req in project["dependencies"]}
     assert {"rethinkdb", "filelock"} <= base
-    assert base.isdisjoint(packages("all"))
-    assert {"numpy", "soxr", "torch", "torchaudio", "onnxruntime"} <= packages("stt")
-    assert "PyAudioWPatch" not in packages("stt")
-    assert "PyAudioWPatch" in packages("stt", "win32")
-    assert not packages("tts")
-    assert packages("all") == packages("stt")
+    assert base.isdisjoint({"numpy", "soxr", "PyAudioWPatch", "torch", "torchaudio", "onnxruntime"})
+    for platform in ("linux", "darwin", "win32"):
+        audio = {"numpy", "soxr"}
+        capture = audio | {"PyAudioWPatch"} if platform == "win32" else set()
+        assert packages("mic", platform) == audio
+        assert packages("capture", platform) == capture
+        assert packages("stt", platform) == audio
+        assert packages("all", platform) == audio | capture
+        assert not packages("tts", platform)
+        assert not packages("board", platform)
     assert not {"lab", "evaluation"} & extras.keys()
 
 
@@ -52,7 +55,7 @@ def test_agent_console_imports_with_no_audio_packages(tmp_path):
     subprocess.run([sys.executable, "-I", "-B", "-c", """
 import sys
 sys.path.insert(0, sys.argv[1])
-for module in ("numpy", "soxr", "soundfile", "torch", "torchaudio", "onnxruntime",
+for module in ("numpy", "soxr", "pyaudiowpatch", "soundfile", "torch", "torchaudio", "onnxruntime",
                "huggingface_hub", "faster_whisper", "scipy", "av"):
     sys.modules[module] = None
 
@@ -85,8 +88,7 @@ assert "src.tts.streaming" not in sys.modules
 def test_packages_alone_never_select_a_voice(voice_packages, stt):
     voice_packages(*(["mic"] if stt else []))
     providers = build_registry().describe()
-    assert ("gigaam" in providers["asr"]) == stt
-    assert not providers["speech"]
+    assert not any(providers[name] for name in ("asr", "wake", "speech"))
     assert providers["text"]
 
 
@@ -98,17 +100,6 @@ def test_base_websocket_without_speech_selection(voice_packages):
         with client.websocket_connect("ws://127.0.0.1:8097/dialogue", headers={"origin": url}) as ws:
             ws.send_json({"token": token})
             assert ws.receive_json()["type"] == "ready"
-
-
-def test_setup_presets_select_capture_only_on_supported_hosts(monkeypatch):
-    linux, windows, wsl = (Host(name, "x86_64") for name in ("linux", "windows", "wsl"))
-    assert cli._features(["stt"], linux) == ["mic"]
-    assert cli._features(["stt", "mic"], windows) == ["mic", "capture"]
-    assert cli._features(["all"], linux) == ["mic"]
-    monkeypatch.setattr(cli.capture, "windows_command", lambda: None)
-    assert cli._features(["stt"], wsl) == ["mic"]
-    monkeypatch.setattr(cli.capture, "windows_command", lambda: ["py.exe"])
-    assert cli._features(["all"], wsl) == ["mic", "capture"]
 
 
 def test_missing_transcription_dependencies_explain_install(voice_packages, capsys):

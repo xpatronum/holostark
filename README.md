@@ -6,7 +6,7 @@ HoloStark runs local Python agents and shows their tasks, activity and results o
 
 ## Quick start
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later. We test the full voice stack on Python 3.12. Start in the repository root on Linux, WSL or macOS.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later. Start in the repository root on Linux, WSL or macOS.
 
 ```sh
 uv venv --python 3.12
@@ -28,7 +28,7 @@ Install one row in your active environment. Use the checkout commands until a re
 | Agent SDK, CLI, project board, RethinkDB client, text assistant and speech clients | `uv pip install .` | `uv pip install holostark` |
 | Base plus WAV transcription and microphone input | `uv pip install '.[stt]'` | `uv pip install 'holostark[stt]'` |
 
-The extras install Python dependencies. Native builds and model downloads happen separately. To use the CPU build of PyTorch on Linux, run `UV_TORCH_BACKEND=cpu uv pip install '.[stt]'` or use the same [uv setting](https://docs.astral.sh/uv/guides/integration/pytorch/) with `[all]`. The project lock already selects CPU wheels for Linux and Windows.
+The extra adds audio processing for browser input and WAV files. Windows loopback capture has a separate `capture` extra. All voice services are optional. HoloStark leaves model installation and service startup to you.
 
 ### Start with the keyboard
 
@@ -38,32 +38,19 @@ Stop the local board first if it uses port 8097. Sign in to the Codex CLI or [ch
 holostark run
 ```
 
-Open the [assistant](http://127.0.0.1:8097/) and type a message. The base install skips microphone preparation and model downloads. With voice input installed, use `holostark run --no-mic` to skip it for this session. Speech output works independently.
+Open the [assistant](http://127.0.0.1:8097/) and type a message. Use `holostark run --no-mic` to disable configured microphone input for this session. Speech output works independently.
 
 Choose **EN** or **RU** at the top right of the console. The assistant, screen and voice profile share this preference. [Preview the English interface](docs/images/jarvis-en.png).
 
 ### Start with the microphone
 
-Install `[stt]` or `[all]`, Git, CMake and a C++ toolchain. The first launch prepares GigaAM, WeSpeaker, Silero VAD and [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf). Later launches reuse the files.
+1. Install `.[stt]` and start an OpenAI-compatible transcription service.
+2. Copy `voice.stt` from [voice.example.yaml](configs/voice.example.yaml) into `configs/console.local.yaml`. Set your service URL and model ID.
+3. Run `holostark run`. In [Assistant](http://127.0.0.1:8097/#voice), click the microphone and say one phrase. Capture ends automatically.
 
-Jarvis v2 is for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To skip the detector, set `microphone: {wake_word: null}` in a [console YAML file](docs/live-voice.md#microphone-settings) and pass `--config PATH` to setup and launch.
+Add [a wake detector or a spoken name](docs/live-voice.md#microphone-settings) for hands-free listening. [Speaker verification](docs/live-voice.md#enroll-your-voice) requires an explicitly selected plugin. To [transcribe a WAV file](docs/live-voice.md#transcribe-a-wav-file) without starting the console, run `holostark transcribe recording.wav`.
 
-```sh
-holostark run
-```
-
-1. Open **[Profile](http://127.0.0.1:8097/profile)** and [record three phrases](docs/live-voice.md#enroll-your-voice). Read the Russian sample phrases as written.
-2. Return to **Assistant**, turn on the microphone and say “Джарвис, ты меня слышишь?”
-3. Keep talking without repeating the name for [three minutes after each voice turn](docs/live-voice.md#continue-without-repeating-the-name). Say “Подожди” to interrupt and keep listening, or “Стоп” to end the follow-up window. Mute the microphone to stop capture.
-
-For file transcription alone, [prepare the recognizer](docs/live-voice.md#transcribe-a-wav-file) and run it without starting the console, enrolling a speaker or selecting a speech provider.
-
-```sh
-holostark setup stt
-holostark transcribe recording.wav
-```
-
-To hear replies, [enable speech output](#enable-speech-output).
+Upgrading from automatic setup? Follow the [migration guide](docs/live-voice.md#migrating-an-existing-install) before enabling the microphone.
 
 ## Choose an assistant
 
@@ -172,17 +159,15 @@ uv run --locked holostark-agent run queue
 
 The longer guides use `uv run --locked` to prepare an environment from [uv.lock](uv.lock). Include the desired extra when launching from source, for example `uv run --locked --extra stt holostark run`. With an activated wheel installation, run `holostark` and `holostark-agent` directly.
 
-`holostark doctor` lists microphone dependencies and assets. See [microphone setup](docs/live-voice.md#install-the-microphone-dependencies) for offline preparation and Windows capture. The launcher leaves Python packages in external environments under your control.
+`holostark doctor` lists missing audio dependencies. See [microphone setup](docs/live-voice.md#install-the-microphone-dependencies) and [Windows capture](docs/live-voice.md#optional-windows-capture). The `board` and `tts` extras remain compatibility aliases. Upgrading keeps previously installed packages in your environment. Use a fresh virtual environment for a clean install.
 
-Extras are additive. Installing the base again keeps existing audio packages. Use separate virtual environments for strict isolation. The former `board` and `tts` extras are included in the base package. `holostark setup voice` prepares microphone input.
-
-Editable installs keep weights, profiles and generated audio under the checkout. Wheel installs use the user's local data directory. Set `HOLOSTARK_HOME` to select a different workspace.
+Editable installs use the checkout for configuration and profile data. Wheel installs use the user's local data directory. Set `HOLOSTARK_HOME` to select a different workspace.
 
 ## Extend the pipeline
 
 | Layer | Interface | Included implementation |
 |---|---|---|
-| Voice input | [IWakeDetector, IRecognitionProvider, ISpeakerProfile](holostark/stt.py) | Jarvis v2, GigaAM v4, WeSpeaker |
+| Voice input | [IWakeDetector, IRecognitionProvider, ISpeakerEncoder, ISpeakerProfile](holostark/stt.py) | HTTP clients for transcription and wake detection, optional speaker profile |
 | Agent harness | [IAgentHarness](src/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
 | Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Spoken introductions | [IVoiceCueProvider](src/holostark/cues.py) | Same turn, parallel model or disabled |
@@ -194,13 +179,13 @@ Editable installs keep weights, profiles and generated audio under the checkout.
 
 Use `HOLOSTARK_PLUGINS` to register a trusted Python module without editing the console or the dialogue loop. See the [provider example and protocol](docs/holostark.md#add-a-provider). The web client selects registered IDs only.
 
-The [Jarvis v2 detector](docs/live-voice.md#microphone-settings) listens for the name at the start of speech. The console verifies the speaker before transcribing each command. See the [voice activation checklist](TODO.md#voice-activation) for the remaining evaluation work.
-
 ## Data flow
 
-The default microphone path runs locally. The selected assistant receives verified voice requests, including follow-ups while the conversation window is open, or explicitly typed messages together with the recent conversation. The Codex adapter disables shell commands. Web search and workspace reads are opt-in. When configured, search queries and requested board details can be sent to Codex. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. In parallel mode the secondary model also receives the current request when a style is selected. Speech providers receive spoken introductions and answer phrases. Speaker verification is a convenience filter and can make mistakes.
+The microphone starts only on request. The [input mode](docs/live-voice.md#microphone-settings) determines which services receive your audio. Without a speaker profile, any nearby speaker can issue commands while the microphone is active. The selected assistant receives typed messages or accepted transcripts and recent conversation history.
 
-The console binds to loopback. Keep the ports private. Weights, references, profiles, credentials and generated audio are excluded from Git. Bring your own reference audio with permission to use it.
+The Codex adapter disables shell commands. Web search and workspace reads are opt-in. When configured, search queries and requested board details can be sent to Codex. Hermes can run tools and retain data according to its gateway profile. Use a restricted profile for voice. In parallel mode the secondary model also receives the current request when a style is selected. Speech providers receive spoken introductions and answer phrases. Speaker verification is a convenience filter and can make mistakes.
+
+The console binds to loopback. Keep the ports private. Keep credentials in environment variables and local settings in the Git-ignored console YAML.
 
 ## Tests
 
@@ -208,10 +193,10 @@ The console binds to loopback. Keep the ports private. Weights, references, prof
 uv run --locked --group dev python -m pytest -q
 ```
 
-Run the browser logic tests with `node --test tests/*.mjs` on Node.js 22 or later. The Python tests use mock providers. Optional local integration checks run when their CPU models and fixtures are available.
+Run the browser logic tests with `node --test tests/*.mjs` on Node.js 22 or later. The Python tests use mock providers. Additional integration checks use optional services or system libraries.
 
 ## License
 
 HoloStark uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and related parties defined there.
 
-Third-party dependencies and downloaded models retain their own licenses. The [Jarvis v2 weights](docs/live-voice.md) are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+Third-party dependencies and external models retain their own licenses.

@@ -4,6 +4,7 @@ import asyncio
 import re
 import sys
 import types
+from threading import Event
 
 import numpy as np
 import pytest
@@ -14,7 +15,9 @@ from src.asr import live_signal
 from src.asr.capture import capture
 from src.holostark import app as live
 from src.asr.mask import IRecognitionProvider
-from src.asr.live_signal import Listener, PHRASES, is_call, prompt_matches, Echo, MODELS
+from src.asr.live_signal import Listener, PHRASES, is_call, prompt_matches, Echo
+from src.holostark.launcher.capture import speex_library
+from src.holostark.registry import Registry
 
 BASE = "http://127.0.0.1:8097"
 
@@ -33,7 +36,10 @@ def test_calls_and_prompts():
 ])
 def test_final_decision_overrides_preview(matched, mode, call):
     engine = object.__new__(Listener)
+    engine.stopped = Event()
     engine.wake = None
+    engine.wake_name = "Джарвис"
+    engine.manual = False
     engine.profile = types.SimpleNamespace(verify=lambda _: dict(matched=matched, score=.45))
     engine.mode, engine.done = mode, False
     engine._reset()
@@ -62,9 +68,9 @@ def test_unverified_followup_never_reaches_recognition(monkeypatch):
         start_verified=lambda: calls.append("verified"), push=lambda _: calls.append("push"),
         finish=lambda: calls.append("finish") or "Джарвис, стоп", close=lambda: None,
     )
-    monkeypatch.setattr(live_signal, "VoiceActivity", lambda: lambda x: float(x[0] != 0))
+    monkeypatch.setattr(live_signal, "VoiceActivity", lambda _: lambda x: bool(x[0]))
     listener = Listener(types.SimpleNamespace(verify=verify, preview=lambda _: .99),
-                        "dialogue", False, recognizer=lambda: stream)
+                        "dialogue", False, recognizer=lambda: stream, wake_name="Джарвис")
     block = np.repeat([2000, 0], [40 * 512, 22 * 512]).astype("<i2").tobytes()
     for accepted in (True, False, True):
         calls.clear()
@@ -98,9 +104,9 @@ def test_pluggable_stream_keeps_listening_after_verified_command(monkeypatch):
 
     profile = types.SimpleNamespace(verify=lambda _: dict(matched=True, score=.8),
                                     preview=lambda _: .8, status=lambda: dict(threshold=.5))
-    monkeypatch.setattr(live_signal, "VoiceActivity", lambda: lambda x: float(x[0] != 0))
+    monkeypatch.setattr(live_signal, "VoiceActivity", lambda _: lambda x: bool(x[0]))
     stream = Recognition()
-    listener = Listener(profile, "dialogue", False, recognizer=lambda: stream)
+    listener = Listener(profile, "dialogue", False, recognizer=lambda: stream, wake_name="Джарвис")
     block = np.repeat([2000, 0], [24 * 512, 22 * 512]).astype("<i2").tobytes()
     for _ in range(2):
         command, meter = listener.feed(block)
@@ -111,7 +117,7 @@ def test_pluggable_stream_keeps_listening_after_verified_command(monkeypatch):
 
 
 def test_explicit_enrollment_still_transcribes_the_prompt(monkeypatch):
-    monkeypatch.setattr(live_signal, "VoiceActivity", lambda: lambda x: float(x[0] != 0))
+    monkeypatch.setattr(live_signal, "VoiceActivity", lambda _: lambda x: bool(x[0]))
     profile = types.SimpleNamespace(status=lambda: dict(count=0), enroll=lambda audio: dict(count=1))
     stream = types.SimpleNamespace(start=lambda: None, push=lambda _: "Сегодня",
                                    finish=lambda: PHRASES[0], close=lambda: None)
@@ -123,7 +129,7 @@ def test_explicit_enrollment_still_transcribes_the_prompt(monkeypatch):
     listener.close()
 
 
-@pytest.mark.skipif(not (MODELS / "libspeexdsp.so.1").exists(), reason="SpeexDSP is optional")
+@pytest.mark.skipif(not speex_library().is_file(), reason="SpeexDSP is optional")
 def test_reference_echo_is_attenuated():
     rng = np.random.default_rng(42)
     playback = rng.normal(0, 1700, 8 * 16000).astype("<i2")
@@ -161,7 +167,9 @@ def lab(tmp_path, monkeypatch):
             return self.status()
 
     monkeypatch.setenv("HOLOSTARK_MIC", "auto")
-    app = live.create_app(tmp_path / "voice.json", native=False, profile_factory=Profile)
+    providers = Registry()
+    providers.add("asr", "stub", "Test", lambda: pytest.fail("Unexpected ASR startup"))
+    app = live.create_app(tmp_path / "voice.json", native=False, profile_factory=Profile, providers=providers)
     with TestClient(app, base_url=BASE) as client:
         token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
         yield app, client, token
@@ -188,7 +196,7 @@ def test_single_session_and_native_shutdown(lab, monkeypatch):
     closed = []
 
     class Fake:
-        def __init__(self, profile, mode, native, *, wake_factory=None):
+        def __init__(self, profile, mode, native, recognizer, *, wake_factory=None, wake_name, minimum_db, stopped):
             self.done = False
             self.native = native
 

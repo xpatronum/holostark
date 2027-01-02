@@ -12,6 +12,7 @@ from src.holostark.launcher import capture as setup
 
 @pytest.fixture
 def host(tmp_path, monkeypatch):
+    monkeypatch.delenv("HOLOSTARK_SPEEX_LIBRARY", raising=False)
     platform = SimpleNamespace(system="wsl")
     monkeypatch.setattr(setup, "detect_host", lambda: platform)
     monkeypatch.setattr(setup, "ROOT", tmp_path)

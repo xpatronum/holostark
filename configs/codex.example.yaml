@@ -27,11 +27,4 @@ harness:
 #   type: workspace
 #   backlog: true  # Optional manual submission after preview in the console
 
-# Defaults for "uv run holostark run". Save as configs/console.local.yaml to override.
-microphone:
-  enabled: true
-  auto_setup: true
-  # Set wake_word to null to skip the noncommercial Jarvis v2 model.
-  wake_word:
-    source: hf://justatom/holostark-jarvis-v2-gguf
-    threshold: 0.94
+# Voice services are opt-in. See configs/voice.example.yaml and docs/live-voice.md.

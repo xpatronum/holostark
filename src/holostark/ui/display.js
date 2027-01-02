@@ -3,6 +3,9 @@ import {Backlog} from "./workspace.js";
 import {Analytics,PythonChart,inlineReport} from "./analytics.js";
 import {renderAnswer} from "./answer.js";
 
+// Match the word boundaries used by commands.words on the server.
+const commandWords=text=>text.toLowerCase().replaceAll("ё","е").match(/[\p{L}\p{N}]+/gu)||[];
+
 // The project screen is independent of the assistant and its expanded replies.
 export class HoloStar {
   inline = new WeakMap();
@@ -60,8 +63,9 @@ export class HoloStar {
   }
 
   shortcut(text) {
-    const words=text.toLowerCase().replaceAll("ё","е").match(/[а-яa-z0-9]+/g)||[];
-    if(["джарвис","джервис","джарвес","jarvis"].includes(words[0]))words.shift();
+    const words=commandWords(text), prefix=commandWords(this.wakeName||"");
+    if(prefix.length&&prefix.every((word,i)=>word===words[i]))words.splice(0,prefix.length);
+    else if(["джарвис","джервис","джарвес","jarvis"].includes(words[0]))words.shift();
     if(["пожалуйста","please"].includes(words[0]))words.shift();
     if(["пожалуйста","please"].includes(words.at(-1)))words.pop();
     return this.shortcuts?.get(words.join(" "));

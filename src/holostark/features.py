@@ -4,7 +4,7 @@ from importlib.util import find_spec
 
 # These are import names. Distribution names and versions live in pyproject.toml.
 FEATURES = {
-    "mic": ("numpy", "torch", "torchaudio", "onnxruntime"),
+    "mic": ("numpy", "soxr"),
     "capture": ("pyaudiowpatch", "soxr"),
 }
 

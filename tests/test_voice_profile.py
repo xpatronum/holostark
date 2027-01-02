@@ -4,8 +4,8 @@ import stat
 
 import numpy as np
 import pytest
-import soundfile as sf
 
+from holostark.stt import ISpeakerEncoder, ISpeakerProfile, speaker_profile
 from src.asr import voice_profile as vp
 
 
@@ -15,23 +15,27 @@ def phrase(freq=180, seconds=3):
     return y.astype(np.float32)
 
 
-class TestEncoder:
+class SyntheticEncoder:
     """Synthetic frequencies below 300 Hz represent one speaker, above 300 another."""
+
+    encoder_id = "synthetic-v1"
+    dimensions = 4
 
     def __call__(self, x):
         assert x.ndim == 1 and x.dtype == np.float32
         rate = vp.RATE
         freq = round(np.argmax(np.abs(np.fft.rfft(x))) * rate / len(x))
         angle = (freq - 180) * 0.01 if freq < 300 else np.pi / 2
-        vec = np.zeros(256, dtype=np.float32)
+        vec = np.zeros(self.dimensions, dtype=np.float32)
         vec[:2] = np.cos(angle), np.sin(angle)
         return vec
 
 
 @pytest.fixture
-def profile(tmp_path, monkeypatch):
-    monkeypatch.setattr(vp, "SpeakerEncoder", lambda _: TestEncoder())
-    return vp.VoiceProfile(tmp_path / "voice" / "state.json")
+def profile(tmp_path):
+    encoder = SyntheticEncoder()
+    assert isinstance(encoder, ISpeakerEncoder)
+    return speaker_profile(tmp_path / "voice" / "state.json", encoder=encoder)
 
 
 @pytest.fixture
@@ -43,7 +47,7 @@ def ready(profile):
 
 def test_private_profile_roundtrip_and_reset(ready):
     p = ready
-    assert isinstance(p, vp.ISpeakerProfile)
+    assert isinstance(p, ISpeakerProfile)
     assert p.status()["count"] == 3 and p.status()["ready"]
     if os.name == "posix":
         assert stat.S_IMODE(p.path.stat().st_mode) == 0o600
@@ -56,7 +60,7 @@ def test_private_profile_roundtrip_and_reset(ready):
     assert not p.verify(phrase(400))["matched"]
     assert p.path.read_bytes() == before
     assert p.set_threshold(0.65)["manual"]
-    restored = vp.VoiceProfile(p.path)
+    restored = speaker_profile(p.path, encoder=SyntheticEncoder())
     assert restored.status()["threshold"] == 0.65
     assert restored.set_threshold(None)["threshold"] == auto
     assert not restored.reset()["ready"]
@@ -115,28 +119,98 @@ def test_atomic_replace_failure_preserves_previous_profile(ready, monkeypatch):
     assert list(ready.path.parent.iterdir()) == [ready.path]
 
 
-def test_local_wespeaker_cross_scene_and_negative_controls(tmp_path):
-    root = vp.MODEL.parents[2]
-    corpus = root / "data/jarvis_ru/corpus_v1/audio"
-    probe = root / "outputs/speaker_probe/audio"
-    refs = [corpus / f"{n:04}.wav" for n in (11, 12, 15, 24)]
-    cases = [(probe / f"{i}-{kind}.wav", kind == "aec")
-             for i in range(8) for kind in ("aec", "otherAEC", "bgAEC")]
-    if not all(path.exists() for path in [vp.MODEL, *refs, *(path for path, _ in cases)]):
-        pytest.skip("Optional local WeSpeaker model and voice probe corpus")
-    pytest.importorskip("onnxruntime")
-    pytest.importorskip("torchaudio")
-    resample_poly = pytest.importorskip("scipy.signal").resample_poly
+@pytest.mark.parametrize("field,value", [
+    ("encoder_id", ""), ("encoder_id", "  "), ("encoder_id", None),
+    ("dimensions", 0), ("dimensions", -1), ("dimensions", True), ("dimensions", 4.0),
+])
+def test_invalid_encoder_metadata(tmp_path, field, value):
+    encoder = SyntheticEncoder()
+    setattr(encoder, field, value)
+    with pytest.raises(ValueError, match=field):
+        speaker_profile(tmp_path / "profile.json", encoder=encoder)
 
-    def load(path):
-        x, rate = sf.read(path, dtype="float32")
-        return resample_poly(x, vp.RATE, rate)
 
-    p = vp.VoiceProfile(tmp_path / "test-profile.json")
-    for path in refs:
-        p.enroll(load(path))
-    for path, expected in cases:
-        assert p.verify(load(path))["matched"] is expected, path.name
+@pytest.mark.parametrize("field,value", [("encoder_id", "other-space"), ("dimensions", 7)])
+def test_incompatible_encoder_cannot_use_enrollment(ready, field, value):
+    previous = ready.path.read_bytes()
+    encoder = SyntheticEncoder()
+    setattr(encoder, field, value)
+    with pytest.raises(ValueError, match="Повреждён"):
+        speaker_profile(ready.path, encoder=encoder)
+    assert ready.path.read_bytes() == previous
+
+
+@pytest.mark.parametrize("output", [
+    np.ones(1), np.eye(4)[:1], np.zeros(4), np.full(4, np.nan), np.full(4, np.inf),
+    np.ones(4), np.full(4, 1e250), ["1", "0", "0", "0"], None,
+])
+def test_invalid_embedding_cannot_enroll_or_match(ready, output):
+    class BrokenEncoder(SyntheticEncoder):
+        def __call__(self, samples):
+            return output
+
+    before = ready.path.read_bytes()
+    profile = speaker_profile(ready.path, encoder=BrokenEncoder())
+    with pytest.raises(ValueError, match="кодировщика"):
+        profile.enroll(phrase(240))
+    assert profile.preview(phrase()) is None
+    assert not profile.verify(phrase())["matched"]
+    assert not profile.verify_follow_up(phrase())["matched"]
+    assert not profile.verify_wake(phrase(200, 0.55))["matched"]
+    assert ready.path.read_bytes() == before
+
+
+def test_plugin_preprocessing_cannot_erase_a_speaker_change(ready):
+    class PreprocessingEncoder(SyntheticEncoder):
+        def __call__(self, samples):
+            result = super().__call__(samples)
+            samples[:] = 0
+            return result
+
+    profile = speaker_profile(ready.path, encoder=PreprocessingEncoder())
+    sample = np.concatenate([phrase(200, 5), phrase(400, 2)])
+    original = sample.copy()
+    assert not profile.verify(sample)["matched"]
+    np.testing.assert_array_equal(sample, original)
+
+
+def test_window_encoder_failure_rejects_strong_match(ready):
+    class UnavailableEncoder(SyntheticEncoder):
+        def __call__(self, samples):
+            if len(samples) < 2 * vp.RATE:
+                raise RuntimeError("private endpoint details")
+            return super().__call__(samples)
+
+    before = ready.path.read_bytes()
+    profile = speaker_profile(ready.path, encoder=UnavailableEncoder())
+    check = profile.verify(phrase(200))
+    assert not check["matched"] and check["score"] is None
+    assert "private" not in check["reason"]
+    with pytest.raises(ValueError, match="кодировщика"):
+        profile.enroll(phrase(240))
+    assert ready.path.read_bytes() == before
+
+
+def test_encoder_identity_cannot_change_after_open(ready):
+    encoder = SyntheticEncoder()
+    profile = speaker_profile(ready.path, encoder=encoder)
+    assert profile.verify(phrase())["matched"]
+    encoder.encoder_id = "synthetic-v2"
+    assert not profile.verify(phrase())["matched"]
+
+
+def test_reused_embedding_buffer_preserves_distinct_windows(tmp_path):
+    class ReusingEncoder(SyntheticEncoder):
+        buffer = np.empty(SyntheticEncoder.dimensions, dtype=np.float32)
+
+        def __call__(self, samples):
+            self.buffer[:] = super().__call__(samples)
+            return self.buffer
+
+    profile = speaker_profile(tmp_path / "profile.json", encoder=ReusingEncoder())
+    with pytest.raises(ValueError, match="внутри"):
+        profile.enroll(np.concatenate([phrase(180), phrase(400)]))
+    assert not profile.status()["count"]
 
 
 def test_reject_conflicting_vectors_when_reloading(ready):
@@ -144,13 +218,13 @@ def test_reject_conflicting_vectors_when_reloading(ready):
     state["vectors"][1] = [-v for v in state["vectors"][0]]
     ready.path.write_text(json.dumps(state))
     with pytest.raises(ValueError, match="Повреждён"):
-        vp.VoiceProfile(ready.path)
+        speaker_profile(ready.path, encoder=SyntheticEncoder())
 
 
 def test_dialogue_calibration_is_runtime_only(ready):
     policy = vp.VoicePolicy()
     data = ready.path.read_bytes()
-    profile = vp.VoiceProfile(ready.path, policy=policy)
+    profile = speaker_profile(ready.path, encoder=SyntheticEncoder(), policy=policy)
     assert profile.status()["threshold"] == .37
     for duration, wake, follow in ((.45, .22, .2), (.75, .27, .25), (1.25, .32, .3), (3, .37, .35)):
         clip = phrase(195, duration)
@@ -194,7 +268,12 @@ def test_marginal_match_is_limited_to_the_name(ready):
     # Simulate a speaker score between the brief and regular thresholds.
     vector = 0.45 * ready._center()
     vector[2] = np.sqrt(1 - 0.45 ** 2)
-    ready._encoder = lambda samples: vector
+
+    class MarginalEncoder(SyntheticEncoder):
+        def __call__(self, samples):
+            return vector
+
+    ready = speaker_profile(ready.path, encoder=MarginalEncoder())
     brief = phrase(200, 0.55)
     match = ready.verify_wake(brief)
     assert match["matched"] and match["name_only"]

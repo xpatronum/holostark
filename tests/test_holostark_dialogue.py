@@ -113,8 +113,8 @@ class Profile:
 
 
 class Input:
-    def __init__(self, profile, mode, native, recognizer, *, wake_factory=None):
-        assert mode == "dialogue" and not native
+    def __init__(self, profile, mode, native, recognizer, *, wake_factory=None, wake_name, minimum_db, stopped):
+        assert mode == "dialogue" and not native and wake_name == "Джарвис"
         self.closed = False
 
     def feed(self, pcm, follow_up=False):
@@ -132,16 +132,18 @@ class Input:
 def lab(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLOSTAR_INBOX", str(tmp_path))
     monkeypatch.setattr("src.asr.live_signal.Listener", Input)
-    monkeypatch.setenv("HOLOSTARK_MIC", "off")
+    monkeypatch.delenv("HOLOSTARK_MIC", raising=False)
     model = Model()
     voice = Voice(model)
     registry = Registry()
     registry.add("text", "codex", "Codex", lambda: model)
     registry.add("speech", "tts", "Voice", lambda: voice)
-    app = live.create_app(tmp_path / "fake", native=False, providers=registry)
+    registry.add("asr", "stub", "Test", lambda: pytest.fail("Unexpected ASR startup"))
+    config = live.ConsoleConfig(voice={"wake_name": "Джарвис"})
+    app = live.create_app(tmp_path / "fake", native=False, providers=registry,
+                          profile_factory=Profile, console_config=config)
     with TestClient(app, base_url=BASE) as client:
-        assert client.get("/api/status").json()["profile"] is None
-        app.state.profile = Profile(None)
+        assert client.get("/api/status").json()["profile"]["ready"]
         token = re.search('name="voice-token" content="([^"]+)', client.get("/").text)[1]
         yield client, token, model, voice
 

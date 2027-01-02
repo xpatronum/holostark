@@ -1,163 +1,101 @@
-# Microphone setup and speaker verification
+# Voice input
 
-Use the [voice profile page](http://127.0.0.1:8097/profile) to enroll your voice and test recognition against background audio. Use the [voice console](http://127.0.0.1:8097/) for a conversation. The profile page can play a fixed test reply when it recognizes you.
-
-Choose **EN** or **RU** at the top right to change the interface language. The browser remembers this setting across the assistant, screen and voice profile. Enrollment phrases stay in Russian because the server checks each transcript against the sentence on screen. Read each phrase as written.
-
-## Choose a capture mode
-
-The profile and console show a selector only when both modes are available. On macOS, the browser microphone is selected automatically. Change the input device in your browser or system settings. Opening either page leaves the microphone off.
-
-- **Windows** captures the microphone and the PC's playback audio through WASAPI. Choose this mode in WSL when a movie is playing through the same PC. The playback channel gives the echo canceller a reference signal. It cannot capture playback from a separate TV.
-- **Browser** uses the browser's default microphone and built-in echo cancellation. This mode works without a separate Windows playback channel or the Windows capture helper.
+HoloStark can send microphone audio or a WAV file to a recognizer you choose. The assistant, recognition, activation, speaker verification and [speech output](speech.md) have separate settings. The base install works with just text. The launcher leaves model files and inference processes under your control.
 
 ## Install the microphone dependencies
 
-Install the [`stt` or `all` extra](../README.md#choose-an-installation), Git, CMake and a C++ toolchain. With an activated installation, run `holostark run`. To launch from a checkout with uv, run
+From the repository root in an active virtual environment, run `uv pip install '.[stt]'`. The extra includes NumPy for signal processing and soxr for file resampling. The browser handles capture on Linux, macOS, WSL and Windows. No GPU is required by these clients.
 
-```sh
-uv run --locked --extra stt holostark run
-```
-
-The base console leaves voice dependencies alone. With the STT dependencies present, the launcher builds the CPU library from a pinned [audio.cpp](https://github.com/0xShug0/audio.cpp) checkout and downloads the weights below. The default setup includes the [noncommercial Jarvis model](#microphone-settings). Use `--no-mic` to skip microphone preparation. The console starts with capture off.
-
-The installer verifies SHA-256 before using model files. It leaves mismatched files in place and reports the problem. With the dependencies and weights installed, a normal launch reuses them without downloading models or running CMake. Set `AUDIOCPP_SRC` to use your own audio.cpp source tree with GigaAM v4 and open_wake_word support.
-
-To prepare these files ahead of time, run `holostark setup stt`. Use `holostark setup mic` for browser input without the Windows capture helper. Add `--no-download` to skip remote weights and provide files under the [workspace](../README.md#python-environments). This flag still allows dependency installation, native source downloads and local GGUF imports.
-
-| Source | Destination |
-|---|---|
-| [GigaAM v4 GGUF](https://huggingface.co/amx-community/GigaAM-v4-GGUF) | `.models/speaker-probe/gigaam-v4-rnnt-q8_0.gguf` |
-| `voxceleb_resnet34_LM.onnx` from [WeSpeaker ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/tree/f0c48c298fd835726c27956a5d617bad7115627e) | `.models/Wespeaker--resnet34/model.onnx` |
-| `silero_vad_v6.onnx` from faster-whisper 1.2.1 | `.models/speaker-probe/silero_vad_v6.onnx` |
-| [Jarvis v2](https://huggingface.co/justatom/holostark-jarvis-v2-gguf) | `.models/wakeword/jarvis-v2.gguf` |
-
-### Transcribe a WAV file
-
-```sh
-holostark setup stt
-holostark transcribe recording.wav
-```
-
-The second command streams a 16-bit PCM WAV file to the local GigaAM recognizer and prints the final text. Stereo input is mixed to mono and resampled to 16 kHz as needed. This command never opens a microphone, starts the console, sends a request to an assistant or downloads weights. It skips speaker verification and wake detection.
-
-### Optional WASAPI capture
-
-`holostark setup stt` also prepares Windows capture on native Windows and on WSL with Windows interop. To prepare just this helper, run `holostark setup capture`. In WSL this uses `py.exe` and `wslpath` to install PyAudioWPatch, NumPy and soxr into an isolated folder under Windows local application data. On native Windows the same packages come from the `capture` extra in the active environment. The command lists the available devices without recording audio.
-
-For echo cancellation, put SpeexDSP under `.models/speaker-probe/`. Use `libspeexdsp.so.1` from `libspeexdsp1` in WSL or `libspeexdsp.dll` on native Windows. Browser capture remains available without this library.
-
-## Microphone settings
-
-These defaults work without a config file. Put overrides in `configs/console.local.yaml` under the workspace. A microphone-only file uses the default Codex harness.
-
-```yaml
-microphone:
-  enabled: true
-  auto_setup: true
-  wake_word:
-    source: hf://justatom/holostark-jarvis-v2-gguf
-    threshold: 0.94
-```
-
-- Set `enabled: false` to disable microphone preparation and input. The `--no-mic` flag and `HOLOSTARK_MIC=off` override YAML for the console.
-- Set `auto_setup: false` to use a manually prepared microphone without installing anything during launch. You can still prepare input with `holostark setup stt`.
-- Set `wake_word: null` to skip the bundled detector even if already cached. The standard listener still recognizes an exact leading name in the transcript. A separately registered wake plugin takes precedence over the built-in detector.
-- `threshold` controls acoustic detection and must be between 0 and 1, exclusive. Lower values can increase false activations. The speaker verification threshold is independent.
-- `source` can be a public `hf://OWNER/REPOSITORY` mirror or a local file relative to the YAML file. For explicit setup, `--wake-model` overrides the source. The cached Jarvis v2 file must match SHA-256 `40437373cd176bd68407f128cc3c04c24b87b5864b767745a52836368c33b395`.
-
-Jarvis v2 contains converted [openWakeWord](https://github.com/dscripka/openWakeWord#license) components. The weights are licensed for **noncommercial use** under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). To avoid downloading them, disable the bundled model before the first launch.
-
-## Start the console
-
-Stop any keyboard-only server first. Start the console without `--no-mic` and leave `HOLOSTARK_MIC` unset.
-
-```sh
-uv run --locked --extra stt holostark run
-```
-
-On Linux or WSL, you can also run the console in a detached tmux session.
-
-```bash
-tmux new-session -d -s jarvis-live 'exec uv run --locked --extra stt holostark run'
-```
-
-Once the server is ready, check its status.
-
-```bash
-curl -fsS http://127.0.0.1:8097/api/status
-```
-
-If `profile` is `null`, check the WeSpeaker model path and the Python dependencies. Use `tmux capture-pane -pt jarvis-live` to inspect the log and `tmux send-keys -t jarvis-live C-c` to stop the server.
-
-## Enroll your voice
-
-Open the [profile page](http://127.0.0.1:8097/profile) in your browser. Reload it after a server restart or a device change. Opening the page leaves the microphone off.
-
-1. Pause any background playback and check the capture mode. Sit at your usual distance from the microphone.
-2. Press **Record phrase 1**, wait for the listening indicator, read the entire sentence on screen, then stay quiet for one second.
-3. Repeat for the next two prompts. You can add a fourth sample with a different intonation. Each recording attempt lasts up to 25 seconds.
-4. Turn on the microphone and start a short request in Russian with “Jarvis”. For example, ask whether the assistant can hear you. A voice match with the wake word at the start of the phrase ends the listening session on the profile page. If you enabled the test reply and [created the WAV file](#create-a-test-reply), the page plays it. Other speech that matches your profile appears as text.
-
-Listening lasts up to two minutes or until the wake word and speaker checks pass. Press **Stop** to cancel the current recording. For a live answer, switch to the [voice console](http://127.0.0.1:8097/).
-
-## Test with background audio
-
-1. Play a movie through the PC speakers. In Windows mode, check that the background level changes with the soundtrack.
-2. Press **Check background** and stay silent for 20 seconds. The counter shows false matches. Voice replies are disabled during this test.
-3. If you see false matches, raise the threshold above the highest background score and try another scene.
-4. With the movie still playing, turn on the microphone and allow a few seconds for echo cancellation to adapt. Try three different requests, starting a new listening session after each successful one.
-5. Compare your similarity scores with the highest background score. If they overlap, move the microphone closer, check the selected devices and add another clean enrollment sample. Keep the threshold above the scores from other voices.
-
-## How recognition works
-
-In Windows mode, a helper process pipes microphone and playback audio into WSL as 16 kHz PCM16. SpeexDSP cancels echo. Silero voice activity detection (VAD) marks utterance boundaries. The listener buffers at most 405 frames of 32 ms per utterance in memory. WeSpeaker verifies each completed utterance before GigaAM v4 RNN-T Q8_0 transcribes it on the CPU through audio.cpp. This order adds recognition time after the end of speech.
-
-The console silently drops rejected phrases, including follow-ups and stop commands. The profile page can show diagnostic similarity scores. Noise tests never invoke recognition. Only explicit enrollment can transcribe a prompt before a profile exists.
-
-When enabled, Jarvis v2 processes up to the first 1.75 seconds of each utterance, including audio buffered before VAD fired. It uses the same audio.cpp CPU library as GigaAM. The default detection threshold is 0.94. A hit lets the listener correct a plausible mistranscription of the leading name, such as “Джарвиш” or “Java”. Outside enrollment, the server verifies the speaker before transcription. The optional `verify_wake` hook on `ISpeakerProfile` defaults to `verify`. An exact leading name still works if the detector misses. An unrelated phrase cannot trigger a command on the strength of a detector hit alone.
-
-WeSpeaker compares the complete utterance and shorter windows against your averaged voice profile. Automatic thresholds depend on trimmed speech duration and whether a conversation is active. A manual threshold overrides both adjustments. Short, quiet or inconsistent utterances may fail verification. A provisional match during speech cannot trigger a reply. Recordings and cloned voices can fool the check. Never rely on it to authorize sensitive actions.
-
-Developers can replace the recognizer or speaker profile through [`IRecognitionProvider` and `ISpeakerProfile`](../src/asr/mask.py). The recognizer accepts mono 16 kHz float32 samples. `push` returns the cumulative transcript and `finish` returns the final text. See the [provider guide](holostark.md#provider-interfaces).
-
-## Continue without repeating the name
-
-In the main console, enable the microphone and say “Jarvis” or “Jarvis, check the connection”. An isolated name opens a 180-second window. As the first turn in a new conversation it gets “Слушаю, сэр.” Later, after the window closes, an isolated name gets “Слушаю.” With speech off, the reply appears as text only. This exchange skips the agent and stays out of its history. Configure these phrases with `speech.wake_reply` and `speech.repeat_wake_reply`. The timer restarts after each accepted voice request and when the server finishes streaming its answer. During the window, a verified utterance can reach the selected provider without a wake word. This includes background speech if it matches the profile. The microphone stays on until you mute, disconnect or leave the console. When the timer expires, say the name again.
-
-During the window, say just the name, “Подожди” or “Остановись” to interrupt silently and keep listening. A new question also replaces the current answer. “Стоп, а почему так?” is a question. These shortcuts require the same speaker verification as other commands.
-
-Say “stop” or “стоп” during the window, use the interrupt button, start a new conversation or mute to close the window. Verification failures do not prolong it. Typed input cannot open a window. Reconnecting starts with no active window. The two-minute profile check on `/profile` is independent.
-
-Configure the `voice` section of your existing console YAML. Defaults are shown below. Setting `follow_up_seconds` to 0 restores a wake word per command and the two-minute microphone timer. The profile slider sets a fixed similarity threshold. Choose **Auto** to use the duration bands again.
+1. Start a service that implements [audio transcription](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create) or register a [recognition plugin](#custom-providers). A chat completions endpoint alone cannot transcribe a WAV file.
+2. Copy the `voice.stt` section from [voice.example.yaml](../configs/voice.example.yaml) into `configs/console.local.yaml`. Keep your existing harness, board and other settings. If you have a `voice` block already, put `stt` inside it.
+3. Enter the service's API root and model ID. Run `holostark run`, open [Assistant](http://127.0.0.1:8097/#voice), click the microphone, grant browser permission and say one sentence. After a short pause the microphone turns off and the assistant receives the transcript.
 
 ```yaml
 voice:
-  follow_up_seconds: 180
-  minimum_seconds: 0.24
-  brief_threshold: 0.22  # under 0.6 s
-  short_threshold: 0.27  # 0.6 to under 1.0 s
-  medium_threshold: 0.32  # 1.0 to under 1.5 s
-  long_threshold: 0.37  # 1.5 s and above
-  follow_up_discount: 0.02  # automatic mode only, with a floor of 0.20
+  stt:
+    provider: openai_compatible
+    base_url: http://127.0.0.1:9000/v1
+    model: your-transcription-model
+    # language: ru
+    # api_key: "${STT_API_KEY}"
 ```
 
-Check both missed commands and false matches on the profile page before changing thresholds. Set `follow_up_seconds: 0` to require the name on every command.
+The HTTP client sends `POST /audio/transcriptions` relative to `base_url`. It uses multipart fields `model`, optional `language` and `file` (mono PCM16 WAV, 16 kHz). The response must be JSON with a string `text`. The server sees the complete utterance, including any wake name. Configure keys as environment variable references. The client sends them as Bearer tokens. Use HTTPS for remote endpoints.
 
-## Local data
+## Microphone settings
 
-The profile page keeps microphone recordings and transcripts off disk. The file `outputs/live_voice/profile.json` stores speaker embeddings, a model ID and the threshold setting. **Delete profile** removes that file. **Clear** clears the on-screen history. The optional `outputs/live_voice/response.wav` contains only the test reply.
+| Settings under `voice` | What happens when you click the microphone |
+|---|---|
+| No recognizer | The console hides microphone controls. Typed chat and configured TTS remain available. |
+| `stt` only | Manual mode records one phrase per click. No wake name or enrollment is required. |
+| `stt` and `wake_name` | The recognizer receives **every** detected phrase while listening. The console checks the leading words in the transcript before routing a command. |
+| `stt` and `wakeword` | A detector receives up to the first 1.75 seconds. Only a hit admits the full phrase to recognition, except during an active follow-up window. |
+| Any input mode plus `speaker` | Each command must first pass the configured speaker check. [Enroll](#enroll-your-voice) before using the microphone. |
 
-The console listens on the loopback interface and can access the Windows microphone. Keep it private. See [data flow](holostark.md#data-flow) for what the assistant sends to each provider during a conversation.
+These modes also work with a registered `asr` plugin in place of `voice.stt`. The server picks the detector and speaker encoder. Registering a detector alone leaves activation unchanged.
 
-## Create a test reply
+**For a detector service**, add this block under `voice` next to `stt`. The URL points to the exact operation, including any required trailing slash. This is a small HoloStark-specific protocol.
 
-To play a sample on the profile page, save a short WAV file as `outputs/live_voice/response.wav`. The console uses [the selected speech service](speech.md) for dialogue replies.
-
-## Tests
-
-After installing the [test dependencies](../README.md#tests), run the microphone and profile tests with fixtures. These tests do not record from your microphone.
-
-```bash
-uv run --locked --group dev python -m pytest -q tests/test_live_voice.py tests/test_live_gigaam.py tests/test_voice_profile.py
+```yaml
+  wakeword:
+    provider: http
+    base_url: http://127.0.0.1:9002/detect
+    # api_key: "${WAKE_API_KEY}"
+  wake_name: "Окей Луна"
+  follow_up_seconds: 0
 ```
+
+The detector receives `POST` with `Content-Type: audio/wav` and a mono PCM16 WAV at 16 kHz. Return JSON such as `{"detected":true,"score":0.97}`. The boolean `detected` is required. An optional numeric `score` must be between 0 and 1. Set the keyword and sensitivity on the detector. An error stops that recording and leaves text chat usable. A miss never falls back to full transcription.
+
+With a detector, the optional `wake_name` supplies the UI hint and helps recognize local commands such as “Окей Луна, стоп”. A detector hit can admit a transcript that omits the name. For name-only activation, omit `wakeword` and set `wake_name` to one or more words. The match ignores case and punctuation.
+
+### Continue without repeating the name
+
+After an activated request, the next phrases can go straight to STT for `voice.follow_up_seconds` (default 180, range 0–900). A voice turn renews the window. A configured speaker check still runs. Set the value to `0` to require activation each time. Manual input always ends after one phrase. With a positive follow-up window the microphone stays on until muted or disconnected, even after the window expires. Other listening sessions have a 120-second limit.
+
+Say “Подожди” to interrupt and keep the window open or “Стоп” to close the window. **Mute** stops capture. An HTTP request already sent may finish at its service. A late detector result cannot start transcription after mute.
+
+Use `microphone.enabled: false` in YAML or `holostark run --no-mic` for one launch to disable capture. Adjust `microphone.minimum_db` (default −44 dBFS, range −80 to −10) to set the local energy threshold. A less negative value rejects quieter sounds. The gate uses frame level and silence, so background noise can still trigger it. A phrase is bounded to about 13 seconds. Test in your room before enabling extended listening.
+
+## Transcribe a WAV file
+
+```sh
+holostark transcribe recording.wav --config configs/console.local.yaml
+holostark transcribe recording.wav --asr stt
+```
+
+This sends a recording directly to the chosen recognizer, even with microphone capture disabled. The command skips the detector, speaker profile, assistant and TTS. Use 16-bit mono or stereo PCM WAV. HoloStark mixes stereo to mono and resamples to 16 kHz. The HTTP client accepts up to ten minutes per file. `--asr ID` overrides `HOLOSTARK_DEFAULT_ASR`. The default is the first registered recognizer. An unknown ID fails without sending audio to another provider.
+
+## Custom providers
+
+Install an importable Python module in the same environment and set `HOLOSTARK_PLUGINS` to its name. Separate multiple names with commas. Only load trusted code. The module runs in the console process and receives audio. Implement only the [interfaces](../holostark/stt.py) you need.
+
+```python
+# local_audio.py
+from my_audio_package import Detector, Encoder, Recognizer
+
+
+def register(registry):
+    registry.add("asr", "offline", "Local STT", Recognizer)
+    registry.add("wake", "keyword", "Local wake word", Detector)
+    registry.add("speaker", "owner", "Local speaker", Encoder)
+```
+
+Select `voice.wakeword: keyword` and `voice.speaker: owner` to use these plugins. With a single recognizer you can omit `voice.stt`. Python factories take no arguments. The reader passes mono float32 at 16 kHz. For other service formats, implement `IRecognitionProvider` or `IWakeDetector`. For speaker embeddings, supply an `ISpeakerEncoder` with a stable `encoder_id`, an integer `dimensions` and a callable returning a finite unit vector of that size. Change the ID whenever embeddings become incompatible. See [provider interfaces](holostark.md#provider-interfaces).
+
+## Enroll your voice
+
+With a speaker encoder configured, open [Profile](http://127.0.0.1:8097/profile). Check the displayed recognizer, then read three Russian prompts as shown. Enrollment sends these samples to that recognizer to check the text before updating your profile. The built-in profile stores embeddings and settings in `outputs/live_voice/profile.json` under `HOLOSTARK_HOME`. Protect this file as personal data. A plugin or remote service may have its own retention policy. The noise test skips recognition and wake detection.
+
+The microphone is unavailable if the selected speaker encoder or detector cannot be loaded. A changed encoder may require a new profile. Back up the existing profile before moving it aside. Speaker matching is a convenience filter and can make mistakes.
+
+## Optional Windows capture
+
+The browser is sufficient for ordinary dictation. For WASAPI loopback capture on Windows or WSL, provide your own SpeexDSP library. Set `HOLOSTARK_SPEEX_LIBRARY` to its path or place `libspeexdsp.dll` (native Windows) or `libspeexdsp.so.1` (WSL) in `HOLOSTARK_HOME/lib`. Run `holostark setup capture` to check devices. WSL requires `py.exe` and `wslpath` and installs helper dependencies into an isolated Windows target on explicit setup. On native Windows install `.[stt,capture]` for WASAPI support. The console offers Windows capture only when the library and devices are available.
+
+## Migrating an existing install
+
+- Remove `microphone.auto_setup` and `microphone.wake_word`. The YAML validator rejects retired fields. The [previous guide](https://github.com/xpatronum/holostark/blob/bccd33c3abde8a2bf54fe1e75ae2ebbee1b7c80c/docs/live-voice.md) describes the earlier runtime.
+- Replace `holostark setup stt`, `setup mic` and `setup voice` with the package extra and an explicit provider. Existing weights and environments stay on disk. A clean virtual environment keeps old packages separate.
+- If you relied on speaker checks, configure a compatible encoder and enroll before enabling capture. Without `voice.speaker` or an injected profile, **any nearby speaker** can use an active microphone.
+- Run `holostark doctor` to check local dependencies. `GET /api/status` shows registered labels, microphone availability and activation mode. Service connectivity is tested when used. See [speech output migration](speech.md#moving-from-the-bundled-runtime) for the independent TTS changes.

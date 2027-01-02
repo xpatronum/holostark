@@ -24,6 +24,10 @@ APP_HEADER
       <div class="panel-body">
         <select id="source" aria-label="Источник микрофона" data-en-aria-label="Microphone source" hidden></select>
         <p id="device" class="hint"></p>
+        <label id="asrSetting" hidden>
+          <span data-en="Speech recognition">Распознавание</span>
+          <select id="asr" disabled></select>
+        </label>
         <div id="monitor">
           <canvas id="wave" aria-label="Уровень звука после обработки" data-en-aria-label="Processed audio level"></canvas>
           <div class="levels"><span id="level">Вход · —</span><strong id="vad">Ожидание</strong><span id="render">Фон · —</span></div>
@@ -33,7 +37,7 @@ APP_HEADER
           <button class="primary" id="start" disabled data-en="Record a phrase">Записать фразу</button>
           <button id="stop" disabled data-en="Stop">Стоп</button>
         </div>
-        <p id="message" role="status" data-en="Connecting to models…">Подключаю модели…</p>
+        <p id="message" role="status" data-en="Loading profile…">Загружаю профиль…</p>
         <div id="partial" hidden></div>
         <div class="line sample-controls">
           <label data-en="Test reply"><input id="reply" type="checkbox" checked> Тестовый ответ</label>
@@ -80,7 +84,7 @@ APP_HEADER
     <div class="panel-body" id="list"><p class="hint" data-en="Voice checks appear here. Rejected phrases stay hidden.">Здесь появятся результаты проверки. Текст отклонённых фраз скрыт.</p></div>
   </section>
   <footer>
-    <p data-en="Audio is processed locally. Only the numeric profile and threshold are saved. The microphone turns off when you stop it, get a reply or run out of time.">Звук обрабатывается локально. Сохраняются только числовой профиль и порог. Микрофон работает до остановки, ответа или конца таймера.</p>
+    <p data-en="Configured voice services receive your microphone audio. The microphone turns off when you stop it, get a reply or run out of time.">Звук микрофона передаётся настроенным голосовым сервисам. Микрофон работает до остановки, ответа или конца таймера.</p>
     <a href="/#voice" data-en="Back to assistant →">К ассистенту →</a>
   </footer>
 </main>

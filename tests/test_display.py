@@ -217,7 +217,7 @@ def test_display_can_be_disabled_or_replaced(runtime):
 
 def test_voice_requires_a_verified_wake_request(runtime, monkeypatch):
     class Input:
-        def __init__(self, profile, mode, native, recognizer, *, wake_factory=None):
+        def __init__(self, profile, mode, native, recognizer, *, wake_factory=None, wake_name, minimum_db, stopped):
             assert mode == "dialogue" and not native and wake_factory is None
 
         def feed(self, data, follow_up=False):
@@ -232,8 +232,10 @@ def test_voice_requires_a_verified_wake_request(runtime, monkeypatch):
             return {"ready": True}
 
     monkeypatch.setattr("src.asr.live_signal.Listener", Input)
-    with connected(runtime) as (_, ws, app):
-        app.state.profile = Profile()
+    monkeypatch.delenv("HOLOSTARK_MIC")
+    runtime[0].add("asr", "stub", "Test", lambda: pytest.fail("Unexpected ASR startup"))
+    config = console.ConsoleConfig(voice={"wake_name": "Джарвис"})
+    with connected(runtime, console_config=config, profile_factory=lambda _: Profile()) as (_, ws, app):
         ws.send_json({"type": "mic", "source": "browser"})
         assert ws.receive_json()["type"] == "listening"
         for value in (1, 2, 3):

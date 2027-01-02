@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import re
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (BaseModel, ConfigDict, Field, JsonValue, SecretStr, ValidationError,
@@ -20,6 +20,7 @@ class Settings(BaseModel):
 
 
 class Endpoint(Settings):
+    trim_path: ClassVar[bool] = True
     base_url: str
     api_key: SecretStr | None = None
 
@@ -31,7 +32,7 @@ class Endpoint(Settings):
                 or url.username is not None or url.query or url.fragment
                 or re.search(r"[\s\\?#]", value)):
             raise ValueError("use an HTTP(S) base URL without credentials, query or fragment")
-        return value.rstrip("/")
+        return value.rstrip("/") if cls.trim_path else value
 
     @field_validator("api_key", mode="before")
     @classmethod
@@ -69,8 +70,35 @@ class SpeechEndpoint(Endpoint):
         return self
 
 
+class TranscriptionEndpoint(Endpoint):
+    provider: Literal["openai_compatible"]
+    label: str = Field(default="STT", max_length=80)
+    model: str
+    language: str | None = Field(default=None, max_length=32)
+
+
+class WakeEndpoint(Endpoint):
+    # This URL targets the detector itself, not an API root.
+    trim_path = False
+    provider: Literal["http"]
+
+
+ProviderId = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,48}$")]
+
+
 class VoiceSettings(VoicePolicy):
     tts: SpeechEndpoint | None = None
+    stt: TranscriptionEndpoint | None = None
+    wakeword: WakeEndpoint | ProviderId | None = None
+    wake_name: str | None = Field(default=None, min_length=1, max_length=64)
+    speaker: ProviderId | None = None
+
+    @field_validator("wake_name")
+    @classmethod
+    def validate_name(cls, value):
+        if value is not None and not any(char.isalnum() for char in value):
+            raise ValueError("the wake name must contain a word")
+        return value.strip() if value is not None else None
 
 
 class BoardSettings(Settings):
@@ -147,24 +175,9 @@ class RethinkSettings(Settings):
         return self
 
 
-class WakeWord(Settings):
-    """Source of the checksum-pinned Jarvis v2 model, or a local copy of that file."""
-
-    source: str = "hf://justatom/holostark-jarvis-v2-gguf"
-    threshold: float = Field(default=0.94, gt=0, lt=1)
-
-    @field_validator("source")
-    @classmethod
-    def validate_source(cls, value: str) -> str:
-        if "://" in value and not re.fullmatch(r"hf://[\w-]+/[\w-][\w.-]*", value):
-            raise ValueError("expected a local file or hf://owner/repository")
-        return value
-
-
 class MicrophoneSettings(Settings):
     enabled: bool = True
-    auto_setup: bool = True
-    wake_word: WakeWord | None = Field(default_factory=WakeWord)
+    minimum_db: float = Field(default=-44, ge=-80, le=-10)
 
     @property
     def active(self) -> bool:
@@ -426,9 +439,6 @@ def load_config(path: str | Path | None = None) -> ConsoleConfig:
         board = config.board
         if board and board.agent_directory:
             board.agent_directory = str((path.parent / Path(board.agent_directory).expanduser()).resolve())
-        wake = config.microphone.wake_word
-        if wake and not wake.source.startswith("hf://"):
-            wake.source = str((path.parent / Path(wake.source).expanduser()).resolve())
         return config
     except ValidationError as exc:
         # Never echo the source YAML, credentials or arbitrary endpoint parameters.

@@ -26,11 +26,13 @@ class HoloStar:
 
     def __init__(self, output: IOutput):
         self.output = output
+        self.wake_name = None
 
-    @staticmethod
-    def _command(text: str) -> str:
+    def _command(self, text: str) -> str:
         tokens = words(text)
-        if is_call(text):
+        if self.wake_name and is_call(text, self.wake_name):
+            tokens = tokens[len(words(self.wake_name)):]
+        elif is_call(text):
             tokens = tokens[1:]
         if tokens[:1] in (["пожалуйста"], ["please"]):
             tokens = tokens[1:]
