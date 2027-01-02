@@ -11,13 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from src.holostark.app import create_app
-from src.holostark.config import RethinkSettings
-from src.holostark.live_activity import Durations, markers
-from src.holostark.live_status import LiveStatus
-from src.holostark.rethink_activity import ActivityIndex, ActivityLog, _key, _summary
-from src.holostark.rethink_journal import RethinkJournal
-from src.holostark.workspace import ActivityEvent, TraceBatch
+from holostark.app import create_app
+from holostark.config import RethinkSettings
+from holostark.live_activity import Durations, markers
+from holostark.live_status import LiveStatus
+from holostark.rethink_activity import ActivityIndex, ActivityLog, _key, _summary
+from holostark.rethink_journal import RethinkJournal
+from holostark.workspace import ActivityEvent, TraceBatch
 
 BASE = "http://127.0.0.1:8097"
 PATH = "/api/workspace/live-status"
@@ -327,7 +327,7 @@ def test_global_roadmap_is_unambiguous(tmp_path):
 
 def test_native_live_status_uses_token_and_never_takes_a_path(tmp_path, monkeypatch):
     pytest.importorskip("rethinkdb")
-    from src.holostark.rethink import RethinkWorkspace
+    from holostark.rethink import RethinkWorkspace
 
     config = tmp_path / "console.yaml"
     sources = tmp_path / "observer.toml"

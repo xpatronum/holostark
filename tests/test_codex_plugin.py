@@ -14,8 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from plugins.holostark import server as plugin
-from src.holostark.app import create_app
-from src.holostark.live_summary import summarize
+from holostark.app import create_app
+from holostark.live_summary import summarize
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/holostark"
@@ -87,7 +87,7 @@ def board():
 
 
 def test_projection_distinguishes_executions_questions_and_partial_usage(monkeypatch):
-    monkeypatch.setattr("src.holostark.live_summary.time_ns", lambda: 10_000_000_000)
+    monkeypatch.setattr("holostark.live_summary.time_ns", lambda: 10_000_000_000)
     data = board()
     limits = {
         "observed_ms": 6000,
@@ -140,7 +140,7 @@ def test_summary_endpoint_requires_console_token_and_does_not_expose_raw_fields(
     tmp_path, monkeypatch
 ):
     pytest.importorskip("rethinkdb")
-    from src.holostark.rethink import RethinkWorkspace
+    from holostark.rethink import RethinkWorkspace
 
     config = tmp_path / "console.yaml"
     config.write_text(

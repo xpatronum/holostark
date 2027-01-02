@@ -8,10 +8,10 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from src.holostark.app import create_app
-from src.holostark.config import RethinkSettings
-from src.holostark.errors import Conflict
-from src.holostark.workspace import (
+from holostark.app import create_app
+from holostark.config import RethinkSettings
+from holostark.errors import Conflict
+from holostark.workspace import (
     AnswerQuestion,
     Message,
     MoveTask,
@@ -33,7 +33,7 @@ REPLY = {"run": "catalog", "id": "q-123", "revision": 1, "answer": "Да"}
 
 def test_question_protocol(monkeypatch, tmp_path):
     pytest.importorskip("rethinkdb")
-    from src.holostark.rethink import RethinkWorkspace
+    from holostark.rethink import RethinkWorkspace
 
     config = tmp_path / "console.yaml"
     config.write_text("board: {type: rethinkdb}\n")
@@ -68,7 +68,7 @@ def test_question_protocol(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(not os.getenv("HOLOSTARK_TEST_RETHINKDB_PORT"), reason="Requires a test RethinkDB server")
 def test_questions_atomic_delivery_and_isolation():
-    from src.holostark.rethink import RethinkWorkspace, r
+    from holostark.rethink import RethinkWorkspace, r
 
     async def run():
         database = "test_questions_" + uuid4().hex

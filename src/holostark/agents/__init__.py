@@ -3,5 +3,6 @@
 from ..agent import AgentState, IAgent, RunResult
 from .catalog import AgentSpec
 from .runtime import AgentError, LocalAgent, load_agent
+from .telegram import ChannelMonitor
 
-__all__ = ["AgentError", "AgentSpec", "AgentState", "IAgent", "LocalAgent", "RunResult", "load_agent"]
+__all__ = ["ChannelMonitor", "AgentError", "AgentSpec", "AgentState", "IAgent", "LocalAgent", "RunResult", "load_agent"]

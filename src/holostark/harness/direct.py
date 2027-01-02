@@ -2,7 +2,7 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from src.llm.mask import ILLMProvider
+from ..llm.mask import ILLMProvider
 from .mask import AgentEvent, AgentRequest, IAgentHarness, TextDelta, TurnCompleted
 
 

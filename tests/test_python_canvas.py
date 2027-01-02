@@ -8,12 +8,12 @@ from fastapi.testclient import TestClient
 import pytest
 from pydantic import ValidationError
 
-from src.harness.codex import CodexHarness
-from src.holostark.app import create_app
-from src.holostark.config import ConsoleConfig
-from src.holostark.errors import ProviderError
-from src.holostark.python_canvas import AnalysisRequest, DockerPython, Figure
-from src.holostark.registry import build_registry
+from holostark.harness.codex import CodexHarness
+from holostark.app import create_app
+from holostark.config import ConsoleConfig
+from holostark.errors import ProviderError
+from holostark.python_canvas import AnalysisRequest, DockerPython, Figure
+from holostark.registry import build_registry
 
 BASE = "http://127.0.0.1:8097"
 LAYOUT = {"title": {"text": "Sales"}, "xaxis": {"title": {"text": "Day"}},

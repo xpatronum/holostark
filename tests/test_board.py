@@ -9,10 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from src.holostark import app
-from src.holostark.analytics import BoardAnalytics
-from src.holostark.board import BoardQuery, HoloStarReader, Workspace
-from src.holostark.errors import ProviderError
+from holostark import app
+from holostark.analytics import BoardAnalytics
+from holostark.board import BoardQuery, HoloStarReader, Workspace
+from holostark.errors import ProviderError
 
 BASE = "http://127.0.0.1:8097"
 WORKSPACE = {

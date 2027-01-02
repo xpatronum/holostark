@@ -8,13 +8,13 @@ def isolated_console_settings(monkeypatch, tmp_path_factory):
     # Keep explicit config paths (including disposable RethinkDB fixtures) usable.
     # The default config location is independent of the UI and model asset paths.
     monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)
-    monkeypatch.setattr("src.holostark.config.ROOT", tmp_path_factory.getbasetemp())
+    monkeypatch.setattr("holostark.config.ROOT", tmp_path_factory.getbasetemp())
 
 
 @pytest.fixture
 def voice_packages(monkeypatch):
     """Set the import inventory for tests that exercise optional provider selection."""
-    from src.holostark import features
+    from holostark import features
 
     def select(*names):
         packages = {module for name in names for module in features.FEATURES[name]}

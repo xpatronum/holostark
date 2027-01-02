@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .agents import Assignment, Followup, HarnessRuntime
+from .jobs import Assignment, Followup, HarnessRuntime
 from .config import ControlId, Settings
 from .errors import ProviderError
 

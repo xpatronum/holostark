@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from src.asr.policy import VoicePolicy
+    from .asr.policy import VoicePolicy
 
     Samples = NDArray[np.float32]
 else:
@@ -154,6 +154,6 @@ def speaker_profile(
     path: Path, *, encoder: ISpeakerEncoder, policy: "VoicePolicy | None" = None
 ) -> ISpeakerProfile:
     """Create a local profile using the supplied encoder. Requires NumPy."""
-    from src.asr.voice_profile import VoiceProfile
+    from .asr.voice_profile import VoiceProfile
 
     return VoiceProfile(path, encoder=encoder, policy=policy)

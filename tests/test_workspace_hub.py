@@ -22,7 +22,7 @@ def hub(monkeypatch):
         pytest.skip("Set HOLOSTARK_TEST_DB_PORT to a local RethinkDB port")
     from rethinkdb import RethinkDB
 
-    from src.holostark.hub import cli
+    from holostark.hub import cli
 
     r = RethinkDB()
     name = "test_hub_" + uuid4().hex
@@ -54,7 +54,7 @@ def hub(monkeypatch):
             assert len(pending) == 2
             start = json.loads(pending[0].read_text())
             assert "secret" not in str(start)
-            server = subprocess.Popen([sys.executable, "-B", "-m", "src.holostark.hub"])
+            server = subprocess.Popen([sys.executable, "-B", "-m", "holostark.hub"])
             with httpx.Client(
                 transport=httpx.HTTPTransport(uds=str(sock)), base_url="http://127.0.0.1"
             ) as client:
@@ -89,7 +89,7 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
     for key in ("RUN", "AGENT_ID"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOLOSTARK_AGENTS_DIR", str(tmp_path / "agents"))
-    command = [sys.executable, "-B", "-m", "src.holostark.hub.cli"]
+    command = [sys.executable, "-B", "-m", "holostark.hub.cli"]
 
     def invoke(*args):
         subprocess.run([*command, *args], check=True, timeout=8, capture_output=True)
@@ -119,8 +119,8 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
 
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
 
     config = ConsoleConfig.model_validate({
         "board": {"type": "workspace", "interactive": True, "socket": str(socket),
@@ -145,10 +145,10 @@ def test_interrupted_sdk_pass_beats_its_delayed_workspace_echo_only(hub, tmp_pat
 
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
-    from src.holostark.sdk import load_agent
-    from src.holostark.sdk.catalog import create
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
+    from holostark.agents import load_agent
+    from holostark.agents.catalog import create
 
     client, socket = hub
     spec = create(tmp_path, "poll", "channel", "Poll", "basic")
@@ -159,7 +159,7 @@ def test_interrupted_sdk_pass_beats_its_delayed_workspace_echo_only(hub, tmp_pat
         raise ConnectionError
 
     worker = load_agent(spec, interrupt)
-    with patch("src.holostark.sdk.runtime.time") as clock, pytest.raises(ConnectionError):
+    with patch("holostark.agents.runtime.time") as clock, pytest.raises(ConnectionError):
         clock.time_ns.return_value = 1_000_000
         worker.run()
     with pytest.raises(ValueError, match="no longer owns"):
@@ -224,10 +224,10 @@ def test_native_hub(hub):
 
 @pytest.mark.skipif(os.getenv("HOLOSTARK_TEST_CODEX") != "yes", reason="Uses the local Codex subscription")
 def test_real_codex_delegation(hub):
-    from src.harness.mask import AgentRequest, SubagentStarted
-    from src.holostark.agents import build_workers
-    from src.holostark.config import ConsoleConfig
-    from src.holostark.registry import build_registry
+    from holostark.harness.mask import AgentRequest, SubagentStarted
+    from holostark.jobs import build_workers
+    from holostark.config import ConsoleConfig
+    from holostark.registry import build_registry
 
     client, sock = hub
     config = ConsoleConfig.model_validate(
@@ -270,8 +270,8 @@ def test_real_codex_delegation(hub):
 
 
 def test_terminal_retry_uses_the_matching_invocation(hub):
-    from src.holostark.agents import Assignment, Job, WorkspaceRegistry
-    from src.holostark.errors import ProviderError
+    from holostark.jobs import Assignment, Job, WorkspaceRegistry
+    from holostark.errors import ProviderError
 
     client, sock = hub
     online = WorkspaceRegistry(0, socket=str(sock))
@@ -312,8 +312,8 @@ def test_terminal_retry_uses_the_matching_invocation(hub):
 def test_project_traces_through_the_workspace_socket_are_scoped_and_read_only_in_the_catalog(hub):
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
 
     api, socket = hub
     base = "http://127.0.0.1:8097"
@@ -372,8 +372,8 @@ def test_project_traces_through_the_workspace_socket_are_scoped_and_read_only_in
 def test_socket_trace_pages_fit_the_transport_without_losing_large_patch_events(hub):
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
 
     api, socket = hub
     base = "http://127.0.0.1:8097"

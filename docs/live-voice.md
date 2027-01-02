@@ -68,7 +68,7 @@ This sends a recording directly to the chosen recognizer, even with microphone c
 
 ## Custom providers
 
-Install an importable Python module in the same environment and set `HOLOSTARK_PLUGINS` to its name. Separate multiple names with commas. Only load trusted code. The module runs in the console process and receives audio. Implement only the [interfaces](../holostark/stt.py) you need.
+Install an importable Python module in the same environment and set `HOLOSTARK_PLUGINS` to its name. Separate multiple names with commas. Only load trusted code. The module runs in the console process and receives audio. Implement only the [interfaces](../src/holostark/stt.py) you need.
 
 ```python
 # local_audio.py

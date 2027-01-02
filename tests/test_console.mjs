@@ -562,7 +562,7 @@ test('a failed speech connection falls back to text without replacing the saved 
 });
 
 test('voice profile shows the selected recognizer and sends that ID for enrollment and testing',async t=>{
-  const dir=new URL('../src/asr/live_ui/',import.meta.url);
+  const dir=new URL('../src/holostark/asr/live_ui/',import.meta.url);
   const page=readFileSync(new URL('index.html',dir),'utf8').replace('APP_HEADER',readFileSync(ui+'header.html','utf8'));
   // The server mounts the profile and console modules together under /assets.
   const source=readFileSync(new URL('live.js',dir),'utf8').replaceAll('from "./','from "'+pathToFileURL(ui).href);

@@ -11,9 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from src.holostark.hub import cli, extension, monitoring
-from src.holostark.hub.api import serve
-from src.holostark.hub.monitoring import (
+from holostark.hub import cli, extension, monitoring
+from holostark.hub.api import serve
+from holostark.hub.monitoring import (
     Finding,
     Metric,
     MonitorPolicy,
@@ -337,7 +337,7 @@ def test_console_requires_token_and_refuses_other_channels_or_private_payloads(
 
     import httpx
 
-    from src.holostark.app import create_app
+    from holostark.app import create_app
 
     path = tmp_path / "console.yaml"
     path.write_text(json.dumps({"board": {"type": "holostar", "interactive": True}}))

@@ -9,8 +9,8 @@ from threading import Event
 
 import numpy as np
 
-from src.holostark.commands import PHRASES, is_call, words
-from src.holostark.launcher.capture import speex_library
+from ..commands import PHRASES, is_call, words
+from ..launcher.capture import speex_library
 
 from .mask import IRecognitionProvider, ISpeakerProfile, IWakeDetector
 from .wakeword import WakePrefix

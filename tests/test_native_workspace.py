@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 import pytest
 
-from src.holostark.app import create_app
-from src.holostark.board import BoardQuery, TaskDraft
-from src.holostark.config import RethinkSettings, load_config
-from src.holostark.errors import Conflict, ProviderError
-from src.holostark.workspace import WorkspaceBacklog, WorkspaceReader
+from holostark.app import create_app
+from holostark.board import BoardQuery, TaskDraft
+from holostark.config import RethinkSettings, load_config
+from holostark.errors import Conflict, ProviderError
+from holostark.workspace import WorkspaceBacklog, WorkspaceReader
 
 BASE = "http://127.0.0.1:8097"
 
@@ -65,7 +65,7 @@ def test_board_capabilities_are_separate():
 
 def test_native_endpoints_protect_reads_writes_and_errors(configured, monkeypatch):
     pytest.importorskip("rethinkdb")
-    from src.holostark.rethink import RethinkWorkspace
+    from holostark.rethink import RethinkWorkspace
 
     pending = AsyncMock(return_value=None)
     monkeypatch.setattr(RethinkWorkspace, "page", pending)
@@ -105,8 +105,8 @@ def test_native_endpoints_protect_reads_writes_and_errors(configured, monkeypatc
 
 @pytest.mark.skipif(not os.getenv("HOLOSTARK_TEST_RETHINKDB_PORT"), reason="Requires a test RethinkDB server")
 def test_native_board_changefeed_and_atomic_edits():
-    from src.holostark.rethink import RethinkWorkspace, r
-    from src.holostark.workspace import AgentUpdate, ChannelName, Message, MoveTask, NewTask, ProjectName
+    from holostark.rethink import RethinkWorkspace, r
+    from holostark.workspace import AgentUpdate, ChannelName, Message, MoveTask, NewTask, ProjectName
 
     async def run():
         database = "test_holostark_" + uuid4().hex

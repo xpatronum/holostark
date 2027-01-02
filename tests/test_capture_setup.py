@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.asr import capture
-from src.holostark.launcher import capture as setup
+from holostark.asr import capture
+from holostark.launcher import capture as setup
 
 
 @pytest.fixture

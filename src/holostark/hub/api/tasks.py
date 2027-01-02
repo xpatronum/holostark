@@ -7,8 +7,8 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from src.holostark.hub.api.schemas import Identifier
-from src.holostark.hub.storing.tasks import (
+from .schemas import Identifier
+from ..storing.tasks import (
     Action,
     TaskConflict,
     TaskNotFound,

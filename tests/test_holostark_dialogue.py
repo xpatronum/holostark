@@ -9,12 +9,12 @@ from fastapi.testclient import TestClient
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from src.holostark import app as live
-from src.holostark.conversation import Phrases
-from src.holostark.errors import ProviderError
-from src.llm.mask import ITextProvider
-from src.tts.mask import ISpeechProvider
-from src.holostark.registry import Registry, build_registry
+from holostark import app as live
+from holostark.conversation import Phrases
+from holostark.errors import ProviderError
+from holostark.llm.mask import ITextProvider
+from holostark.tts.mask import ISpeechProvider
+from holostark.registry import Registry, build_registry
 
 BASE = "http://127.0.0.1:8097"
 WS = "ws://127.0.0.1:8097/dialogue"
@@ -131,7 +131,7 @@ class Input:
 @pytest.fixture
 def lab(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLOSTAR_INBOX", str(tmp_path))
-    monkeypatch.setattr("src.asr.live_signal.Listener", Input)
+    monkeypatch.setattr("holostark.asr.live_signal.Listener", Input)
     monkeypatch.delenv("HOLOSTARK_MIC", raising=False)
     model = Model()
     voice = Voice(model)
@@ -246,8 +246,8 @@ def test_third_party_factory_selected_by_id_for_warmup_and_playback(tmp_path, mo
     monkeypatch.setenv("HOLOSTARK_PLUGINS", "custom_providers")
     monkeypatch.syspath_prepend(str(tmp_path))
     (tmp_path / "custom_providers.py").write_text("""
-from src.llm.mask import ITextProvider
-from src.tts.mask import ISpeechProvider
+from holostark.llm.mask import ITextProvider
+from holostark.tts.mask import ISpeechProvider
 
 
 class Text(ITextProvider):
@@ -350,10 +350,10 @@ def test_wake_acknowledgement_speaks_without_harness_or_history(lab):
 
 
 def test_rolling_window_name_alone_expiry_and_stop(lab, monkeypatch):
-    from src.holostark.conversation import DialogueWindow
+    from holostark.conversation import DialogueWindow
 
     time = [100.0]
-    monkeypatch.setattr("src.holostark.conversation.DialogueWindow",
+    monkeypatch.setattr("holostark.conversation.DialogueWindow",
                         lambda seconds: DialogueWindow(seconds, lambda: time[0]))
     seen = []
 

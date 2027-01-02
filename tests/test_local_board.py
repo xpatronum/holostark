@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from src.holostark.app import create_app
-from src.holostark.config import ConsoleConfig, load_config
-from src.holostark.sdk.catalog import create
+from holostark.app import create_app
+from holostark.config import ConsoleConfig, load_config
+from holostark.agents.catalog import create
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX agent controls")
 BASE = "http://127.0.0.1:8097"

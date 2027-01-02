@@ -3,10 +3,10 @@ import asyncio
 
 import pytest
 
-from src.harness.direct import DirectHarness
-from src.harness.mask import IAgentHarness, TextDelta, ToolStarted, TurnCompleted, VoiceCue
-from src.holostark.config import SpeechSettings
-from src.holostark.conversation import Conversation, Phrases
+from holostark.harness.direct import DirectHarness
+from holostark.harness.mask import IAgentHarness, TextDelta, ToolStarted, TurnCompleted, VoiceCue
+from holostark.config import SpeechSettings
+from holostark.conversation import Conversation, Phrases
 
 
 class Output:
@@ -336,7 +336,7 @@ def test_decimal_point_across_deltas():
 @pytest.mark.parametrize("outcome", ["before_tool", "after_tool", "timer", "fast_answer", "timeout",
                                     "interrupted", "error", "unmarked", "too_long", "invalid"])
 def test_parallel_model_lifecycle(outcome):
-    from src.holostark.cues import ParallelVoiceCues
+    from holostark.cues import ParallelVoiceCues
 
     async def check():
         started, closed, tool, release = (asyncio.Event() for _ in range(4))
@@ -424,7 +424,7 @@ def test_disabled_mode_suppresses_generated_and_explicit_progress_but_keeps_wake
 
 def test_silent_draw_and_bare_wake_never_start_the_secondary_model():
     from unittest.mock import Mock
-    from src.holostark.cues import ParallelVoiceCues
+    from holostark.cues import ParallelVoiceCues
 
     async def check():
         model = Mock()

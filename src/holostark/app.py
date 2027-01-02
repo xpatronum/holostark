@@ -15,30 +15,30 @@ import time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, RedirectResponse, Response
 
-from holostark.stt import ISpeakerProfile, speaker_profile
-from holostark.tts import ISpeechProvider
-from src.asr.capture import endpoints, packets, profile_packets, windows_command
-from src.holostark import features
-from src.holostark.commands import PHRASES
-from src.holostark.errors import Conflict, ProviderError
-from src.holostark.analytics import BoardAnalytics
-from src.holostark.catalog import AgentCatalog
-from src.holostark.controls import AgentControls, install_controls
-from src.holostark.local_board import LocalBoard
-from src.holostark.collaboration import HoloStarCollaboration, SocketJournal
-from src.holostark.board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
-from src.holostark.display import BacklogScreen, HoloStar, WorkspaceScreen
-from src.holostark.events import VoiceEvents
-from src.holostark.config import Codex, ConsoleConfig, LocalBoardSettings, RethinkSettings, SpeechSettings, load_config
-from src.holostark.live_status import LiveStatus
-from src.holostark.workspace import ActivityHistory, WorkspaceBacklog, WorkspaceReader, install_workspace
-from src.holostark.registry import build_registry
-from src.holostark.launcher.platform import PROJECT, ROOT
-from src.holostark.mask import IDisplay, IEventSink, IRegistry
-from src.holostark.transport import install_dialogue, open_listener
+from .stt import ISpeakerProfile, speaker_profile
+from .tts import ISpeechProvider
+from .asr.capture import endpoints, packets, profile_packets, windows_command
+from . import features
+from .commands import PHRASES
+from .errors import Conflict, ProviderError
+from .analytics import BoardAnalytics
+from .catalog import AgentCatalog
+from .controls import AgentControls, install_controls
+from .local_board import LocalBoard
+from .collaboration import HoloStarCollaboration, SocketJournal
+from .board import HoloStarBacklog, HoloStarReader, IBacklog, TaskDraft
+from .display import BacklogScreen, HoloStar, WorkspaceScreen
+from .events import VoiceEvents
+from .config import Codex, ConsoleConfig, LocalBoardSettings, RethinkSettings, SpeechSettings, load_config
+from .live_status import LiveStatus
+from .workspace import ActivityHistory, WorkspaceBacklog, WorkspaceReader, install_workspace
+from .registry import build_registry
+from .launcher.platform import PACKAGE_ROOT, ROOT
+from .mask import IDisplay, IEventSink, IRegistry
+from .transport import install_dialogue, open_listener
 
-UI = PROJECT / "src/asr/live_ui"
-CONSOLE = PROJECT / "src/holostark/ui"
+UI = PACKAGE_ROOT / "asr/live_ui"
+CONSOLE = PACKAGE_ROOT / "ui"
 BOARD_ASSETS = {
     "live-status.js", "live-model.js", "live-cards.js", "live-bots.js", "live-status.css",
     "workspace.js", "holostar.js", "holostar.css", "board-view.js", "board-tasks.js",
@@ -53,7 +53,7 @@ log = logging.getLogger("uvicorn.error")
 
 def _listener(*args, **kwargs):
     """Load signal processing on the microphone worker only."""
-    from src.asr.live_signal import Listener
+    from .asr.live_signal import Listener
 
     return Listener(*args, **kwargs)
 
@@ -147,7 +147,7 @@ def create_app(profile_path=None, port=8097, native=True, providers: IRegistry |
         if isinstance(config.board, LocalBoardSettings):
             board = LocalBoard(app.state.controls.local_agents)
         elif isinstance(config.board, RethinkSettings):
-            from src.holostark.rethink import RethinkWorkspace
+            from .rethink import RethinkWorkspace
 
             store = RethinkWorkspace(config.board)
             app.state.live_status = LiveStatus(config.board.live_projects, sources=config.board.live_sources)

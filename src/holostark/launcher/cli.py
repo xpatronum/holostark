@@ -95,7 +95,7 @@ def _setup_capture(host: Host, dry_run: bool) -> None:
 
 def _transcribe(args) -> str:
     _require("mic", "stt")
-    from src.asr.transcribe import WaveInputError, transcribe
+    from ..asr.transcribe import WaveInputError, transcribe
     from ..registry import build_registry
 
     config = load_config(args.config)
@@ -142,7 +142,7 @@ def _run(args, host: Host) -> None:
     os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), os.environ.get("PATH", "")])
     port = args.port or os.getenv("LIVE_VOICE_PORT", "8097")
     os.environ["LIVE_VOICE_PORT"] = str(port)
-    cmd = [sys.executable, "-B", "-m", "uvicorn", "src.holostark.app:app", "--host", "127.0.0.1",
+    cmd = [sys.executable, "-B", "-m", "uvicorn", "holostark.app:app", "--host", "127.0.0.1",
            "--port", str(port), "--workers", "1", "--no-access-log", "--no-proxy-headers",
            "--ws", "auto", "--ws-max-size", "16384", "--ws-max-queue", "18"]
     os.environ["HOLOSTARK_HOME"] = str(ROOT)

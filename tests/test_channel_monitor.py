@@ -5,10 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.holostark.sdk import AgentError, RunResult, load_agent
-from src.holostark.sdk.catalog import create
-from src.holostark.sdk.files import read_json, write_json
-from src.holostark.sdk.telegram import ChannelMonitor
+from holostark.agents import AgentError, RunResult, load_agent
+from holostark.agents.catalog import create
+from holostark.agents.files import read_json, write_json
+from holostark.agents.telegram import ChannelMonitor
 
 TOKEN = "1234:test-credential"
 
@@ -17,7 +17,7 @@ TOKEN = "1234:test-credential"
 def telegram(tmp_path, monkeypatch):
     agent = create(tmp_path, "news", "demo", "News", "telegram")
     connection = Mock()
-    monkeypatch.setattr("src.holostark.sdk.telegram.HTTPSConnection", connection)
+    monkeypatch.setattr("holostark.agents.telegram.HTTPSConnection", connection)
     return agent, connection
 
 

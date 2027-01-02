@@ -5,7 +5,7 @@ import logging
 import re
 import time
 
-from holostark.tts import ISpeechProvider
+from .tts import ISpeechProvider
 from .config import SpeechSettings
 from .cues import CuePlan, VoiceCues
 from .errors import ProviderError

@@ -10,11 +10,11 @@ import tempfile
 
 from pydantic import ValidationError
 
-from src.holostark.analytics import BoardAnalytics
-from src.holostark.board import BoardQuery, IBoardReader
-from src.holostark.errors import ProviderError
-from src.holostark.delegation import DelegationTool
-from src.holostark.python_canvas import AnalysisRequest, Figure, IPythonRunner
+from ..analytics import BoardAnalytics
+from ..board import BoardQuery, IBoardReader
+from ..errors import ProviderError
+from ..delegation import DelegationTool
+from ..python_canvas import AnalysisRequest, Figure, IPythonRunner
 from .mask import (AgentEvent, AgentRequest, ApprovalRequired, IAgentHarness, ScreenReport, SubagentStarted, TextDelta,
                    ToolCompleted, ToolStarted, TurnCompleted, VoiceCue)
 

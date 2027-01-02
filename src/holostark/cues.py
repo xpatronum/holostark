@@ -8,7 +8,7 @@ import random
 import re
 from typing import Protocol
 
-from src.llm.mask import ILLMProvider
+from .llm.mask import ILLMProvider
 from .config import SpeechSettings
 
 _MAX_CHARS = 72

@@ -1,1 +1,0 @@
-"""Optional streaming speech clients."""

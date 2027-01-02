@@ -7,8 +7,8 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from src.holostark.hub.api.schemas import Identifier
-from src.holostark.hub.storing.rethink import agent_key, r
+from .schemas import Identifier
+from ..storing.rethink import agent_key, r
 
 Name = Annotated[str, StringConstraints(min_length=1, max_length=50)]
 Label = Annotated[str, StringConstraints(min_length=1, max_length=60)]

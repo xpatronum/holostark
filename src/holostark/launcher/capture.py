@@ -9,10 +9,10 @@ import subprocess
 import sys
 import tomllib
 
-from .platform import PROJECT, ROOT, detect_host
+from .platform import PACKAGE_ROOT, PROJECT, ROOT, detect_host
 
 
-HELPER = PROJECT / "src/asr/windows_capture.py"
+HELPER = PACKAGE_ROOT / "asr/windows_capture.py"
 
 
 def speex_library() -> Path:
@@ -48,8 +48,8 @@ def _capture_requirements():
     """Read the Windows extra even though the current interpreter runs in WSL."""
     from packaging.requirements import Requirement
 
-    project = PROJECT / "pyproject.toml"
-    if project.is_file():
+    project = PROJECT / "pyproject.toml" if PROJECT is not None else None
+    if project is not None and project.is_file():
         with project.open("rb") as file:
             entries = tomllib.load(file)["project"]["optional-dependencies"]["capture"]
         return [Requirement(entry) for entry in entries]

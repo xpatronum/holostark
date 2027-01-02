@@ -8,7 +8,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .agents import IAgentRuntime
+from .jobs import IAgentRuntime
 from .board import AgentFrame, DetailedAgent, ExecutionHead, ScreenAgent
 from .errors import ProviderError
 from .hub.monitoring import MonitorReport

@@ -41,7 +41,7 @@ demo / queue · working · Check started
 demo / queue · done · pending=1
 ```
 
-[`LocalAgent`](../src/holostark/sdk/runtime.py) implements [`IAgent`](../src/holostark/agent.py). Each pass calls `check()` once under a file lock. The SDK saves the result and releases the lock even if the check fails. No registration step is required.
+[`LocalAgent`](../src/holostark/agents/runtime.py) implements [`IAgent`](../src/holostark/agent.py). Each pass calls `check()` once under a file lock. The SDK saves the result and releases the lock even if the check fails. No registration step is required.
 
 | Integration | Entry point |
 | --- | --- |
@@ -59,7 +59,7 @@ Keep the adapter in `agents/queue/client.py` and import it from `agent.py` with 
 | --- | --- |
 | `self.progress("Reading the queue")` | Emit a `working` event during the check. |
 | `return f"pending={count}"` | Emit `done` with a public summary of 1–500 characters. |
-| `raise AgentError("Check API credentials")` | Emit `blocked` with a safe instruction. Import `AgentError` from `src.holostark.sdk`. |
+| `raise AgentError("Check API credentials")` | Emit `blocked` with a safe instruction. Import `AgentError` from `holostark.agents`. |
 | Unhandled exception | Emit `blocked` with the exception type. Raw provider errors stay out of reports. |
 
 Set a timeout and a maximum page count for each pass. For writes, use the provider's idempotency key or persist a receipt before retrying. The local lock prevents overlapping checks. It cannot confirm what a remote API accepted.
@@ -135,7 +135,7 @@ demo / news · working · Reading sample posts
 demo / news · done · Telegram mode=sample posts=2 matches=1
 ```
 
-In `sample` mode the [reader](../src/holostark/sdk/telegram.py) processes three test posts. Two are from `@demo_news` and only one matches the keywords. A third post contains “Python” but comes from a different channel, so the reader skips it. The check makes no network requests and leaves the token and live cursor untouched.
+In `sample` mode the [reader](../src/holostark/agents/telegram.py) processes three test posts. Two are from `@demo_news` and only one matches the keywords. A third post contains “Python” but comes from a different channel, so the reader skips it. The check makes no network requests and leaves the token and live cursor untouched.
 
 ### Live mode
 
@@ -205,7 +205,7 @@ The Codex assistant gets the `manage_agents` tool only when `delegation` is conf
 
 ## Connect another agent
 
-The [runtime](../src/holostark/agents.py) separates execution (`IAgentRuntime`) from publishing cards and reports (`IAgentRegistry`). Codex and Hermes share a bounded pool of [harnesses](../src/harness/mask.py). [Local controls](../src/holostark/controls.py) expose the operations supported by each process or scheduled monitor. A status message alone never grants control.
+The [runtime](../src/holostark/jobs.py) separates execution (`IAgentRuntime`) from publishing cards and reports (`IAgentRegistry`). Codex and Hermes share a bounded pool of [harnesses](../src/holostark/harness/mask.py). [Local controls](../src/holostark/controls.py) expose the operations supported by each process or scheduled monitor. A status message alone never grants control.
 
 1. Choose a channel ID (`run`) and a stable worker ID (`agent`). Two different IDs in the same channel produce two cards. The callsign is a display label. Use the same ID pair for all updates to one card.
 2. Send milestones to the socket through the CLI. Replace `demo` with the channel ID copied from the screen. The first update creates the card. The [status contract](../src/holostark/hub/api/schemas.py) accepts `queued`, `working`, `blocked`, `done` and `stopped`. Keep notes short and free of private data.
@@ -224,8 +224,8 @@ The client posts to `/api/status`. The workspace updates the card and retains up
 A persistent worker implements [IAgent](../src/holostark/agent.py). Extend the contract with typed domain methods in the worker package. A trusted workspace extension can register an instance at startup. Importing the package, reading status and resuming a worker must leave scheduling to its owner.
 
 ```python
-from src.holostark.agent import AgentRegistry, IAgent
-from src.holostark.hub.extension import agents
+from holostark.agent import AgentRegistry, IAgent
+from holostark.hub.extension import agents
 from my_workers import Indexer
 
 
@@ -252,8 +252,8 @@ For a new integration, save this module as `local_checks.py` on the workspace's 
 from pathlib import Path
 from time import time_ns
 
-from src.holostark.hub.extension import DefaultExtension
-from src.holostark.hub.monitoring import Finding, Metric, Observation
+from holostark.hub.extension import DefaultExtension
+from holostark.hub.monitoring import Finding, Metric, Observation
 
 
 class Backup:
@@ -325,7 +325,7 @@ HOLOSTARK_TEST_DB_PORT=28015 uv run --locked --group dev python -m pytest -q tes
 A local worker can use [the discovery module](../src/holostark/discovery.py) independently of a model or the workspace server. Implement `PageSource.page(query, index)` for the provider. Page indices start at zero. Return ordered integer IDs and a flag indicating whether a next page is available. The adapter owns URL validation, request timeouts, rate limits and authorization.
 
 ```python
-from src.holostark.discovery import PagedSearch, ReviewSelection, SearchPage
+from holostark.discovery import PagedSearch, ReviewSelection, SearchPage
 
 
 class ExampleSource:

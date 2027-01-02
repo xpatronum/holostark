@@ -11,10 +11,10 @@ from fastapi.testclient import TestClient
 import pytest
 from pydantic import ValidationError
 
-from src.holostark.app import create_app
-from src.holostark.config import ConsoleConfig, MonitorSettings, ProcessSettings
-from src.holostark.controls import HoloStarMonitor, ProcessControl
-from src.holostark.errors import ProviderError
+from holostark.app import create_app
+from holostark.config import ConsoleConfig, MonitorSettings, ProcessSettings
+from holostark.controls import HoloStarMonitor, ProcessControl
+from holostark.errors import ProviderError
 
 BASE = "http://127.0.0.1:8097"
 CONTROLS = "/api/workspace/controls"

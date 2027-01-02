@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from holostark.stt import IRecognitionProvider
+from ..stt import IRecognitionProvider
 
 RATE = 16000
 

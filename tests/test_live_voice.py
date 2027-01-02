@@ -11,13 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from src.asr import live_signal
-from src.asr.capture import capture
-from src.holostark import app as live
-from src.asr.mask import IRecognitionProvider
-from src.asr.live_signal import Listener, PHRASES, is_call, prompt_matches, Echo
-from src.holostark.launcher.capture import speex_library
-from src.holostark.registry import Registry
+from holostark.asr import live_signal
+from holostark.asr.capture import capture
+from holostark import app as live
+from holostark.asr.mask import IRecognitionProvider
+from holostark.asr.live_signal import Listener, PHRASES, is_call, prompt_matches, Echo
+from holostark.launcher.capture import speex_library
+from holostark.registry import Registry
 
 BASE = "http://127.0.0.1:8097"
 
@@ -207,7 +207,7 @@ def test_single_session_and_native_shutdown(lab, monkeypatch):
         def close(self):
             closed.append(True)
 
-    monkeypatch.setattr("src.asr.live_signal.Listener", Fake)
+    monkeypatch.setattr("holostark.asr.live_signal.Listener", Fake)
     app.state.command = [sys.executable, "-c", "import sys;sys.stdout.buffer.write(bytes(5120));"
                          "sys.stdout.buffer.flush();sys.stdin.read()"]
     with client.websocket_connect("ws://127.0.0.1:8097/listen", headers={"origin": BASE}) as ws:

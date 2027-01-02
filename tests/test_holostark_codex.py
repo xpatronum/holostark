@@ -6,11 +6,11 @@ import sys
 
 import pytest
 
-from src.harness.codex import CodexHarness
-from src.harness.mask import ScreenReport, VoiceCue
-from src.harness.mask import AgentRequest, ApprovalRequired, TextDelta, ToolCompleted, ToolStarted, TurnCompleted
-from src.holostark.board import Workspace
-from src.holostark.errors import ProviderError
+from holostark.harness.codex import CodexHarness
+from holostark.harness.mask import ScreenReport, VoiceCue
+from holostark.harness.mask import AgentRequest, ApprovalRequired, TextDelta, ToolCompleted, ToolStarted, TurnCompleted
+from holostark.board import Workspace
+from holostark.errors import ProviderError
 
 
 MESSAGES = [{"role": "system", "content": "Кратко."}, {"role": "user", "content": "Вопрос?"}]
@@ -265,7 +265,7 @@ async def test_reject_cross_thread_and_unregistered_tools(cli, monkeypatch, mode
 
 @pytest.mark.anyio
 async def test_python_dispatch_is_separate_from_board_and_does_not_echo_figure(cli, monkeypatch):
-    from src.holostark.python_canvas import AnalysisResult
+    from holostark.python_canvas import AnalysisResult
 
     class Runner:
         calls = 0

@@ -5,12 +5,12 @@ import json
 import httpx
 import pytest
 
-from src.harness.hermes import HermesHarness
-from src.harness.mask import (
+from holostark.harness.hermes import HermesHarness
+from holostark.harness.mask import (
     AgentRequest, ApprovalRequired, SubagentStarted, TextDelta,
     ToolCompleted, ToolStarted, TurnCompleted,
 )
-from src.holostark.errors import ProviderError
+from holostark.errors import ProviderError
 
 
 REQUEST = AgentRequest([

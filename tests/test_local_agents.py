@@ -11,13 +11,13 @@ from threading import Event
 
 import pytest
 
-from src.holostark.agent import AgentRegistry, AgentState, IAgent, RunResult
-from src.holostark.sdk import AgentError, AgentSpec, LocalAgent, load_agent
-from src.holostark.sdk.catalog import HISTORY_LIMIT, create, discover
-from src.holostark.sdk.files import read_json
+from holostark.agent import AgentRegistry, AgentState, IAgent, RunResult
+from holostark.agents import AgentError, AgentSpec, LocalAgent, load_agent
+from holostark.agents.catalog import HISTORY_LIMIT, create, discover
+from holostark.agents.files import read_json
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX file locks and Unix sockets")
-CLI = [sys.executable, "-B", "-m", "src.holostark.hub.cli"]
+CLI = [sys.executable, "-B", "-m", "holostark.hub.cli"]
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ def test_same_agent_id_in_two_projects_keeps_separate_clients(tmp_path):
 
 
 def test_foreground_loop_checks_pause_before_each_pass(tmp_path, monkeypatch):
-    from src.holostark.hub import local
+    from holostark.agents import cli as local
 
     spec = create(tmp_path, "poll", "run", "Poll", "basic")
     ticks = []
@@ -118,7 +118,7 @@ def test_exclusive_pass_can_drain_while_paused_across_processes(tmp_path, comman
     commands("new", "busy")
     folder = tmp_path / "agents/busy"
     (folder / "agent.py").write_text(
-        """from src.holostark.sdk import LocalAgent
+        """from holostark.agents import LocalAgent
 import time
 
 class Agent(LocalAgent):
@@ -205,7 +205,7 @@ def test_progress_outside_a_pass_cannot_replace_or_republish_its_result(tmp_path
 
 
 def test_in_flight_progress_cannot_overtake_the_final_report(tmp_path, monkeypatch):
-    from src.holostark.sdk import runtime
+    from holostark.agents import runtime
 
     writing, finished = Event(), Event()
     save = runtime.write_json

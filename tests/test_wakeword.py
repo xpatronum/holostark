@@ -6,9 +6,9 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from src.asr import live_signal
-from src.asr.mask import Detection, IWakeDetector
-from src.asr.wakeword import WakePrefix
+from holostark.asr import live_signal
+from holostark.asr.mask import Detection, IWakeDetector
+from holostark.asr.wakeword import WakePrefix
 
 
 class Detector(IWakeDetector):

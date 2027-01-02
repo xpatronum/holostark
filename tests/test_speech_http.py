@@ -5,8 +5,8 @@ import json
 import httpx
 import pytest
 
-from src.holostark.errors import ProviderError
-from src.tts.streaming import SpeechClient
+from holostark.errors import ProviderError
+from holostark.tts.streaming import SpeechClient
 
 
 pytestmark = pytest.mark.anyio

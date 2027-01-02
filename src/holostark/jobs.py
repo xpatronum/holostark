@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from src.harness.mask import (
+from .harness.mask import (
     AgentRequest,
     ApprovalRequired,
     IAgentHarness,
@@ -335,8 +335,8 @@ def build_workers(config):
         return None
     from functools import partial
 
-    from src.harness.codex import CodexHarness
-    from src.harness.hermes import HermesHarness
+    from .harness.codex import CodexHarness
+    from .harness.hermes import HermesHarness
 
     factories = {}
     if codex := config.delegation.codex:

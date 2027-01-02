@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.holostark import config
-from src.holostark.launcher import cli, platform
+from holostark import config
+from holostark.launcher import cli, platform
 
 
 @pytest.mark.parametrize(("system", "release", "expected"), [
@@ -108,7 +108,7 @@ def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view, voice_pac
     cli._run(cli._parser().parse_args(["run", "console", flag]), host)
     execute.assert_called_once()
     command = execute.call_args.args[1]
-    assert "src.holostark.app:app" in command
+    assert "holostark.app:app" in command
     assert command[command.index("--port") + 1] == "8097"
     assert command[command.index("--host") + 1] == "127.0.0.1"
     assert cli.os.environ["HOLOSTARK_DISPLAY"] == view

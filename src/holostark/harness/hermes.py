@@ -7,8 +7,8 @@ import re
 
 import httpx
 
-from src.holostark.errors import ProviderError
-from src.llm.sse import VisibleText, iter_sse
+from ..errors import ProviderError
+from ..llm.sse import VisibleText, iter_sse
 from .mask import (
     AgentEvent, AgentRequest, ApprovalRequired, IAgentHarness, StopStatus, SubagentStarted,
     TextDelta, ToolCompleted, ToolStarted, TurnCompleted,

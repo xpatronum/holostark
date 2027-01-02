@@ -6,10 +6,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.holostark.hub.api.schemas import Count, DiscoveryCounts, Identifier, NextSteps
-from src.holostark.hub.storing.executions import list_executions, save_execution
-from src.holostark.hub.storing.projects import Catalogue
-from src.holostark.hub.storing.rethink import r
+from .schemas import Count, DiscoveryCounts, Identifier, NextSteps
+from ..storing.executions import list_executions, save_execution
+from ..storing.projects import Catalogue
+from ..storing.rethink import r
 
 Timestamp = Annotated[int, Field(strict=True, gt=0, le=8640000000000000)]
 

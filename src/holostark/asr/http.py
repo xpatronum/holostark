@@ -7,8 +7,8 @@ import wave
 
 import httpx
 
-from holostark.stt import Detection, IRecognitionProvider, IWakeDetector, Samples
-from src.holostark.errors import ProviderError
+from ..stt import Detection, IRecognitionProvider, IWakeDetector, Samples
+from ..errors import ProviderError
 
 
 _RATE = 16_000

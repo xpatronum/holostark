@@ -1,6 +1,6 @@
 """Compatibility imports for the public holostark.stt interface."""
 
-from holostark.stt import (
+from ..stt import (
     Detection,
     IRecognitionProvider,
     ISpeakerEncoder,

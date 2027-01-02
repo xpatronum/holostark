@@ -4,7 +4,7 @@ import json
 
 import httpx
 
-from src.holostark.errors import ProviderError
+from ..errors import ProviderError
 from .mask import ILLMProvider
 from .sse import VisibleText, post_sse
 

@@ -9,11 +9,11 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from src.holostark.app import create_app
-from src.holostark.config import RethinkSettings
-from src.holostark.errors import Conflict
-from src.holostark.rethink_activity import ActivityIndex
-from src.holostark.workspace import ActivityEvent, ProjectName, WorkspaceReader
+from holostark.app import create_app
+from holostark.config import RethinkSettings
+from holostark.errors import Conflict
+from holostark.rethink_activity import ActivityIndex
+from holostark.workspace import ActivityEvent, ProjectName, WorkspaceReader
 
 BASE = "http://127.0.0.1:8097"
 PATH = "/api/workspace/activity"
@@ -61,7 +61,7 @@ def test_zero_token_runs_preserve_known_splits_until_a_positive_count_has_no_bre
 
 def test_activity_protocol(monkeypatch, tmp_path):
     pytest.importorskip("rethinkdb")
-    from src.holostark.rethink import RethinkWorkspace
+    from holostark.rethink import RethinkWorkspace
 
     config = tmp_path / "console.yaml"
     config.write_text("board: {type: rethinkdb}\n")
@@ -102,7 +102,7 @@ def test_activity_protocol(monkeypatch, tmp_path):
 
 @asynccontextmanager
 async def temporary_workspace():
-    from src.holostark.rethink import RethinkWorkspace, r
+    from holostark.rethink import RethinkWorkspace, r
 
     database = "test_activity_" + uuid4().hex
     cfg = RethinkSettings(type="rethinkdb", port=int(os.environ["HOLOSTARK_TEST_RETHINKDB_PORT"]), database=database)
@@ -174,8 +174,8 @@ def test_activity_delivery_usage_and_privacy():
 
 @database_test
 def test_activity_pages_races_and_changefeed_recovery(monkeypatch):
-    from src.holostark.rethink import RethinkWorkspace
-    from src.holostark.rethink_activity import ActivityLog
+    from holostark.rethink import RethinkWorkspace
+    from holostark.rethink_activity import ActivityLog
 
     async def run():
         async with temporary_workspace() as store:
@@ -235,7 +235,7 @@ def test_activity_pages_races_and_changefeed_recovery(monkeypatch):
 
 @database_test
 def test_token_samples_neither_wake_discussion_nor_hide_visible_steps():
-    from src.holostark.rethink import r
+    from holostark.rethink import r
 
     async def run():
         async with temporary_workspace() as store:
@@ -269,7 +269,7 @@ def test_token_samples_neither_wake_discussion_nor_hide_visible_steps():
 
 
 def test_native_analytics_match_project_roster_and_exclude_answers():
-    from src.holostark.analytics import BoardAnalytics
+    from holostark.analytics import BoardAnalytics
 
     page = {
         "projects": [{"id": name, "title": name, "chats": [{"run": name, "title": "Main"}]} for name in ("catalog", "search")],
@@ -291,7 +291,7 @@ def test_native_analytics_match_project_roster_and_exclude_answers():
 def test_parallel_consoles_and_cancelled_start_create_one_schema(monkeypatch, tmp_path):
     from contextlib import AsyncExitStack
 
-    from src.holostark.rethink import RethinkWorkspace, r
+    from holostark.rethink import RethinkWorkspace, r
 
     monkeypatch.setenv("HOME", str(tmp_path))
 

@@ -7,11 +7,11 @@ from fastapi.testclient import TestClient
 import pytest
 
 from holostark.stt import IRecognitionProvider, IWakeDetector
-from src.asr import http
-from src.holostark import features
-from src.holostark.app import create_app
-from src.holostark.config import ConsoleConfig, load_config
-from src.holostark.registry import build_registry
+from holostark.asr import http
+from holostark import features
+from holostark.app import create_app
+from holostark.config import ConsoleConfig, load_config
+from holostark.registry import build_registry
 
 
 STT = {"provider": "openai_compatible", "base_url": "https://private.invalid/v1/", "model": "private-model"}

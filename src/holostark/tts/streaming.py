@@ -5,9 +5,9 @@ import json
 
 import httpx
 
-from holostark.tts import ISpeechProvider
-from src.holostark.errors import ProviderError
-from src.llm.sse import iter_sse
+from . import ISpeechProvider
+from ..errors import ProviderError
+from ..llm.sse import iter_sse
 
 
 _PCM_TYPES = {"application/octet-stream", "audio/pcm", "audio/x-pcm", "audio/raw", "audio/s16le"}

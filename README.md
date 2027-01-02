@@ -142,7 +142,7 @@ uv run --locked holostark-agent run queue
 
 </details>
 
-[`LocalAgent`](src/holostark/sdk/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. `--agents` loads the trusted `./agents` directory. Pass `--agents PATH` to choose another folder. Agents execute with your OS permissions. If you already use a workspace, [add the flag to your existing console command](docs/agents.md#connect-local-agents-to-an-existing-workspace).
+[`LocalAgent`](src/holostark/agents/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. `--agents` loads the trusted `./agents` directory. Pass `--agents PATH` to choose another folder. Agents execute with your OS permissions. If you already use a workspace, [add the flag to your existing console command](docs/agents.md#connect-local-agents-to-an-existing-workspace).
 
 [Agent guide](docs/agents.md#your-first-agent) · [Live Telegram setup](docs/agents.md#monitor-telegram-channels) · [Custom API](docs/agents.md#connect-an-api)
 
@@ -167,14 +167,14 @@ Editable installs use the checkout for configuration and profile data. Wheel ins
 
 | Layer | Interface | Included implementation |
 |---|---|---|
-| Voice input | [IWakeDetector, IRecognitionProvider, ISpeakerEncoder, ISpeakerProfile](holostark/stt.py) | HTTP clients for transcription and wake detection, optional speaker profile |
-| Agent harness | [IAgentHarness](src/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
-| Model protocol | [ILLMProvider](src/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
+| Voice input | [IWakeDetector, IRecognitionProvider, ISpeakerEncoder, ISpeakerProfile](src/holostark/stt.py) | HTTP clients for transcription and wake detection, optional speaker profile |
+| Agent harness | [IAgentHarness](src/holostark/harness/mask.py) | Direct, Codex CLI, Hermes Agent |
+| Model protocol | [ILLMProvider](src/holostark/llm/mask.py) | OpenAI-compatible Chat Completions, Anthropic Messages |
 | Spoken introductions | [IVoiceCueProvider](src/holostark/cues.py) | Same turn, parallel model or disabled |
-| Speech | [ISpeechProvider, IVoiceEngine](holostark/tts.py) | Streaming PCM clients and custom speech plugins |
-| Python workers | [IAgent](src/holostark/agent.py), [LocalAgent](src/holostark/sdk/runtime.py) | One-pass workers, persistent pause, Telegram channel reader |
+| Speech | [ISpeechProvider, IVoiceEngine](src/holostark/tts/__init__.py) | Streaming PCM clients and custom speech plugins |
+| Python workers | [IAgent](src/holostark/agent.py), [LocalAgent](src/holostark/agents/runtime.py) | One-pass workers, persistent pause, Telegram channel reader |
 | Read-only health | [IMonitor](src/holostark/hub/monitoring.py) | Bounded observations, metrics and findings |
-| Agents | [IAgentRuntime, IAgentRegistry](src/holostark/agents.py) | Bounded jobs, local controls, workspace reports |
+| Agents | [IAgentRuntime, IAgentRegistry](src/holostark/jobs.py) | Bounded jobs, local controls, workspace reports |
 | Application | [IRegistry, IOutput, IEventSink, IDisplay](src/holostark/mask.py) | Factory registry, WebSocket, optional event export, project screen |
 
 Use `HOLOSTARK_PLUGINS` to register a trusted Python module without editing the console or the dialogue loop. See the [provider example and protocol](docs/holostark.md#add-a-provider). The web client selects registered IDs only.

@@ -6,7 +6,7 @@ import subprocess
 
 from fastapi import WebSocketDisconnect
 
-from src.holostark.launcher.capture import speex_library, windows_command as windows_command
+from ..launcher.capture import speex_library, windows_command as windows_command
 
 
 def endpoints(command):

@@ -5,7 +5,7 @@ import re
 
 import httpx
 
-from src.holostark.errors import ProviderError
+from ..errors import ProviderError
 
 
 _MAX_RECORD = 1 << 20

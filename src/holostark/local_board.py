@@ -7,7 +7,7 @@ from .agent import AgentState
 from .board import DetailedFrame, Workspace
 from .catalog import RecentRun
 from .errors import ProviderError
-from .sdk import AgentSpec
+from .agents import AgentSpec
 
 
 def _card(spec: AgentSpec, events: list[dict]) -> dict:

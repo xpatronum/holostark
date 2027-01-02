@@ -10,8 +10,9 @@ import time
 from pathlib import Path
 
 from ..launcher.platform import PROJECT
-from ..sdk import AgentSpec, AgentState, RunResult, load_agent
-from ..sdk.catalog import create, discover, identifier
+from ..agent import AgentState, RunResult
+from .catalog import AgentSpec, create, discover, identifier
+from .runtime import load_agent
 
 
 def commands(parsers):
