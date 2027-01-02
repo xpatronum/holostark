@@ -11,11 +11,10 @@ from pathlib import Path
 
 from ..agent import AgentState
 from .files import read_bytes, read_json
+from .journal import AgentJournal
 
 MAX_AGENTS = 24
-HISTORY_LIMIT = 16
 _IDENTIFIER = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}")
-_PUBLIC_STATES = ("working", "done", "blocked", "stopped")
 YAML_SUFFIXES = (".yaml", ".yml")
 
 
@@ -175,57 +174,7 @@ class AgentSpec:
 
     def journal(self) -> tuple[list[dict], list[dict]]:
         self.require_current()
-        return self._read_journal()
-
-    def running_journal(self, execution: str | None) -> tuple[list[dict], list[dict]]:
-        """An admitted pass may finish after a manifest edit, but only under its own ID."""
-        events, runs = self._read_journal()
-        if not runs or runs[0]["execution"] != execution or runs[0]["state"] != "working":
-            raise ValueError("Worker no longer owns this execution")
-        return events, runs
-
-    def _read_journal(self) -> tuple[list[dict], list[dict]]:
-        """One atomic file. Older versions only wrote the public event list."""
-        path = self.state_file("history.json")
-        if not path.exists():
-            return [], []
-        # Sixteen events plus sixteen run summaries can exceed 64 KiB in UTF-8.
-        data = read_json(path, max_kib=128)
-        if (data.get("run"), data.get("agent")) != (self.run, self.agent):
-            return [], []
-        rows = data.get("events")
-        if not isinstance(rows, list) or len(rows) > HISTORY_LIMIT:
-            raise ValueError("Invalid agent history")
-        for row in rows:
-            if not isinstance(row, dict) or set(row) != {"note", "ts", "state"}:
-                raise ValueError("Invalid agent event")
-            note, ts = row["note"], row["ts"]
-            if (
-                not isinstance(note, str)
-                or not 1 <= len(note) <= 500
-                or type(ts) is not int
-                or not 0 <= ts <= 8_640_000_000_000_000
-                or row["state"] not in _PUBLIC_STATES
-            ):
-                raise ValueError("Invalid local status")
-        runs = data.get("runs", [])
-        if not isinstance(runs, list) or len(runs) > HISTORY_LIMIT:
-            raise ValueError("Invalid run history")
-        for item in runs:
-            if (
-                not isinstance(item, dict)
-                or set(item) != {"execution", "started_ms", "updated_ms", "state", "note"}
-                or not isinstance(item["execution"], str)
-                or not re.fullmatch(r"[a-f0-9]{32}", item["execution"])
-                or type(item["started_ms"]) is not int
-                or type(item["updated_ms"]) is not int
-                or not 0 <= item["started_ms"] <= item["updated_ms"] <= 8_640_000_000_000_000
-                or item["state"] not in _PUBLIC_STATES
-                or not isinstance(item["note"], str)
-                or not 1 <= len(item["note"]) <= 500
-            ):
-                raise ValueError("Invalid run summary")
-        return rows, runs
+        return AgentJournal(self).read()
 
     def history(self) -> list[dict]:
         if self.status() == AgentState.UNAVAILABLE:

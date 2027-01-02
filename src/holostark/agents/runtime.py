@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sys
-import time
 from abc import abstractmethod
 from collections.abc import Callable, Coroutine
 from hashlib import sha256
@@ -17,9 +16,9 @@ from uuid import uuid4
 
 from ..agent import AgentState, IAgent, RunResult
 from ..errors import AgentError
-from .catalog import HISTORY_LIMIT, AgentSpec
+from .catalog import AgentSpec
 from .context import AgentContext
-from .files import write_json
+from .journal import AgentJournal
 from .workspace import AgentChannel, IAgentWorkspace
 
 if TYPE_CHECKING:
@@ -38,6 +37,7 @@ class LocalAgent(IAgent):
     def __init__(self, spec: AgentSpec, publish: Callable[[dict], None] | None = None):
         self.spec = spec
         self.directory = spec.directory
+        self._journal = AgentJournal(spec)
         self._publish = publish
         self._execution: str | None = None
         self._report_lock = RLock()
@@ -62,41 +62,15 @@ class LocalAgent(IAgent):
         # The file lock excludes other passes. Callbacks within this pass can
         # still race the final result, so serialize the journal and its delivery.
         with self._report_lock:
-            event = self._record(state, note, start=start)
+            if start:
+                self._execution = uuid4().hex
+            if self._execution is None:
+                raise ValueError("Worker no longer owns this execution")
+            event = self._journal.record(self._execution, state, note, start=start)
             if state != "working":
                 self._execution = None
             if self._publish:
                 self._publish(event)
-
-    def _record(self, state: str, note: str, *, start: bool) -> dict:
-        event = {
-            "run": self.spec.run,
-            "agent": self.spec.agent,
-            "title": self.spec.title,
-            "state": state,
-            "note": note,
-        }
-        now = time.time_ns() // 1_000_000
-        if start:
-            history, runs = self.spec.journal()
-            self._execution = uuid4().hex
-            runs.insert(0, {"execution": self._execution, "started_ms": now, "updated_ms": now})
-            event.update(start_hook="sdk", delivery_id=self._execution)
-        else:
-            history, runs = self.spec.running_journal(self._execution)
-            event["if_invocation"] = self._execution
-        latest = {"note": note, "state": state, "ts": now}
-        runs[0].update(state=state, note=note, updated_ms=max(now, runs[0]["updated_ms"]))
-        write_json(
-            self.spec.state_file("history.json"),
-            {
-                "agent": self.spec.agent,
-                "run": self.spec.run,
-                "events": [latest, *history[: HISTORY_LIMIT - 1]],
-                "runs": runs[:HISTORY_LIMIT],
-            },
-        )
-        return event
 
     def run(self) -> RunResult:
         with self.spec.claim() as acquired:

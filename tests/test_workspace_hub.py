@@ -228,7 +228,7 @@ def test_interrupted_sdk_pass_beats_its_delayed_workspace_echo_only(hub, tmp_pat
         raise ConnectionError
 
     worker = load_agent(spec, interrupt)
-    with patch("holostark.agents.runtime.time") as clock, pytest.raises(ConnectionError):
+    with patch("holostark.agents.journal.time") as clock, pytest.raises(ConnectionError):
         clock.time_ns.return_value = 1_000_000
         worker.run()
     with pytest.raises(ValueError, match="no longer owns"):

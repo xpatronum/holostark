@@ -82,7 +82,7 @@ You define the keys inside `paths` and `settings`. The SDK supplies empty dictio
 1. [`holostark-agent run queue`](../src/holostark/agents/cli.py) selects the manifest. `run --config PATH` selects it explicitly. A board click on **Run** starts the same CLI in a [child process](../src/holostark/controls.py).
 2. [`load_agent`](../src/holostark/agents/runtime.py) binds the manifest. `agent.run()` claims the per-agent file lock and checks pause and revision. A busy or paused worker skips the pass.
 3. For `entrypoint: ./queue.py:check` the runtime builds `AgentContext(...)`, imports that file, finds `check` and calls `check(context)`. It also handles `async def`. Defining the function or running `python agents/queue.py` does not invoke it.
-4. The SDK records `done` or `blocked`, releases the lock and returns a `RunResult`. The CLI starts one pass by default. `--every 60` repeats in the foreground. An external scheduler can invoke the same one-shot command.
+4. The [local journal](../src/holostark/agents/journal.py) records `done`, `blocked` or `stopped`. The SDK releases the lock. The CLI starts one pass by default. `--every 60` repeats in the foreground. An external scheduler can invoke the same one-shot command.
 
 **From your own Python program**, use the same worker object as the CLI. Loading the YAML reads metadata. The first accepted pass imports the worker under its execution lock.
 
