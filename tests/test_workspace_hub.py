@@ -22,7 +22,7 @@ def hub(monkeypatch):
         pytest.skip("Set HOLOSTARK_TEST_DB_PORT to a local RethinkDB port")
     from rethinkdb import RethinkDB
 
-    from src.holostark.hub import cli
+    from holostark.hub import cli
 
     r = RethinkDB()
     name = "test_hub_" + uuid4().hex
@@ -54,7 +54,7 @@ def hub(monkeypatch):
             assert len(pending) == 2
             start = json.loads(pending[0].read_text())
             assert "secret" not in str(start)
-            server = subprocess.Popen([sys.executable, "-B", "-m", "src.holostark.hub"])
+            server = subprocess.Popen([sys.executable, "-B", "-m", "holostark.hub"])
             with httpx.Client(
                 transport=httpx.HTTPTransport(uds=str(sock)), base_url="http://127.0.0.1"
             ) as client:
@@ -84,17 +84,138 @@ def hub(monkeypatch):
             r.db_drop(name).run(conn)
 
 
-def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monkeypatch):
+def test_agent_queue_skips_large_history_and_pages_equal_timestamps(hub):
+    from rethinkdb import RethinkDB
+
+    from holostark.agents.workspace import AgentChannel, TaskQueue
+    from holostark.board import WORKSPACE_RESPONSE_BYTES, HoloStarClient
+    from holostark.hub.api.schemas import TASK_PAGE_SIZE
+
+    client, sock = hub
+    name = os.environ["RETHINK_DB"]
+    assert name.startswith("test_hub_")
+    task = dict(
+        run="docs", agent="reviewer", created_by="editor", owner=None, state="queued",
+        title="Review", body="", result="", created_ts=42, ts=42,
+    )
+    long_text = "я" * 4000
+    history = [
+        dict(task, id=f"done{i}", state="done", owner="reviewer", body=long_text, result=long_text)
+        for i in range(265)
+    ]
+    pending = [dict(task, id=f"todo{i:03}") for i in range(131)]
+    owned = [
+        dict(task, id=f"mine{i:03}", state="working" if i % 2 else "blocked", owner="reviewer")
+        for i in range(70)
+    ]
+    rows = history + pending + owned + [
+        dict(task, id="free", agent=None),
+        dict(task, id="other", run="different"),
+        dict(task, id="tracking", state="working", owner="reviewer", tracking=True),
+    ]
+    r = RethinkDB()
+    with r.connect(host="127.0.0.1", port=int(os.environ["HOLOSTARK_TEST_DB_PORT"]), db=name) as conn:
+        assert r.table("tasks").insert(rows).run(conn)["inserted"] == len(rows)
+
+    # The unfiltered board endpoint keeps its history. The SDK cannot download it in one response.
+    params = {"run": "docs", "agent": "reviewer"}
+    assert len(client.get("/api/tasks", params=params).content) > WORKSPACE_RESPONSE_BYTES
+    first = client.get("/api/tasks", params={**params, "view": "pending"}).json()
+    assert first["more"] and len(first["items"]) == TASK_PAGE_SIZE
+    assert [t["id"] for t in first["items"]] == [t["id"] for t in pending[:TASK_PAGE_SIZE]]
+    queue = TaskQueue(AgentChannel("docs", "reviewer", HoloStarClient(0, socket=str(sock)), lambda: None))
+    assert [t.id for t in asyncio.run(queue.pending())] == [t["id"] for t in pending]
+    assert [t.id for t in asyncio.run(queue.owned())] == [t["id"] for t in owned]
+    for invalid in (
+        {"run": "docs", "view": "pending"},
+        {**params, "view": "owned", "after_ts": 42},
+        {**params, "view": "pending", "after_id": "todo000"},
+        {**params, "view": "pending", "after_ts": -1, "after_id": "todo000"},
+        {**params, "after_ts": 42, "after_id": "todo000"},
+    ):
+        assert client.get("/api/tasks", params=invalid).status_code == 422
+
+
+def test_two_yaml_agents_exchange_messages_and_complete_one_assignment(hub, tmp_path, monkeypatch):
+    client, sock = hub
+    for key in ("RUN", "AGENT_ID"):
+        monkeypatch.delenv(key, raising=False)
+
+    def bind(name, source):
+        (tmp_path / f"{name}.yaml").write_text(f"run: editorial\nentrypoint: ./{name}.py:check\n")
+        (tmp_path / f"{name}.py").write_text(source)
+
+    def run(name):
+        return subprocess.run(
+            [sys.executable, "-IB", "-m", "holostark.agents", "run", name, "--directory", str(tmp_path), "--publish"],
+            check=True, text=True, capture_output=True, timeout=12,
+        ).stdout
+
+    bind("counter", """\
+async def check(ctx):
+    queued = await ctx.tasks.pending()
+    if not queued:
+        return "Waiting"
+    task, = queued
+    assert task.created_by == "editor"
+    post, = await ctx.messages(limit=1)
+    assert post.author == "editor" and post.agent == "counter"
+    assert post.text == "Draft for word count"
+    assert not await ctx.messages(before=post.id)
+    claimed = await ctx.tasks.claim(task.id)
+    assert claimed.owner == ctx.agent and claimed.state == "working"
+    assert not await ctx.tasks.pending()
+    assert await ctx.tasks.owned() == [claimed]
+    result = f"{len((claimed.body or claimed.title).split())} words"
+    await ctx.tasks.done(task.id, result)
+    assert not await ctx.tasks.owned()
+    await ctx.send("editor", result)
+    return "Counted"
+""")
+    bind("editor", """\
+async def check(ctx):
+    await ctx.send("counter", "Draft for word count")
+    receipt = await ctx.delegate(agent="counter", task="ready " * 40)
+    assert len(receipt.title) == 140 and receipt.body == ("ready " * 40).strip()
+    return f"Queued {receipt.id}"
+""")
+    # The first published pass creates the recipient's card. No implicit spawn.
+    assert "Waiting" in run("counter")
+    for record in ({"run": "editorial"}, {"run": "other", "agent": "counter"}):
+        client.post("/api/tasks", json={**record, "title": "Unrelated"}).raise_for_status()
+    queued = run("editor")
+    tasks = client.get("/api/tasks?run=editorial").json()
+    task, = [item for item in tasks if item["agent"] == "counter"]
+    assert f"Queued {task['id']}" in queued and task["state"] == "queued"
+    assert "Counted" in run("counter")
+    assert "Waiting" in run("counter")
+    tasks = client.get("/api/tasks?run=editorial").json()
+    assert [(t["state"], t["result"]) for t in tasks if t["id"] == task["id"]] == [("done", "40 words")]
+    assert next(t for t in tasks if t["agent"] is None)["state"] == "queued"
+    assert client.get("/api/tasks?run=other").json()[0]["state"] == "queued"
+    posts = client.get("/api/messages?run=editorial&agent=editor").json()
+    assert [(p["author"], p["agent"]) for p in posts] == [("counter", "editor"), ("editor", "counter")]
+    assert posts[0]["text"] == "40 words"
+    assert not list((sock.parent / "events").glob("*.json"))
+    for name in ("editor", "counter"):
+        events = (tmp_path / f".{name}.history.json").read_text()
+        assert "Draft for word count" not in events and "ready ready" not in events
+
+
+@pytest.mark.parametrize(
+    ("template", "summary"), [("telegram", "mode=sample posts=2 matches=1"), ("yaml", "pending=0")]
+)
+def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monkeypatch, template, summary):
     client, socket = hub
     for key in ("RUN", "AGENT_ID"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOLOSTARK_AGENTS_DIR", str(tmp_path / "agents"))
-    command = [sys.executable, "-B", "-m", "src.holostark.hub.cli"]
+    command = [sys.executable, "-B", "-m", "holostark.hub.cli"]
 
     def invoke(*args):
         subprocess.run([*command, *args], check=True, timeout=8, capture_output=True)
 
-    invoke("new", "news", "--template", "telegram", "--run", "channel")
+    invoke("new", "news", "--template", template, "--run", "channel")
     invoke("run", "news")
     assert not client.get("/api/board?run=channel").json()["cards"]
     invoke("run", "news", "--publish")
@@ -109,7 +230,7 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
     assert len(board["events"]) == 6
     card = board["cards"][0]
     assert (card["run"], card["agent"], card["state"]) == ("channel", "news", "done")
-    assert "mode=sample posts=2 matches=1" in card["note"]
+    assert summary in card["note"]
     assert "Python release notes" not in str(board)
     history = client.get("/api/executions", params={"run": "channel", "agent": "news"}).json()["items"]
     assert len(history) == 2
@@ -119,8 +240,8 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
 
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
 
     config = ConsoleConfig.model_validate({
         "board": {"type": "workspace", "interactive": True, "socket": str(socket),
@@ -145,10 +266,10 @@ def test_interrupted_sdk_pass_beats_its_delayed_workspace_echo_only(hub, tmp_pat
 
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
-    from src.holostark.sdk import load_agent
-    from src.holostark.sdk.catalog import create
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
+    from holostark.agents import load_agent
+    from holostark.agents.scaffold import create
 
     client, socket = hub
     spec = create(tmp_path, "poll", "channel", "Poll", "basic")
@@ -159,7 +280,7 @@ def test_interrupted_sdk_pass_beats_its_delayed_workspace_echo_only(hub, tmp_pat
         raise ConnectionError
 
     worker = load_agent(spec, interrupt)
-    with patch("src.holostark.sdk.runtime.time") as clock, pytest.raises(ConnectionError):
+    with patch("holostark.agents.journal.time") as clock, pytest.raises(ConnectionError):
         clock.time_ns.return_value = 1_000_000
         worker.run()
     with pytest.raises(ValueError, match="no longer owns"):
@@ -224,10 +345,10 @@ def test_native_hub(hub):
 
 @pytest.mark.skipif(os.getenv("HOLOSTARK_TEST_CODEX") != "yes", reason="Uses the local Codex subscription")
 def test_real_codex_delegation(hub):
-    from src.harness.mask import AgentRequest, SubagentStarted
-    from src.holostark.agents import build_workers
-    from src.holostark.config import ConsoleConfig
-    from src.holostark.registry import build_registry
+    from holostark.harness.mask import AgentRequest, SubagentStarted
+    from holostark.jobs import build_workers
+    from holostark.config import ConsoleConfig
+    from holostark.registry import build_registry
 
     client, sock = hub
     config = ConsoleConfig.model_validate(
@@ -270,8 +391,8 @@ def test_real_codex_delegation(hub):
 
 
 def test_terminal_retry_uses_the_matching_invocation(hub):
-    from src.holostark.agents import Assignment, Job, WorkspaceRegistry
-    from src.holostark.errors import ProviderError
+    from holostark.jobs import Assignment, Job, WorkspaceRegistry
+    from holostark.errors import ProviderError
 
     client, sock = hub
     online = WorkspaceRegistry(0, socket=str(sock))
@@ -312,8 +433,8 @@ def test_terminal_retry_uses_the_matching_invocation(hub):
 def test_project_traces_through_the_workspace_socket_are_scoped_and_read_only_in_the_catalog(hub):
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
 
     api, socket = hub
     base = "http://127.0.0.1:8097"
@@ -372,8 +493,8 @@ def test_project_traces_through_the_workspace_socket_are_scoped_and_read_only_in
 def test_socket_trace_pages_fit_the_transport_without_losing_large_patch_events(hub):
     from fastapi.testclient import TestClient
 
-    from src.holostark.app import create_app
-    from src.holostark.config import ConsoleConfig
+    from holostark.app import create_app
+    from holostark.config import ConsoleConfig
 
     api, socket = hub
     base = "http://127.0.0.1:8097"

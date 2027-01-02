@@ -11,9 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 from packaging.requirements import Requirement
 
-from src.holostark.app import create_app
-from src.holostark.launcher import cli
-from src.holostark.registry import build_registry
+from holostark.app import create_app
+from holostark.launcher import cli
+from holostark.registry import build_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,11 +61,11 @@ for module in ("numpy", "soxr", "pyaudiowpatch", "soundfile", "torch", "torchaud
 
 from fastapi.testclient import TestClient
 from holostark import agents, stt, tts
-from src.asr import mask as old_stt
-from src.tts import mask as old_tts
-from src.holostark.app import create_app
-from src.holostark.hub import cli
-from src.holostark.sdk import LocalAgent
+from holostark.asr import mask as old_stt
+from holostark.tts import mask as old_tts
+from holostark.app import create_app
+from holostark.hub import cli
+from holostark.agents import LocalAgent
 
 assert agents.LocalAgent is LocalAgent
 for public, legacy in ((stt, old_stt), (tts, old_tts)):
@@ -78,9 +78,9 @@ with TestClient(create_app(), base_url="http://127.0.0.1:8097") as client:
     assert not any(status["providers"][name] for name in ("asr", "wake", "speech"))
     assert client.app.state.executor is None
     assert client.get("/").status_code == 200
-assert "src.asr.live_signal" not in sys.modules
-assert "src.tts.streaming" not in sys.modules
-""", str(ROOT)], env=env, cwd=tmp_path, check=True, timeout=30)
+assert "holostark.asr.live_signal" not in sys.modules
+assert "holostark.tts.streaming" not in sys.modules
+""", str(ROOT / "src")], env=env, cwd=tmp_path, check=True, timeout=30)
     assert not (tmp_path / ".models").exists()
 
 
@@ -108,3 +108,21 @@ def test_missing_transcription_dependencies_explain_install(voice_packages, caps
         cli.main(["transcribe", "test.wav"])
     assert exc.value.code == 1
     assert "uv pip install 'holostark[stt]'" in capsys.readouterr().err
+
+
+def test_checkout_workspace_keeps_extension_types_without_project_install(tmp_path):
+    """Existing service managers can still launch the workspace from a checkout."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HOLOSTARK_", "DRAMA3_"))}
+    env["HOLOSTARK_HOME"] = str(tmp_path)
+    subprocess.run([sys.executable, "-IB", "-c", """
+import sys
+sys.modules["holostark"] = None
+sys.path.insert(0, sys.argv[1])
+from src.holostark.agent import AgentRegistry
+from src.holostark.hub import __main__, extension, monitoring
+from src.holostark.hub.api import serve
+assert __main__.app is serve.app
+assert serve.plugin is extension.plugin
+assert extension.MonitorRegistry is monitoring.MonitorRegistry
+assert extension.AgentRegistry is AgentRegistry
+""", str(ROOT)], env=env, cwd=tmp_path, check=True, timeout=30)

@@ -8,13 +8,13 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from src.harness.mask import (
+from holostark.harness.mask import (
     ApprovalRequired, IAgentHarness, SubagentStarted, TextDelta,
     ToolCompleted, ToolStarted, TurnCompleted,
 )
-from src.holostark.app import create_app
-from src.holostark.registry import Registry
-from src.tts.mask import ISpeechProvider
+from holostark.app import create_app
+from holostark.registry import Registry
+from holostark.tts.mask import ISpeechProvider
 
 
 BASE = "http://127.0.0.1:8097"
@@ -164,7 +164,7 @@ def test_activity_and_approval_never_reach_voice_or_history(monkeypatch):
 @pytest.mark.parametrize("action", ["cancel", "reset", "replace", "approval"])
 def test_hermes_stop_outcome_survives_transition(monkeypatch, action):
     import asyncio
-    from src.harness.hermes import HermesHarness
+    from holostark.harness.hermes import HermesHarness
 
     monkeypatch.setenv("HOLOSTARK_MIC", "off")
     monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)

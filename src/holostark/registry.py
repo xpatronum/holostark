@@ -5,11 +5,11 @@ from importlib import import_module
 import os
 import re
 
-from holostark.stt import IRecognitionProvider, ISpeakerEncoder, IWakeDetector
-from holostark.tts import ISpeechProvider
-from src.harness.direct import DirectHarness
-from src.harness.mask import IAgentHarness
-from src.llm.mask import ILLMProvider
+from .stt import IRecognitionProvider, ISpeakerEncoder, IWakeDetector
+from .tts import ISpeechProvider
+from .harness.direct import DirectHarness
+from .harness.mask import IAgentHarness
+from .llm.mask import ILLMProvider
 from .board import HoloStarReader, IBoardReader
 from .config import (BoardSettings, Codex, ConsoleConfig, DisabledCues, Endpoint, Hermes,
                      ModelSettings, OpenAICompatible, ParallelCues, SpeechSettings, WakeEndpoint, load_config)
@@ -82,8 +82,8 @@ def _options(endpoint: Endpoint) -> dict:
 
 
 def _model(settings: ModelSettings) -> ILLMProvider:
-    from src.llm.anthropic import AnthropicProvider
-    from src.llm.openai_compatible import OpenAICompatibleProvider
+    from .llm.anthropic import AnthropicProvider
+    from .llm.openai_compatible import OpenAICompatibleProvider
 
     provider = OpenAICompatibleProvider if isinstance(settings, OpenAICompatible) else AnthropicProvider
     return provider(**_options(settings))
@@ -98,9 +98,11 @@ def build_voice_cue_provider(settings: SpeechSettings, harness: IAgentHarness) -
     return SameTurnVoiceCues(contextual=harness.supports_voice_cues and settings.model_cues is not None)
 
 
-def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardReader | None, workers=None) -> None:
-    from src.harness.codex import CodexHarness
-    from src.harness.hermes import HermesHarness
+def _harness_factory(
+    config: ConsoleConfig, board: IBoardReader | None = None, workers=None
+) -> tuple[str, str, Callable[[], IAgentHarness]]:
+    from .harness.codex import CodexHarness
+    from .harness.hermes import HermesHarness
 
     harness = config.harness
     if isinstance(harness, Codex):
@@ -109,13 +111,17 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
         runner = DockerPython(harness.python.timeout) if harness.python else None
         factory = partial(CodexHarness, model=harness.model, effort=harness.effort,
                           web_search=harness.web_search, board=board, python=runner, workers=workers)
-        registry.add("harness", "codex", "Codex CLI", factory)
-        return
+        return "codex", "Codex CLI", factory
     if isinstance(harness, Hermes):
-        registry.add("harness", "hermes", "Hermes Agent", partial(HermesHarness, **_options(harness)))
-    else:
-        label = "OpenAI compatible" if isinstance(config.llm, OpenAICompatible) else "Anthropic"
-        registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(_model(config.llm)))
+        return "hermes", "Hermes Agent", partial(HermesHarness, **_options(harness))
+    label = "OpenAI compatible" if isinstance(config.llm, OpenAICompatible) else "Anthropic"
+    return "direct", f"Direct · {label}", lambda: DirectHarness(_model(config.llm))
+
+
+def build_harness(config: ConsoleConfig) -> IAgentHarness:
+    """One explicit agent provider. No console plugins, board or audio initialization."""
+    _, _, factory = _harness_factory(config)
+    return factory()
 
 
 def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None,
@@ -124,18 +130,18 @@ def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader |
     config = config or load_config()
     registry = Registry()
     if voice := config.voice.tts:
-        from src.tts.streaming import SpeechClient
+        from .tts.streaming import SpeechClient
 
         registry.add("speech", "tts", voice.label, partial(SpeechClient, type=voice.provider, **_options(voice)))
     if board is None and isinstance(config.board, BoardSettings):
         board = HoloStarReader(config.board.port, socket=config.board.socket)
-    _register_harness(registry, config, board, workers)
+    registry.add("harness", *_harness_factory(config, board, workers))
     if stt := config.voice.stt:
-        from src.asr.http import TranscriptionClient
+        from .asr.http import TranscriptionClient
 
         registry.add("asr", "stt", stt.label, partial(TranscriptionClient, **_options(stt)))
     if isinstance(config.voice.wakeword, WakeEndpoint):
-        from src.asr.http import WakeClient
+        from .asr.http import WakeClient
 
         registry.add("wake", "http", "HTTP", partial(WakeClient, **_options(config.voice.wakeword)))
     for name in os.getenv("HOLOSTARK_PLUGINS", "").split(","):

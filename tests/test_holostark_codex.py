@@ -1,16 +1,17 @@
 """Private stdio tests. No CLI login, network, GPU, or installed model required."""
 
 import asyncio
+import os
 from contextlib import aclosing
 import sys
 
 import pytest
 
-from src.harness.codex import CodexHarness
-from src.harness.mask import ScreenReport, VoiceCue
-from src.harness.mask import AgentRequest, ApprovalRequired, TextDelta, ToolCompleted, ToolStarted, TurnCompleted
-from src.holostark.board import Workspace
-from src.holostark.errors import ProviderError
+from holostark.harness.codex import CodexHarness
+from holostark.harness.mask import ScreenReport, VoiceCue
+from holostark.harness.mask import AgentRequest, ApprovalRequired, TextDelta, ToolCompleted, ToolStarted, TurnCompleted
+from holostark.board import Workspace
+from holostark.errors import ProviderError
 
 
 MESSAGES = [{"role": "system", "content": "Кратко."}, {"role": "user", "content": "Вопрос?"}]
@@ -57,6 +58,8 @@ assert cfg["model"] == "test-model"
 assert cfg["config"]["mcp_servers"]["foreign"]["enabled"] is False
 assert "Кратко." in cfg["developerInstructions"] and "Вопрос?" not in cfg["developerInstructions"]
 mode = os.getenv("FAKE_MODE")
+if mode == "yaml":
+    assert "Ответь вслух" not in cfg["developerInstructions"]
 if mode in ("voice", "tools"):
     assert "VOICE: " in cfg["developerInstructions"] and "ирони" in cfg["developerInstructions"]
 else:
@@ -265,7 +268,7 @@ async def test_reject_cross_thread_and_unregistered_tools(cli, monkeypatch, mode
 
 @pytest.mark.anyio
 async def test_python_dispatch_is_separate_from_board_and_does_not_echo_figure(cli, monkeypatch):
-    from src.holostark.python_canvas import AnalysisResult
+    from holostark.python_canvas import AnalysisResult
 
     class Runner:
         calls = 0
@@ -288,4 +291,16 @@ async def test_python_dispatch_is_separate_from_board_and_does_not_echo_figure(c
     assert report["kind"] == "python" and report["source"] == "test"
     assert report["figure"]["data"][0]["name"] == "private chart"
     assert board.reads == 0 and runner.calls == 1
+    assert_reaped(cli)
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX agent locks")
+def test_yaml_agent_uses_its_own_instructions_and_task(cli, tmp_path, monkeypatch):
+    from holostark.agents import RunResult, load_agent
+
+    monkeypatch.setenv("FAKE_MODE", "yaml")
+    path = tmp_path / "author.yaml"
+    path.write_text("harness: {type: codex}\ninstructions: Кратко.\ntask: Вопрос?\n", encoding="utf-8")
+    agent = load_agent(path)
+    assert agent.run() == RunResult.OK
+    assert (tmp_path / ".author.result.txt").read_text(encoding="utf-8").strip() == "Привет!"
     assert_reaped(cli)

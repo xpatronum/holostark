@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from holostark.stt import ISpeakerEncoder, ISpeakerProfile, speaker_profile
-from src.asr import voice_profile as vp
+from holostark.asr import voice_profile as vp
 
 
 def phrase(freq=180, seconds=3):
@@ -243,7 +243,7 @@ def test_dialogue_calibration_is_runtime_only(ready):
 
 
 def test_voice_policy_is_strict_and_configurable():
-    from src.holostark.config import ConsoleConfig
+    from holostark.config import ConsoleConfig
 
     cfg = ConsoleConfig(harness={"type": "codex"}, voice={"follow_up_seconds": 120, "long_threshold": .4})
     assert cfg.voice.follow_up_seconds == 120

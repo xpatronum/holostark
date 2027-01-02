@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from src.holostark import live_project
-from src.holostark.live_project import LiveProject
+from holostark import live_project
+from holostark.live_project import LiveProject
 
 EMPTY = {"roadmap": None}
 pytestmark = pytest.mark.skipif(

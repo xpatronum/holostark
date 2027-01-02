@@ -1,0 +1,7 @@
+from holostark.agents import LocalAgent
+
+
+class Agent(LocalAgent):
+    def check(self) -> str:
+        self.progress("Checking project")
+        return "Hello from " + self.spec.agent

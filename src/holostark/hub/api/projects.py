@@ -8,14 +8,14 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.holostark.hub.api.schemas import Identifier
-from src.holostark.hub.storing.projects import (
+from .schemas import Identifier
+from ..storing.projects import (
     Catalogue,
     Selection,
     Workspace,
     project_id,
 )
-from src.holostark.hub.storing.rethink import agent_key, r
+from ..storing.rethink import agent_key, r
 
 
 class Title(BaseModel):

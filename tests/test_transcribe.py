@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from holostark.stt import IRecognitionProvider
-from src.asr import transcribe
-from src.holostark.launcher import cli
+from holostark.asr import transcribe
+from holostark.launcher import cli
 
 
 def wav(path, data, rate=16000, channels=1, width=2):

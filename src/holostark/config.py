@@ -9,8 +9,8 @@ from pydantic import (BaseModel, ConfigDict, Field, JsonValue, SecretStr, Valida
                       field_validator, model_validator)
 import yaml
 
-from src.asr.policy import VoicePolicy
-from src.llm.openai_compatible import OpenAICompatibleProvider
+from .asr.policy import VoicePolicy
+from .llm.openai_compatible import OpenAICompatibleProvider
 from .launcher.platform import ROOT
 
 

@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.holostark.agent import AgentRegistry, AgentState, IAgent, RunResult
-from src.holostark.hub import extension
+from holostark.agent import AgentRegistry, AgentState, IAgent, RunResult
+from holostark.hub import extension
 
 
 class Counter(IAgent):

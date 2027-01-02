@@ -5,8 +5,8 @@ from unittest.mock import Mock, call
 import pytest
 from pydantic import ValidationError
 
-from src.holostark.collaboration import Execution
-from src.holostark.discovery import (
+from holostark.collaboration import Execution
+from holostark.discovery import (
     MatchQueue,
     Outcome,
     PagedSearch,

@@ -6,13 +6,24 @@ import platform
 import sys
 
 
-PROJECT = Path(__file__).resolve().parents[3]
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _checkout() -> Path | None:
+    """Only a source checkout owns a project environment and a lockfile."""
+    project = PACKAGE_ROOT.parent.parent
+    if PACKAGE_ROOT == project / "src/holostark" and (project / "pyproject.toml").is_file():
+        return project
+    return None
+
+
+PROJECT = _checkout()
 
 
 def _workspace() -> Path:
     if override := os.environ.get("HOLOSTARK_HOME"):
         return Path(override).expanduser().resolve()
-    if (PROJECT / "pyproject.toml").is_file():
+    if PROJECT is not None:
         return PROJECT
     # Wheels may live in read-only site-packages. Keep user data outside them.
     base = os.environ.get("LOCALAPPDATA" if sys.platform == "win32" else "XDG_DATA_HOME")

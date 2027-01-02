@@ -3,10 +3,10 @@ import abc
 from collections.abc import Callable
 from typing import ClassVar, Protocol
 
-from holostark.stt import IRecognitionProvider, ISpeakerEncoder, IWakeDetector
-from holostark.tts import ISpeechProvider
-from src.harness.mask import IAgentHarness, ScreenCard, ScreenReport
-from src.llm.mask import ILLMProvider
+from .stt import IRecognitionProvider, ISpeakerEncoder, IWakeDetector
+from .tts import ISpeechProvider
+from .harness.mask import IAgentHarness, ScreenCard, ScreenReport
+from .llm.mask import ILLMProvider
 
 Provider = IRecognitionProvider | ISpeakerEncoder | IWakeDetector | ILLMProvider | IAgentHarness | ISpeechProvider
 

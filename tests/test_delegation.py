@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from src.harness.mask import IAgentHarness, StopStatus, TextDelta, TurnCompleted
-from src.holostark.agents import Assignment, Followup, HarnessRuntime
-from src.holostark.app import create_app
-from src.holostark.config import DelegationSettings
-from src.holostark.delegation import DelegationTool
-from src.holostark.errors import Conflict, ProviderError
+from holostark.harness.mask import IAgentHarness, StopStatus, TextDelta, TurnCompleted
+from holostark.jobs import Assignment, Followup, HarnessRuntime
+from holostark.app import create_app
+from holostark.config import DelegationSettings
+from holostark.delegation import DelegationTool
+from holostark.errors import Conflict, ProviderError
 
 WORK = Assignment(provider="codex", title="Research", task="work")
 BASE = "http://127.0.0.1:8097"

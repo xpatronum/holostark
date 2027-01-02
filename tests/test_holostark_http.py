@@ -8,9 +8,9 @@ import httpx
 import pytest
 import yaml
 
-from src.holostark.app import create_app
-from src.holostark.config import load_config
-from src.holostark.registry import build_registry
+from holostark.app import create_app
+from holostark.config import load_config
+from holostark.registry import build_registry
 
 URL = "http://127.0.0.1:8097"
 SETTINGS = dict(provider="openai_compatible", base_url="https://tts.example.invalid/api/v1/",

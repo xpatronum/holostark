@@ -5,9 +5,9 @@ import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 
-from src.holostark.hub.callsigns import roster
-from src.holostark.hub.extension import plugin
-from src.holostark.hub.storing.rethink import LIMIT, r, snapshot
+from ..callsigns import roster
+from ..extension import plugin
+from .rethink import LIMIT, r, snapshot
 
 HOOK = re.compile(r"-[a-f0-9]{10}$", re.IGNORECASE)
 NAMES = {"holostark": "HoloStark", "hermes": "Hermes"}

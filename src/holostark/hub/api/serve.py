@@ -9,13 +9,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from src.holostark.errors import Conflict, ProviderError
-from src.holostark.hub.api import executions, posts, projects, tasks
-from src.holostark.hub.api.schemas import Identifier, Status
-from src.holostark.hub.settings import Settings
-from src.holostark.hub.storing.projects import Selection, Workspace
-from src.holostark.hub.storing.rethink import DB_ERRORS, RethinkStore
-from src.holostark.workspace import activity_routes
+from ...errors import Conflict, ProviderError
+from . import executions, posts, projects, tasks
+from .schemas import Identifier, Status
+from ..settings import Settings
+from ..storing.projects import Selection, Workspace
+from ..storing.rethink import DB_ERRORS, RethinkStore
+from ...workspace import activity_routes
 
 from ..cli import ERRORS, HookOutbox
 from ..extension import agents, monitors, plugin

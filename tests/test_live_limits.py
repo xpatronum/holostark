@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.holostark import live_limits as limits
+from holostark import live_limits as limits
 
 NOW = 1_800_000_000
 EMPTY = {"source": None, "observed_ms": None, "windows": [], "stale": True}

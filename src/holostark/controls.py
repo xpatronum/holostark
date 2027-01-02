@@ -10,7 +10,7 @@ from typing import Literal, Protocol
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import Field
 
-from .agents import Assignment, Followup, IAgentRuntime, build_workers
+from .jobs import Assignment, Followup, IAgentRuntime, build_workers
 from .board import HoloStarClient
 from .config import (
     AgentSettings,
@@ -24,7 +24,8 @@ from .config import (
 )
 from .errors import Conflict, ProviderError
 from .inbox import Question, Reply
-from .sdk.catalog import MAX_AGENTS, AgentSpec, create, discover
+from .agents.catalog import MAX_AGENTS, AgentSpec, discover
+from .agents.scaffold import create
 from .workspace import Key
 
 
@@ -237,8 +238,8 @@ class LocalControl:
     def __init__(self, spec: AgentSpec, socket: str | None):
         self.spec = spec
         self.config = LocalSettings(run=spec.run, agent=spec.agent, name=spec.title)
-        command = [sys.executable, "-I", "-B", "-m", "src.holostark.hub.cli", "run",
-                   spec.agent, "--directory", str(spec.directory.parent)]
+        command = [sys.executable, "-I", "-B", "-m", "holostark.agents", "run",
+                   spec.agent, "--directory", str(spec.root), "--expect-revision", spec.revision]
         if socket:
             command.append("--publish")
         self.process = ProcessControl(ProcessSettings(
@@ -342,7 +343,7 @@ class AgentControls(IAgentRuntime):
             return
         async with self.create_lock:
             try:
-                catalog = await asyncio.to_thread(discover, self.directory)
+                catalog = await asyncio.to_thread(discover, self.directory, exclude=frozenset(self.local_agents))
             except (OSError, ValueError):
                 # An incomplete edit must not disable controls for the other agents.
                 return

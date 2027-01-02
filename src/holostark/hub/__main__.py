@@ -7,7 +7,7 @@ from pathlib import Path
 
 import uvicorn
 
-from src.holostark.hub.api.serve import app
+from .api.serve import app
 
 
 def run():

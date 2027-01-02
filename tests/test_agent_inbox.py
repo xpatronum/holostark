@@ -8,8 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from src.holostark.app import create_app
-from src.holostark.config import BoardSettings, ConsoleConfig, MonitorSettings
+from holostark.app import create_app
+from holostark.config import BoardSettings, ConsoleConfig, MonitorSettings
 
 BASE = "http://127.0.0.1:8097"
 ROOT = "/api/workspace/controls"

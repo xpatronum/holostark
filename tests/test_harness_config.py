@@ -5,14 +5,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.harness.codex import CodexHarness
-from src.harness.direct import DirectHarness
-from src.harness.hermes import HermesHarness
-from src.holostark.config import load_config
-from src.holostark.launcher import cli, platform
-from src.holostark.registry import build_registry
-from src.llm.anthropic import AnthropicProvider
-from src.llm.openai_compatible import OpenAICompatibleProvider
+from holostark.harness.codex import CodexHarness
+from holostark.harness.direct import DirectHarness
+from holostark.harness.hermes import HermesHarness
+from holostark.config import load_config
+from holostark.launcher import cli, platform
+from holostark.registry import build_registry
+from holostark.llm.anthropic import AnthropicProvider
+from holostark.llm.openai_compatible import OpenAICompatibleProvider
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "configs"
 
@@ -46,7 +46,7 @@ def test_examples(monkeypatch, name, harness, model):
 
 def test_fresh_install_and_example_enable_the_same_contextual_speech(monkeypatch, tmp_path):
     monkeypatch.delenv("HOLOSTARK_CONFIG", raising=False)
-    monkeypatch.setattr("src.holostark.config.ROOT", tmp_path)
+    monkeypatch.setattr("holostark.config.ROOT", tmp_path)
     defaults = load_config().speech
     assert defaults == load_config(EXAMPLES / "codex.example.yaml").speech
     assert defaults.cue_provider.mode == "same_turn"

@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from holostark.tts import ISpeechProvider
-from src.holostark.app import _prepare_cues
-from src.holostark.config import SpeechSettings
+from holostark.app import _prepare_cues
+from holostark.config import SpeechSettings
 
 
 def test_model_cues_warm_only_fixed_wake_acknowledgements():

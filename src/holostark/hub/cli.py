@@ -319,11 +319,14 @@ def tasks_command(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="holostark-agent" if __package__ else None,
+        description="Local agents and workspace commands." if __package__ else __doc__,
+    )
     commands = parser.add_subparsers(dest="action", required=True)
     if __package__:
         # Codex also runs this file directly with python -I, outside the package.
-        from . import local
+        from ..agents import cli as local
 
         local.commands(commands)
     update = commands.add_parser("update", help="Report an agent milestone")

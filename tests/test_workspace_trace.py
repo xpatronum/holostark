@@ -14,9 +14,9 @@ from test_workspace_activity import (
     temporary_workspace,
 )
 
-from src.holostark.app import create_app
-from src.holostark.errors import Conflict
-from src.holostark.workspace import (
+from holostark.app import create_app
+from holostark.errors import Conflict
+from holostark.workspace import (
     ActivityEvent,
     NewTask,
     ProjectName,
@@ -62,7 +62,7 @@ def test_only_public_metadata_is_accepted():
 
 def test_trace_protocol(monkeypatch, tmp_path):
     pytest.importorskip("rethinkdb")
-    from src.holostark.rethink import RethinkWorkspace
+    from holostark.rethink import RethinkWorkspace
 
     config = tmp_path / "console.yaml"
     config.write_text("board: {type: rethinkdb}\n")

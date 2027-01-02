@@ -6,12 +6,12 @@ from enum import Enum, auto
 import time
 import logging
 
-from src.harness.mask import (
+from .harness.mask import (
     AgentRequest, ApprovalRequired, IAgentHarness, StopStatus, SubagentStarted, TextDelta,
     ToolCompleted, ToolStarted, TurnCompleted, VoiceCue,
     ScreenCard, ScreenReport,
 )
-from holostark.tts import ISpeechProvider
+from .tts import ISpeechProvider
 from .config import SpeechSettings
 from .cues import IVoiceCueProvider, VoiceCues
 from .registry import build_voice_cue_provider

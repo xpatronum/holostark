@@ -2,7 +2,7 @@
 import re
 
 from .commands import is_call, words
-from src.harness.mask import ScreenCard, ScreenReport
+from .harness.mask import ScreenCard, ScreenReport
 from .mask import IOutput
 
 

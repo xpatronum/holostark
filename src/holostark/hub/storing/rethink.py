@@ -8,20 +8,20 @@ from uuid import uuid4
 
 from rethinkdb import RethinkDB
 
-from src.holostark.board import WORKSPACE_RESPONSE_BYTES
-from src.holostark.errors import ProviderError
-from src.holostark.hub.api.schemas import Status
-from src.holostark.hub.callsigns import roster
-from src.holostark.hub.settings import Settings
-from src.holostark.hub.storing.executions import AGENT_ORDER, ORDER, save_execution
-from src.holostark.hub.storing.tasks import (
+from ...board import WORKSPACE_RESPONSE_BYTES
+from ...errors import ProviderError
+from ..api.schemas import Status
+from ..callsigns import roster
+from ..settings import Settings
+from .executions import AGENT_ORDER, ORDER, save_execution
+from .tasks import (
     active_assignments,
     list_tasks,
     sync_agent_task,
 )
-from src.holostark.rethink_activity import EVENTS, RUNS, ActivityLog
-from src.holostark.rethink_journal import RethinkJournal
-from src.holostark.rethink_trace import TRACES
+from ...rethink_activity import EVENTS, RUNS, ActivityLog
+from ...rethink_journal import RethinkJournal
+from ...rethink_trace import TRACES
 
 r = RethinkDB()
 r.set_loop_type("asyncio")

@@ -9,10 +9,10 @@ import httpx
 import numpy as np
 import pytest
 
-from src.holostark.app import create_app
-from src.holostark.config import ConsoleConfig
-from src.holostark.registry import build_registry
-from src.llm.mask import ITextProvider
+from holostark.app import create_app
+from holostark.config import ConsoleConfig
+from holostark.registry import build_registry
+from holostark.llm.mask import ITextProvider
 
 
 BASE = "http://127.0.0.1:8097"
@@ -238,7 +238,7 @@ def test_immediate_stop_acknowledges_a_session_exactly_once():
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
-    from src.holostark.transport import Microphone
+    from holostark.transport import Microphone
 
     async def check():
         socket = SimpleNamespace(send_json=AsyncMock())
@@ -303,7 +303,7 @@ def test_stopping_profile_check_during_detection_prevents_upload(tmp_path, monke
         stopped.wait(4)
         return httpx.Response(200, json={"detected": True, "text": "stale"})
 
-    monkeypatch.setattr("src.holostark.app.Event", lambda: stopped)
+    monkeypatch.setattr("holostark.app.Event", lambda: stopped)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", provider)
     config = ConsoleConfig(voice=dict(stt=VOICE, wakeword=DETECTOR))
     profile = Mock()

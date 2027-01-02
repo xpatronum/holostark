@@ -7,12 +7,12 @@ import re
 from fastapi.testclient import TestClient
 import pytest
 
-from src.harness.mask import IAgentHarness, ScreenCard, ScreenReport, SubagentStarted, TextDelta, TurnCompleted
-from src.holostark import app as console
-from src.holostark.display import HoloStar
-from src.holostark.events import VoiceEvents
-from src.holostark.registry import Registry
-from src.tts.mask import ISpeechProvider
+from holostark.harness.mask import IAgentHarness, ScreenCard, ScreenReport, SubagentStarted, TextDelta, TurnCompleted
+from holostark import app as console
+from holostark.display import HoloStar
+from holostark.events import VoiceEvents
+from holostark.registry import Registry
+from holostark.tts.mask import ISpeechProvider
 
 BASE = "http://127.0.0.1:8097"
 
@@ -231,7 +231,7 @@ def test_voice_requires_a_verified_wake_request(runtime, monkeypatch):
         def status(self):
             return {"ready": True}
 
-    monkeypatch.setattr("src.asr.live_signal.Listener", Input)
+    monkeypatch.setattr("holostark.asr.live_signal.Listener", Input)
     monkeypatch.delenv("HOLOSTARK_MIC")
     runtime[0].add("asr", "stub", "Test", lambda: pytest.fail("Unexpected ASR startup"))
     config = console.ConsoleConfig(voice={"wake_name": "Джарвис"})

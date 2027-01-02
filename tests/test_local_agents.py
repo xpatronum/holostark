@@ -11,13 +11,15 @@ from threading import Event
 
 import pytest
 
-from src.holostark.agent import AgentRegistry, AgentState, IAgent, RunResult
-from src.holostark.sdk import AgentError, AgentSpec, LocalAgent, load_agent
-from src.holostark.sdk.catalog import HISTORY_LIMIT, create, discover
-from src.holostark.sdk.files import read_json
+from holostark.agent import AgentRegistry, AgentState, IAgent, RunResult
+from holostark.agents import AgentError, AgentSpec, LocalAgent, load_agent
+from holostark.agents.catalog import discover
+from holostark.agents.files import read_json
+from holostark.agents.journal import HISTORY_LIMIT
+from holostark.agents.scaffold import create
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX file locks and Unix sockets")
-CLI = [sys.executable, "-B", "-m", "src.holostark.hub.cli"]
+CLI = [sys.executable, "-B", "-m", "holostark.hub.cli"]
 
 
 @pytest.fixture
@@ -94,7 +96,7 @@ def test_same_agent_id_in_two_projects_keeps_separate_clients(tmp_path):
 
 
 def test_foreground_loop_checks_pause_before_each_pass(tmp_path, monkeypatch):
-    from src.holostark.hub import local
+    from holostark.agents import cli as local
 
     spec = create(tmp_path, "poll", "run", "Poll", "basic")
     ticks = []
@@ -118,7 +120,7 @@ def test_exclusive_pass_can_drain_while_paused_across_processes(tmp_path, comman
     commands("new", "busy")
     folder = tmp_path / "agents/busy"
     (folder / "agent.py").write_text(
-        """from src.holostark.sdk import LocalAgent
+        """from holostark.agents import LocalAgent
 import time
 
 class Agent(LocalAgent):
@@ -189,6 +191,22 @@ def test_untrusted_files_and_changed_binding_are_rejected(tmp_path, commands, mo
         AgentSpec.load(root, "check")
 
 
+def test_class_command_rechecks_manifest_before_import(tmp_path, commands):
+    spec = create(tmp_path / "agents", "one", "run", "Original", "basic")
+    spec.manifest.write_text(json.dumps({"run": spec.run, "title": "Changed"}))
+    result = commands("run", "one", "--expect-revision", spec.revision, expected=2)
+    assert "manifest changed" in result
+    assert not spec.state_file("history.json").exists()
+
+
+@pytest.mark.parametrize("exit_value", ["0", "'sensitive detail'"])
+def test_class_import_exit_neither_succeeds_nor_leaks(tmp_path, commands, exit_value):
+    spec = create(tmp_path / "agents", "one", "run", "One", "basic")
+    (spec.directory / "agent.py").write_text(f"raise SystemExit({exit_value})")
+    result = commands("run", "one", expected=2)
+    assert "SystemExit" in result and "sensitive detail" not in result
+
+
 def test_progress_outside_a_pass_cannot_replace_or_republish_its_result(tmp_path):
     spec = create(tmp_path, "one", "run", "Check", "basic")
     events = []
@@ -205,10 +223,10 @@ def test_progress_outside_a_pass_cannot_replace_or_republish_its_result(tmp_path
 
 
 def test_in_flight_progress_cannot_overtake_the_final_report(tmp_path, monkeypatch):
-    from src.holostark.sdk import runtime
+    from holostark.agents import journal
 
     writing, finished = Event(), Event()
-    save = runtime.write_json
+    save = journal.write_json
     states = []
 
     def delayed_write(path, data):
@@ -228,7 +246,7 @@ def test_in_flight_progress_cannot_overtake_the_final_report(tmp_path, monkeypat
             assert writing.wait(timeout=3)
             return "Complete"
 
-    monkeypatch.setattr(runtime, "write_json", delayed_write)
+    monkeypatch.setattr(journal, "write_json", delayed_write)
     spec = create(tmp_path, "poll", "run", "Poll", "basic")
     worker = Concurrent(spec, publish)
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -237,6 +255,30 @@ def test_in_flight_progress_cannot_overtake_the_final_report(tmp_path, monkeypat
     assert states == ["working", "working", "done"]
     events, runs = spec.journal()
     assert events[0]["state"] == runs[0]["state"] == "done"
+
+
+def test_new_execution_keeps_older_event_only_history(tmp_path):
+    spec = create(tmp_path, "poll", "run", "Poll", "basic")
+    old = {"state": "done", "note": "Recorded before upgrade", "ts": 1}
+    spec.state_file("history.json").write_text(json.dumps({"agent": "poll", "run": "run", "events": [old]}))
+    assert load_agent(spec).run() == RunResult.OK
+    events, runs = spec.journal()
+    assert events[-1] == old
+    assert len(runs) == 1 and runs[0]["state"] == "done"
+
+
+@pytest.mark.parametrize("change", [{"updated_ms": 0}, {"note": "x" * 501}, {"private": "do not log"}])
+def test_malformed_run_is_not_published_or_overwritten(tmp_path, change):
+    spec = create(tmp_path, "poll", "run", "Poll", "basic")
+    assert load_agent(spec).run() == RunResult.OK
+    path = spec.state_file("history.json")
+    data = read_json(path)
+    data["runs"][0].update(change)
+    path.write_text(json.dumps(data))
+    updates = []
+    with pytest.raises(ValueError, match="^Invalid agent history$"):
+        load_agent(spec, updates.append).run()
+    assert updates == [] and read_json(path) == data
 
 
 def test_failed_pass_does_not_publish_exception_data_and_history_is_bounded(tmp_path):

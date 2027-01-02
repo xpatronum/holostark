@@ -5,10 +5,10 @@ import json
 import httpx
 import pytest
 
-from src.holostark.errors import ProviderError
-from src.llm.anthropic import AnthropicProvider
-from src.llm.openai_compatible import OpenAICompatibleProvider
-from src.llm.sse import iter_sse
+from holostark.errors import ProviderError
+from holostark.llm.anthropic import AnthropicProvider
+from holostark.llm.openai_compatible import OpenAICompatibleProvider
+from holostark.llm.sse import iter_sse
 
 
 MESSAGES = [{"role": "system", "content": "Speak."}, {"role": "user", "content": "Hi"}]

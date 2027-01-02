@@ -13,11 +13,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from src.holostark.app import create_app
-from src.holostark.config import ConsoleConfig, load_config
-from src.holostark.controls import AgentControls
-from src.holostark.sdk import load_agent
-from src.holostark.sdk.catalog import create
+from holostark.app import create_app
+from holostark.config import ConsoleConfig, load_config
+from holostark.controls import AgentControls
+from holostark.agents import load_agent
+from holostark.agents.scaffold import create
 
 BASE = "http://127.0.0.1:8097"
 CATALOG = "/api/workspace/catalog"
@@ -467,7 +467,7 @@ def test_only_an_unstarted_local_manifest_is_a_placeholder(tmp_path):
 
 
 def test_invocation_guard_accepts_progress_and_preserves_scheduled_terminal_updates():
-    from src.holostark.hub.api.schemas import Status
+    from holostark.hub.api.schemas import Status
 
     event = {"run": "test", "agent": "watch", "if_invocation": "a" * 32, "note": "Checked"}
     for state in ("done", "stopped", "blocked"):

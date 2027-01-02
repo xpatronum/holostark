@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 from holostark.stt import Detection
-from src.asr.http import TranscriptionClient, WakeClient
-from src.holostark.errors import ProviderError
+from holostark.asr.http import TranscriptionClient, WakeClient
+from holostark.errors import ProviderError
 
 
 URL = "https://private.invalid/v1/"
