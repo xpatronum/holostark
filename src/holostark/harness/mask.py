@@ -1,9 +1,12 @@
 """Typed events for a single turn. Only TextDelta contributes to the answer."""
 import abc
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import ClassVar
+
+from ..errors import ProviderError
 
 
 @dataclass(frozen=True)
@@ -12,6 +15,7 @@ class AgentRequest:
 
     messages: list[dict[str, str]]
     cue_prompt: str | None = None
+    spoken: bool = True
 
 
 class AgentEvent:
@@ -97,6 +101,27 @@ class IAgentHarness(abc.ABC):
     @abc.abstractmethod
     def stream(self, request: AgentRequest) -> AsyncIterator[AgentEvent]:
         """End with TurnCompleted or raise ProviderError with a safe message."""
+
+    async def collect(self, request: AgentRequest) -> str:
+        """Collect one complete text-only report for a non-interactive agent."""
+        parts = []
+        size = 0
+        complete = False
+        async with aclosing(self.stream(request)) as stream:
+            async for event in stream:
+                if complete or isinstance(event, ApprovalRequired):
+                    raise ProviderError("Исполнитель запросил недоступное действие.")
+                if isinstance(event, TextDelta):
+                    size += len(event.text)
+                    if size > 8000:
+                        raise ProviderError("Отчёт слишком длинный.")
+                    parts.append(event.text)
+                elif isinstance(event, TurnCompleted):
+                    complete = True
+        text = "".join(parts).strip()
+        if not complete or not text:
+            raise ProviderError("Ответ не завершён.")
+        return text
 
     def capabilities(self) -> dict[str, str | bool]:
         """Public capabilities of this connection. No provider settings or credentials."""

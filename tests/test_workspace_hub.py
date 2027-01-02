@@ -84,7 +84,10 @@ def hub(monkeypatch):
             r.db_drop(name).run(conn)
 
 
-def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("template", "summary"), [("telegram", "mode=sample posts=2 matches=1"), ("yaml", "pending=0")]
+)
+def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monkeypatch, template, summary):
     client, socket = hub
     for key in ("RUN", "AGENT_ID"):
         monkeypatch.delenv(key, raising=False)
@@ -94,7 +97,7 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
     def invoke(*args):
         subprocess.run([*command, *args], check=True, timeout=8, capture_output=True)
 
-    invoke("new", "news", "--template", "telegram", "--run", "channel")
+    invoke("new", "news", "--template", template, "--run", "channel")
     invoke("run", "news")
     assert not client.get("/api/board?run=channel").json()["cards"]
     invoke("run", "news", "--publish")
@@ -109,7 +112,7 @@ def test_generated_agent_publishes_to_the_existing_workspace(hub, tmp_path, monk
     assert len(board["events"]) == 6
     card = board["cards"][0]
     assert (card["run"], card["agent"], card["state"]) == ("channel", "news", "done")
-    assert "mode=sample posts=2 matches=1" in card["note"]
+    assert summary in card["note"]
     assert "Python release notes" not in str(board)
     history = client.get("/api/executions", params={"run": "channel", "agent": "news"}).json()["items"]
     assert len(history) == 2
@@ -148,7 +151,7 @@ def test_interrupted_sdk_pass_beats_its_delayed_workspace_echo_only(hub, tmp_pat
     from holostark.app import create_app
     from holostark.config import ConsoleConfig
     from holostark.agents import load_agent
-    from holostark.agents.catalog import create
+    from holostark.agents.scaffold import create
 
     client, socket = hub
     spec = create(tmp_path, "poll", "channel", "Poll", "basic")

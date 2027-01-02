@@ -24,7 +24,8 @@ from .config import (
 )
 from .errors import Conflict, ProviderError
 from .inbox import Question, Reply
-from .agents.catalog import MAX_AGENTS, AgentSpec, create, discover
+from .agents.catalog import MAX_AGENTS, AgentSpec, discover
+from .agents.scaffold import create
 from .workspace import Key
 
 
@@ -238,7 +239,7 @@ class LocalControl:
         self.spec = spec
         self.config = LocalSettings(run=spec.run, agent=spec.agent, name=spec.title)
         command = [sys.executable, "-I", "-B", "-m", "holostark.agents", "run",
-                   spec.agent, "--directory", str(spec.directory.parent)]
+                   spec.agent, "--directory", str(spec.root), "--expect-revision", spec.revision]
         if socket:
             command.append("--publish")
         self.process = ProcessControl(ProcessSettings(
@@ -342,7 +343,7 @@ class AgentControls(IAgentRuntime):
             return
         async with self.create_lock:
             try:
-                catalog = await asyncio.to_thread(discover, self.directory)
+                catalog = await asyncio.to_thread(discover, self.directory, exclude=frozenset(self.local_agents))
             except (OSError, ValueError):
                 # An incomplete edit must not disable controls for the other agents.
                 return

@@ -108,3 +108,21 @@ def test_missing_transcription_dependencies_explain_install(voice_packages, caps
         cli.main(["transcribe", "test.wav"])
     assert exc.value.code == 1
     assert "uv pip install 'holostark[stt]'" in capsys.readouterr().err
+
+
+def test_checkout_workspace_keeps_extension_types_without_project_install(tmp_path):
+    """Existing service managers can still launch the workspace from a checkout."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HOLOSTARK_", "DRAMA3_"))}
+    env["HOLOSTARK_HOME"] = str(tmp_path)
+    subprocess.run([sys.executable, "-IB", "-c", """
+import sys
+sys.modules["holostark"] = None
+sys.path.insert(0, sys.argv[1])
+from src.holostark.agent import AgentRegistry
+from src.holostark.hub import __main__, extension, monitoring
+from src.holostark.hub.api import serve
+assert __main__.app is serve.app
+assert serve.plugin is extension.plugin
+assert extension.MonitorRegistry is monitoring.MonitorRegistry
+assert extension.AgentRegistry is AgentRegistry
+""", str(ROOT)], env=env, cwd=tmp_path, check=True, timeout=30)

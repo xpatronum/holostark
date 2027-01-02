@@ -1,6 +1,7 @@
 """Private stdio tests. No CLI login, network, GPU, or installed model required."""
 
 import asyncio
+import os
 from contextlib import aclosing
 import sys
 
@@ -57,6 +58,8 @@ assert cfg["model"] == "test-model"
 assert cfg["config"]["mcp_servers"]["foreign"]["enabled"] is False
 assert "Кратко." in cfg["developerInstructions"] and "Вопрос?" not in cfg["developerInstructions"]
 mode = os.getenv("FAKE_MODE")
+if mode == "yaml":
+    assert "Ответь вслух" not in cfg["developerInstructions"]
 if mode in ("voice", "tools"):
     assert "VOICE: " in cfg["developerInstructions"] and "ирони" in cfg["developerInstructions"]
 else:
@@ -288,4 +291,16 @@ async def test_python_dispatch_is_separate_from_board_and_does_not_echo_figure(c
     assert report["kind"] == "python" and report["source"] == "test"
     assert report["figure"]["data"][0]["name"] == "private chart"
     assert board.reads == 0 and runner.calls == 1
+    assert_reaped(cli)
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX agent locks")
+def test_yaml_agent_uses_its_own_instructions_and_task(cli, tmp_path, monkeypatch):
+    from holostark.agents import RunResult, load_agent
+
+    monkeypatch.setenv("FAKE_MODE", "yaml")
+    path = tmp_path / "author.yaml"
+    path.write_text("harness: {type: codex}\ninstructions: Кратко.\ntask: Вопрос?\n", encoding="utf-8")
+    agent = load_agent(path)
+    assert agent.run() == RunResult.OK
+    assert (tmp_path / ".author.result.txt").read_text(encoding="utf-8").strip() == "Привет!"
     assert_reaped(cli)

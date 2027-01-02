@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from holostark.agents import AgentError, RunResult, load_agent
-from holostark.agents.catalog import create
+from holostark.agents.scaffold import create
 from holostark.agents.files import read_json, write_json
 from holostark.agents.telegram import ChannelMonitor
 

@@ -21,7 +21,7 @@ def _card(spec: AgentSpec, events: list[dict]) -> dict:
     try:
         history, runs = spec.journal()
         if not history:
-            timestamp = (spec.directory / "agent.json").stat().st_mtime_ns // 1_000_000
+            timestamp = spec.manifest.stat().st_mtime_ns // 1_000_000
             result = {"state": "queued", "ts": timestamp, "note": "Ready for the first run"}
         else:
             result = history[0]

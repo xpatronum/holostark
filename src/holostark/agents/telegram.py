@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 
+from .context import AgentError
 from .files import read_json, write_json
-from .runtime import AgentError
 
 _SAMPLE = [
     {
@@ -52,12 +52,20 @@ def _token(directory: Path) -> str:
 
 
 def _updates(token: str, offset: int, timeout: int) -> list:
-    body = {"offset": offset, "limit": 100, "timeout": timeout, "allowed_updates": ["channel_post"]}
+    body = {
+        "offset": offset,
+        "limit": 100,
+        "timeout": timeout,
+        "allowed_updates": ["channel_post"],
+    }
     conn = HTTPSConnection("api.telegram.org", timeout=timeout + 5)
     try:
         # Keep the credential on a fixed HTTPS origin. Never follow redirects or print the response.
         conn.request(
-            "POST", f"/bot{token}/getUpdates", json.dumps(body), {"Content-Type": "application/json"}
+            "POST",
+            f"/bot{token}/getUpdates",
+            json.dumps(body),
+            {"Content-Type": "application/json"},
         )
         response = conn.getresponse()
         if response.status == 409:
@@ -103,7 +111,12 @@ class ChannelMonitor:
         channels = config.get("channels")
         keywords = config.get("keywords")
         timeout = config.get("timeout_seconds", 5)
-        if set(config) - {"mode", "channels", "keywords", "timeout_seconds"} or mode not in (
+        if set(config) - {
+            "mode",
+            "channels",
+            "keywords",
+            "timeout_seconds",
+        } or mode not in (
             "sample",
             "live",
         ):
@@ -112,8 +125,7 @@ class ChannelMonitor:
             not isinstance(channels, list)
             or not channels
             or not all(
-                isinstance(s, str) and re.fullmatch(r"(@[A-Za-z0-9_]{1,32}|-[0-9]{1,20})", s)
-                for s in channels
+                isinstance(s, str) and re.fullmatch(r"(@[A-Za-z0-9_]{1,32}|-[0-9]{1,20})", s) for s in channels
             )
         ):
             raise AgentError("List allowed @usernames or negative channel IDs as strings in channels.json.")
@@ -135,11 +147,7 @@ class ChannelMonitor:
         seen = set()
         next_offset = offset
         for update in updates:
-            if (
-                not isinstance(update, dict)
-                or type(update.get("update_id")) is not int
-                or update["update_id"] < 0
-            ):
+            if not isinstance(update, dict) or type(update.get("update_id")) is not int or update["update_id"] < 0:
                 raise AgentError("Invalid Telegram update. Cursor unchanged.")
             if update["update_id"] < offset or update["update_id"] in seen:
                 continue
@@ -158,7 +166,12 @@ class ChannelMonitor:
             posts += 1
             text = (message.get("text") or message.get("caption") or "").casefold()
             if not self.keywords or any(word in text for word in self.keywords):
-                matches.append({"chat_id": int(chat["id"]), "message_id": int(message["message_id"])})
+                matches.append(
+                    {
+                        "chat_id": int(chat["id"]),
+                        "message_id": int(message["message_id"]),
+                    }
+                )
         return posts, matches, next_offset
 
     def check(self) -> str:

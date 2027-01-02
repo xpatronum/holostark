@@ -5,16 +5,18 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 
 from ..agent import AgentState
-from .files import read_json, write_json
+from .files import read_bytes, read_json
 
 MAX_AGENTS = 24
 HISTORY_LIMIT = 16
 _IDENTIFIER = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}")
 _PUBLIC_STATES = ("working", "done", "blocked", "stopped")
+YAML_SUFFIXES = (".yaml", ".yml")
 
 
 def identifier(value: str) -> str:
@@ -25,6 +27,17 @@ def identifier(value: str) -> str:
     return value
 
 
+def _manifest(root: Path, name: str) -> Path:
+    files = [root / f"{name}{suffix}" for suffix in YAML_SUFFIXES]
+    legacy = root / name / "agent.json"
+    found = [path for path in (*files, legacy) if path.is_file() or path.is_symlink()]
+    if len(found) > 1:
+        raise ValueError(f"Multiple manifests for {name}. Keep one per agent ID.")
+    if not found or (found[0] == legacy and legacy.parent.is_symlink()):
+        raise ValueError(f"Unknown agent {name}. Run 'holostark-agent list'.")
+    return found[0]
+
+
 @dataclass(frozen=True)
 class AgentSpec:
     """Metadata and control files. Inspecting them never imports agent code."""
@@ -32,6 +45,8 @@ class AgentSpec:
     directory: Path
     run: str
     title: str
+    yaml_path: Path | None = None
+    yaml_revision: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         identifier(self.agent)
@@ -46,27 +61,71 @@ class AgentSpec:
 
     @property
     def agent(self) -> str:
-        return self.directory.name
+        return self.yaml_path.stem if self.yaml_path else self.directory.name
+
+    @property
+    def revision(self) -> str:
+        # A class manifest contains exactly two fields. Ignore JSON formatting changes.
+        return self.yaml_revision or sha256(f"{self.run}\0{self.title}".encode()).hexdigest()
+
+    @property
+    def root(self) -> Path:
+        return self.directory if self.yaml_path else self.directory.parent
+
+    @property
+    def manifest(self) -> Path:
+        return self.yaml_path or self.directory / "agent.json"
+
+    def state_file(self, name: str) -> Path:
+        # Flat manifests share a parent. Never let them share a lock, pause or journal.
+        prefix = f".{self.agent}." if self.yaml_path else "."
+        path = self.directory / (prefix + name)
+        if self.directory.is_symlink() or path.is_symlink():
+            raise ValueError("Expected a regular agent state file")
+        return path
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> AgentSpec:
+        path = Path(path).expanduser()
+        if path.suffix not in YAML_SUFFIXES:
+            raise ValueError("Expected a .yaml or .yml agent manifest")
+        root = path.parent.resolve()
+        spec = cls.load(root, path.stem)
+        if spec.yaml_path != root / path.name:
+            raise ValueError("Agent manifest not found")
+        return spec
 
     @classmethod
     def load(cls, root: Path, name: str) -> AgentSpec:
-        directory = root / identifier(name)
-        if directory.is_symlink() or not directory.is_dir():
-            raise ValueError(f"Unknown agent {name}. Run 'holostark-agent list'.")
-        manifest = read_json(directory / "agent.json")
+        path = _manifest(root, identifier(name))
+        if path.suffix in YAML_SUFFIXES:
+            from .manifest import AgentManifest
+
+            path = path.absolute()
+            config, revision = AgentManifest.read(path)
+            return cls(path.parent, config.run, config.title, path, revision)
+        manifest = read_json(path)
         if set(manifest) != {"run", "title"}:
             raise ValueError(f"Expected run and title in {name}/agent.json")
-        return cls(directory, **manifest)
+        return cls(path.parent, **manifest)
 
     @property
     def paused(self) -> bool:
-        return (self.directory / ".paused").exists()
+        return self.state_file("paused").exists()
 
     def require_current(self) -> None:
         """A console binding is valid only for the manifest it approved."""
-        root = self.directory.parent
-        if root.is_symlink() or self != self.load(root, self.agent):
-            raise ValueError("Agent manifest changed. Reload the agent directory.")
+        if not self.root.is_symlink():
+            if self.yaml_path:
+                # Status polling never has to parse private settings or import code.
+                if (
+                    _manifest(self.root, self.agent) == self.yaml_path
+                    and sha256(read_bytes(self.yaml_path)).hexdigest() == self.revision
+                ):
+                    return
+            elif self == self.load(self.root, self.agent):
+                return
+        raise ValueError("Agent manifest changed. Reload the agent directory.")
 
     @contextmanager
     def claim(self) -> Iterator[bool]:
@@ -74,7 +133,7 @@ class AgentSpec:
         import fcntl
 
         self.require_current()
-        with (self.directory / ".run.lock").open("a") as lock:
+        with self.state_file("run.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -87,34 +146,46 @@ class AgentSpec:
 
         try:
             self.require_current()
+            lock_path = self.state_file("run.lock")
+            paused = self.state_file("paused")
         except (ValueError, OSError):
             return AgentState.UNAVAILABLE
         running = False
         try:
-            with (self.directory / ".run.lock").open("rb") as lock:
+            with lock_path.open("rb") as lock:
                 fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except FileNotFoundError:
             pass
         except BlockingIOError:
             running = True
-        if self.paused:
+        if paused.exists():
             return AgentState.STOPPING if running else AgentState.PAUSED
         return AgentState.RUNNING if running else AgentState.ENABLED
 
     def pause(self) -> AgentState:
         self.require_current()
-        (self.directory / ".paused").touch(mode=0o600)
+        self.state_file("paused").touch(mode=0o600)
         return self.status()
 
     def resume(self) -> AgentState:
         self.require_current()
-        (self.directory / ".paused").unlink(missing_ok=True)
+        self.state_file("paused").unlink(missing_ok=True)
         return self.status()
 
     def journal(self) -> tuple[list[dict], list[dict]]:
-        """One atomic file. Older versions only wrote the public event list."""
         self.require_current()
-        path = self.directory / ".history.json"
+        return self._read_journal()
+
+    def running_journal(self, execution: str | None) -> tuple[list[dict], list[dict]]:
+        """An admitted pass may finish after a manifest edit, but only under its own ID."""
+        events, runs = self._read_journal()
+        if not runs or runs[0]["execution"] != execution or runs[0]["state"] != "working":
+            raise ValueError("Worker no longer owns this execution")
+        return events, runs
+
+    def _read_journal(self) -> tuple[list[dict], list[dict]]:
+        """One atomic file. Older versions only wrote the public event list."""
+        path = self.state_file("history.json")
         if not path.exists():
             return [], []
         # Sixteen events plus sixteen run summaries can exceed 64 KiB in UTF-8.
@@ -161,57 +232,13 @@ class AgentSpec:
         return self.journal()[0]
 
 
-def discover(root: Path) -> dict[str, AgentSpec]:
-    agents = {}
-    for manifest in sorted(root.glob("*/agent.json")):
-        name = manifest.parent.name
-        if len(agents) == MAX_AGENTS:
-            raise ValueError(f"Use at most {MAX_AGENTS} agents per directory")
-        agents[name] = AgentSpec.load(root, name)
-    return agents
-
-
-BASIC = """from holostark.agents import LocalAgent
-
-
-class Agent(LocalAgent):
-    def check(self) -> str:
-        self.progress("Checking project")
-        return "Hello from " + self.spec.agent
-"""
-
-TELEGRAM = """from holostark.agents import ChannelMonitor, LocalAgent
-
-
-class Agent(LocalAgent):
-    def check(self) -> str:
-        monitor = ChannelMonitor.from_directory(self.directory)
-        self.progress("Reading sample posts" if monitor.mode == "sample" else "Polling Telegram")
-        return monitor.check()
-"""
-
-
-def create(root: Path, name: str, run: str, title: str, template: str) -> AgentSpec:
-    spec = AgentSpec(root / identifier(name), run, title)
-    if template not in ("basic", "telegram"):
-        raise ValueError("Unknown template")
-    current = discover(root)
-    if len(current) >= MAX_AGENTS:
+def discover(root: Path, *, exclude: frozenset[str] = frozenset()) -> dict[str, AgentSpec]:
+    names = {path.parent.name for path in root.glob("*/agent.json")}
+    for suffix in YAML_SUFFIXES:
+        names.update(path.stem for path in root.glob(f"*{suffix}") if path.is_file())
+    if len(names) > MAX_AGENTS:
         raise ValueError(f"Use at most {MAX_AGENTS} agents per directory")
-    if any(item.run == run and item.title == title for item in current.values()):
-        raise ValueError("Choose a unique agent title in this channel")
-    try:
-        spec.directory.mkdir(mode=0o700, parents=True)
-    except FileExistsError:
-        raise ValueError(f"{name} already exists. Choose a new name.") from None
-    code = TELEGRAM if template == "telegram" else BASIC
-    (spec.directory / "agent.py").write_text(code, encoding="utf-8")
-    if template == "telegram":
-        (spec.directory / "bot.token").touch(mode=0o600, exist_ok=False)
-        write_json(
-            spec.directory / "channels.json",
-            {"mode": "sample", "channels": ["@demo_news"], "keywords": ["python", "release"]},
-        )
-    # Write the discovery marker last so readers never see a half-built example.
-    write_json(spec.directory / "agent.json", {"run": spec.run, "title": spec.title})
-    return spec
+    agents = {name: AgentSpec.load(root, name) for name in sorted(names - exclude)}
+    if len({(spec.run, spec.title) for spec in agents.values()}) != len(agents):
+        raise ValueError("Choose a unique agent title in each channel")
+    return agents

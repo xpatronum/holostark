@@ -1,25 +1,111 @@
 # HoloStark
 
-HoloStark runs local Python agents and shows their tasks, activity and results on a project board. Type a question in the assistant, add a microphone for voice input or enable spoken replies.
+Run a Python function or give a model a task and a Markdown instruction file. HoloStark handles discovery, locking, pause and history. The local board and the voice assistant are optional.
 
-[Agent SDK](#build-your-first-agent) · [Project board](docs/workspace.md) · [Agent traces](docs/agent-tracing.md) · [Voice input](docs/live-voice.md) · [Speech services](docs/speech.md)
+[Python agent](#build-your-first-agent) · [Custom instructions](#run-an-agent-with-custom-instructions) · [Build a wheel](#build-and-install-a-wheel) · [Project board](docs/workspace.md) · [Agent traces](docs/agent-tracing.md) · [Voice input](docs/live-voice.md) · [Speech](docs/speech.md)
 
 ## Quick start
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later. Start in the repository root on Linux, WSL or macOS.
+Use [uv](https://docs.astral.sh/uv/getting-started/installation/) on Linux, WSL or macOS with Python 3.11 or later. This example counts files locally. It needs no model login, database, Docker or microphone.
 
 ```sh
-uv venv --python 3.12
+git clone https://github.com/xpatronum/holostark.git
+cd holostark
+uv sync --locked --python 3.12
 source .venv/bin/activate
-uv pip install .
-holostark-agent new hello
-holostark-agent run hello
-holostark-agent board
+holostark-agent new queue --template yaml
+touch agents/build.job
+holostark-agent inspect queue
+holostark-agent run queue
 ```
 
-Open [All agents](http://127.0.0.1:8097/#board?tab=agents) or [preview the local board](docs/images/local-agent-board.png). Select **Run** to repeat the check, **Pause** to block the next run and **Resume** to allow it. The local board needs no database, Docker, assistant login or audio models. Only use agent directories you trust. Each agent runs with your OS permissions.
+The last line should read `demo / queue · done · pending=1`. Run `new` only once. Edit `agents/queue.yaml` or `agents/queue.py` and run the same command again. The repository ignores `agents/`. Treat it as trusted code with your OS permissions.
 
-### Choose an installation
+To see the result in a browser, start `holostark-agent board` and open [All agents](http://127.0.0.1:8097/#board?tab=agents). **Run** starts one pass, **Pause** blocks future passes and **Resume** permits them again. [Preview the board](docs/images/local-agent-board.png).
+
+## Build your first agent
+
+The generated [Python template](src/holostark/agents/templates/queue.py.in) receives a typed [`AgentContext`](src/holostark/agents/context.py). You can also write the following two files yourself.
+
+`agents/queue.yaml`
+
+```yaml
+entrypoint: ./queue.py:check
+paths:
+  inbox: .
+settings:
+  pattern: '*.job'
+```
+
+`agents/queue.py`
+
+```python
+from holostark.agents import AgentContext, AgentError
+
+
+def check(ctx: AgentContext) -> str:
+    pattern = ctx.settings["pattern"]
+    if not isinstance(pattern, str):
+        raise AgentError("Set settings.pattern to a filename pattern.")
+    ctx.progress("Reading the queue")
+    jobs = ctx.paths["inbox"].glob(pattern)
+    return f"pending={sum(job.is_file() for job in jobs)}"
+```
+
+**Where does `ctx` come from?** The [CLI](src/holostark/agents/cli.py) selects `queue.yaml`. The [runtime](src/holostark/agents/runtime.py) checks the pause flag and takes the agent lock before loading `queue.py`. It creates a fresh `AgentContext` and calls `check(context)` once. Here `ctx.paths["inbox"]` is the directory containing the YAML and `ctx.settings["pattern"]` is `"*.job"`. You choose the keys. `ctx.progress()` and the returned string become public history entries.
+
+`holostark-agent inspect queue` shows the function, context keys and types without importing the worker. Use [the field reference](docs/agents.md#what-is-in-ctx) for details. To run by path or from your own Python program, use either entry point below.
+
+```sh
+python -m holostark.agents run --config agents/queue.yaml
+```
+
+```python
+from holostark.agents import load_agent
+
+agent = load_agent("agents/queue.yaml", publish=lambda event: print(event["note"]))
+result = agent.run()
+```
+
+## Run an agent with custom instructions
+
+```sh
+holostark-agent new reviewer --template assistant
+holostark-agent inspect reviewer
+```
+
+Edit `agents/reviewer.md` to define the role and rules. Set `task` in `agents/reviewer.yaml` to the input for one run. A minimal model agent needs only these three fields.
+
+```yaml
+harness: {type: codex}
+instructions_file: ./reviewer.md
+task: "Review this release note: The import job now retries failed downloads."
+```
+
+The next command uses the selected model. The template uses your local Codex CLI login. [Choose Hermes or an API endpoint](docs/agents.md#model-agents) to use another provider.
+
+```sh
+holostark-agent run reviewer && cat agents/.reviewer.result.txt
+```
+
+HoloStark sends the instructions and task to that provider. It saves the last successful reply beside the YAML. The board receives a completion notice. To keep everything in one YAML file, replace `instructions_file` with `instructions: "Explain the change in one sentence."`. Python agents can use the same fields through `ctx.instructions`. Their function decides how to use the text.
+
+[More examples](docs/agents.md#your-first-agent) · [Offline Telegram sample](docs/agents.md#monitor-telegram-channels) · [Connect an API](docs/agents.md#connect-an-api) · [Pause and repeat](docs/agents.md#files-and-lifecycle)
+
+## Build and install a wheel
+
+From a clean checkout, build the source archive and wheel, then install into a fresh environment. The check runs with Python isolated from the checkout.
+
+```sh
+uv build
+uv venv --python 3.12 .venv-wheel
+uv pip install --python .venv-wheel/bin/python dist/holostark-*.whl
+.venv-wheel/bin/python -I tests/smoke_distribution.py
+```
+
+Application code and packaged resources live in [`src/holostark`](src/holostark). Import `holostark.agents` from the installed package. The [templates](src/holostark/agents/templates) ship in the wheel. The [tracing client](clients/python/README.md) has its own distribution. Keep private agent folders, model weights and local settings outside `src`.
+
+## Choose an installation
 
 Install one row in your active environment. Use the checkout commands until a release is available on your package index.
 
@@ -89,62 +175,6 @@ For persistent projects, tasks and agent reports, follow the [workspace setup gu
 Once delegation is configured, open **Экран → Проекты → + Агент** or ask Codex to assign a task. [Manage jobs](docs/agents.md#assign-work) from their cards. The [agent example](configs/agents.example.yaml) enables live web search and Codex workers. Hermes workers are optional.
 
 Follow an agent's [tool calls and child runs](docs/agent-tracing.md) with the [Python client](clients/python/README.md). It works with the interactive workspace above and the [direct RethinkDB adapter](docs/workspace.md#local-rethinkdb). Each adapter keeps its own database.
-
-## Build your first agent
-
-On macOS or Linux, run these commands from the repository root with [uv](https://docs.astral.sh/uv/getting-started/installation/). The Telegram example reads sample posts locally without a bot token, database or model.
-
-```sh
-uv run --locked holostark-agent new news --template telegram
-uv run --locked holostark-agent run news
-```
-
-```text
-demo / news · working · Check started
-demo / news · working · Reading sample posts
-demo / news · done · Telegram mode=sample posts=2 matches=1
-```
-
-To manage these agents from the same console, add `--agents` to your launch command.
-
-```sh
-uv run --locked holostark run --no-mic --agents --board
-```
-
-Open [All agents](http://127.0.0.1:8097/#board?tab=agents) and select **History** on `news`. Each check has one entry. **Run** starts a pass. **Pause** blocks future checks and **Resume** permits them again. To use the microphone, omit `--no-mic` after [voice setup](#start-with-the-microphone).
-
-<details>
-<summary>Write a custom check in Python</summary>
-
-To build a worker that counts pending jobs, start with the Python template.
-
-```sh
-uv run --locked holostark-agent new queue
-```
-
-Replace `agents/queue/agent.py` with this check.
-
-```python
-from holostark.agents import LocalAgent
-
-
-class Agent(LocalAgent):
-    def check(self) -> str:
-        jobs = self.directory.glob("*.job")
-        return f"pending={sum(job.is_file() for job in jobs)}"
-```
-
-```sh
-touch agents/queue/build.job
-uv run --locked holostark-agent run queue
-# demo / queue · done · pending=1
-```
-
-</details>
-
-[`LocalAgent`](src/holostark/agents/runtime.py) implements [`IAgent`](src/holostark/agent.py) and handles locking, pause and reporting. `--agents` loads the trusted `./agents` directory. Pass `--agents PATH` to choose another folder. Agents execute with your OS permissions. If you already use a workspace, [add the flag to your existing console command](docs/agents.md#connect-local-agents-to-an-existing-workspace).
-
-[Agent guide](docs/agents.md#your-first-agent) · [Live Telegram setup](docs/agents.md#monitor-telegram-channels) · [Custom API](docs/agents.md#connect-an-api)
 
 ## Optional features
 

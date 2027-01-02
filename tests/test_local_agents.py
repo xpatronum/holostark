@@ -13,7 +13,8 @@ import pytest
 
 from holostark.agent import AgentRegistry, AgentState, IAgent, RunResult
 from holostark.agents import AgentError, AgentSpec, LocalAgent, load_agent
-from holostark.agents.catalog import HISTORY_LIMIT, create, discover
+from holostark.agents.catalog import HISTORY_LIMIT, discover
+from holostark.agents.scaffold import create
 from holostark.agents.files import read_json
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX file locks and Unix sockets")
@@ -187,6 +188,22 @@ def test_untrusted_files_and_changed_binding_are_rejected(tmp_path, commands, mo
     (spec.directory / "agent.json").write_text('{"run": "demo", "title": "hi", "command": ["whoami"]}')
     with pytest.raises(ValueError):
         AgentSpec.load(root, "check")
+
+
+def test_class_command_rechecks_manifest_before_import(tmp_path, commands):
+    spec = create(tmp_path / "agents", "one", "run", "Original", "basic")
+    spec.manifest.write_text(json.dumps({"run": spec.run, "title": "Changed"}))
+    result = commands("run", "one", "--expect-revision", spec.revision, expected=2)
+    assert "manifest changed" in result
+    assert not spec.state_file("history.json").exists()
+
+
+@pytest.mark.parametrize("exit_value", ["0", "'sensitive detail'"])
+def test_class_import_exit_neither_succeeds_nor_leaks(tmp_path, commands, exit_value):
+    spec = create(tmp_path / "agents", "one", "run", "One", "basic")
+    (spec.directory / "agent.py").write_text(f"raise SystemExit({exit_value})")
+    result = commands("run", "one", expected=2)
+    assert "SystemExit" in result and "sensitive detail" not in result
 
 
 def test_progress_outside_a_pass_cannot_replace_or_republish_its_result(tmp_path):

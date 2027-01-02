@@ -4,22 +4,158 @@
 
 ## Your first agent
 
-The [base installation](../README.md#choose-an-installation) includes the Python SDK, local board and workspace CLI. Use Linux, WSL or macOS for file locks and Unix sockets. Both templates work offline. In an activated environment, run `holostark-agent` directly. The commands below use [uv](https://docs.astral.sh/uv/getting-started/installation/) from a checkout. If you already built `queue` in the [README](../README.md#build-your-first-agent), skip to [API adapters](#connect-an-api).
+The [base installation](../README.md#choose-an-installation) includes the Python SDK, local board and workspace CLI. Use Linux, WSL or macOS for file locks and Unix sockets. The queue and Telegram samples run offline. The model template contacts the selected provider when you run it. In an activated environment use `holostark-agent` directly. From a checkout, use [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+### A YAML file and a Python function
+
+Create a working example once. If you already have the two files, skip `new`.
 
 ```sh
-uv run --locked holostark-agent new queue
-uv run --locked holostark-agent run queue
+uv run --locked holostark-agent new queue --template yaml
+uv run --locked holostark-agent inspect queue
+uv run --locked holostark-agent run --config agents/queue.yaml
 ```
 
-The last line is `demo / queue · done · Hello from queue`.
+The check reports `demo / queue · done · pending=0` in an empty queue. The generated `agents/queue.yaml` describes the worker.
 
-```text
-agents/queue/
-├── agent.json    # {"run": "demo", "title": "queue"}
-└── agent.py      # class Agent(LocalAgent)
+```yaml
+run: demo
+title: queue
+entrypoint: ./queue.py:check
+paths:
+  inbox: .
+settings:
+  pattern: '*.job'
 ```
 
-Replace `agents/queue/agent.py` with a check that counts pending jobs.
+The [template](../src/holostark/agents/templates/queue.py.in) imports the public type for editor completion. Its return value is the public result.
+
+```python
+from holostark.agents import AgentContext, AgentError
+
+
+def check(ctx: AgentContext) -> str:
+    """HoloStark calls this once per run with the paths and settings from YAML."""
+    pattern = ctx.settings["pattern"]
+    if not isinstance(pattern, str):
+        raise AgentError("Set settings.pattern to a filename pattern.")
+    ctx.progress("Reading the queue")
+    jobs = ctx.paths["inbox"].glob(pattern)
+    return f"pending={sum(job.is_file() for job in jobs)}"
+```
+
+Only `entrypoint` is required. To reuse an existing function, write a new YAML file and point it at that Python file. For example, `agents/backlog.yaml` can set `entrypoint: ./queue.py:check`, a different `paths.inbox` and its own `settings.pattern`. The two agents have independent histories, locks and pause switches.
+
+| Field | Meaning |
+| --- | --- |
+| Filename | The stem of `queue.yaml` or `queue.yml` is the agent ID. Use a unique ID in the directory. |
+| `run` | Project channel. Defaults to `demo`. |
+| `title` | Display title. Defaults to the ID. Keep titles unique within a channel. |
+| `entrypoint` | A trusted regular Python file and function, such as `./checks/files.py:check`. The function can be `def` or `async def`. Relative imports start in the Python file's directory. |
+| `paths` | Optional named files or directories. Each value becomes a `pathlib.Path`. Relative paths, including the entry point, start in the YAML file's directory. Absolute paths and `~` work too. |
+| `settings` | Optional JSON-compatible data, including lists and nested mappings. Quote strings like `"on"` or dates to preserve them as text. |
+| `instructions` | Optional inline text. A multi-line YAML block (`\|`) also works. |
+| `instructions_file` | Alternative to `instructions`. A regular UTF-8 text file relative to the YAML, such as `./rules.md`. |
+
+Keep credentials in protected local files or your own secret store. Only report public text. YAML files and instruction files each have a 64 KiB limit. Duplicate keys, aliases, explicit YAML tags and unknown top-level fields are rejected. The loader never evaluates a shell command.
+
+### What is in ctx?
+
+`ctx` is the argument name chosen by the author. The runtime passes one [`AgentContext`](../src/holostark/agents/context.py) by position. `def check(context: AgentContext)` works too. Try `holostark-agent inspect queue` or `python -c 'from holostark.agents import AgentContext; help(AgentContext)'`. Inspection reads the manifest without importing your Python module, reading your rules file or contacting a provider.
+
+| Attribute | Value in this example | Source |
+|---|---|---|
+| `ctx.agent` | `"queue"` | YAML filename stem |
+| `ctx.run` | `"demo"` | Project channel in `run` |
+| `ctx.directory` | Absolute `Path` to `agents/` | Directory containing the YAML |
+| `ctx.paths["inbox"]` | The same `Path` here | `paths.inbox` resolved from the YAML directory |
+| `ctx.settings["pattern"]` | `"*.job"` | `settings.pattern`, unchanged |
+| `ctx.instructions` | `""` | Inline text or the contents of `instructions_file` |
+| `ctx.progress("Reading the queue")` | A public `working` event | Callback valid only during this pass |
+
+You define the keys inside `paths` and `settings`. The SDK supplies empty dictionaries when absent. Adding `paths.outbox: ./done` as an `outbox` entry under `paths` gives you `ctx.paths["outbox"]`. HoloStark resolves the path. Your code decides whether to create it. Python handlers decide how to use instructions, including whether to call a model.
+
+### Who calls check?
+
+1. [`holostark-agent run queue`](../src/holostark/agents/cli.py) selects the manifest. `run --config PATH` selects it explicitly. A board click on **Run** starts the same CLI in a [child process](../src/holostark/controls.py).
+2. [`load_agent`](../src/holostark/agents/runtime.py) binds the manifest. `agent.run()` claims the per-agent file lock and checks pause and revision. A busy or paused worker skips the pass.
+3. For `entrypoint: ./queue.py:check` the runtime builds `AgentContext(...)`, imports that file, finds `check` and calls `check(context)`. It also handles `async def`. Defining the function or running `python agents/queue.py` does not invoke it.
+4. The SDK records `done` or `blocked`, releases the lock and returns a `RunResult`. The CLI starts one pass by default. `--every 60` repeats in the foreground. An external scheduler can invoke the same one-shot command.
+
+**From your own Python program**, use the same worker object as the CLI. Loading the YAML reads metadata. The first accepted pass imports the worker under its execution lock.
+
+```python
+from holostark.agents import load_agent
+
+agent = load_agent("agents/queue.yaml", publish=lambda event: print(event["note"]))
+result = agent.run()
+```
+
+Use `await asyncio.to_thread(agent.run)` from an async application. The optional `publish` callback receives public events locally. See [workspace publication](#connect-local-agents-to-an-existing-workspace) for shared history.
+
+**From a terminal**, choose an ID in the configured directory or pass an explicit file to `inspect`, `run`, `status`, `pause` or `resume`. You can also use `python -m holostark.agents` in the same environment.
+
+```sh
+touch agents/build.job
+uv run --locked python -m holostark.agents run --config agents/queue.yaml
+uv run --locked holostark-agent status queue
+```
+
+Both commands report `pending=1`. Changes to a bound manifest invalidate its controls. Restart an existing console or foreground loop after editing the file. A newly named manifest is discovered automatically by the [local board](#local-board).
+
+### Model agents
+
+Create a role and a single task without writing a Python handler.
+
+```sh
+uv run --locked holostark-agent new reviewer --template assistant
+uv run --locked holostark-agent inspect reviewer
+```
+
+Edit `agents/reviewer.md` and `agents/reviewer.yaml`. An example file for Codex follows.
+
+```yaml
+run: demo
+title: Release reviewer
+harness: {type: codex}
+instructions_file: ./reviewer.md
+task: "Review this release note: The import job now retries failed downloads."
+timeout: 120
+```
+
+Put persistent rules in the Markdown file. To keep everything in YAML, replace `instructions_file` with an inline block.
+
+```yaml
+instructions: |
+  Write one sentence for the user.
+  Ask one question about a missing detail.
+```
+
+`run`, `title` and `timeout` are optional. The timeout is an upper bound in seconds (1–3600, default 120). A provider can have a shorter timeout. The runtime reads the Markdown again before each admitted pass. Restart a running loop or board after editing the YAML. Keep one of `entrypoint` or `harness`. A model agent sends its role as system instructions and its task as user input. For file processing use a Python handler. The model receives no `paths`, `settings` or conversation history.
+
+The default generated harness uses the Codex CLI login. Running it can consume your provider quota. For a local OpenAI-compatible server use the following complete YAML with your own URL and model ID.
+
+```yaml
+harness: {type: direct}
+llm:
+  type: openai_compatible
+  base_url: http://127.0.0.1:8000/v1
+  model: local-model
+instructions_file: ./reviewer.md
+task: "Review this release note: Downloads now retry automatically."
+```
+
+You can also copy the `harness` block from [Hermes](../configs/hermes.example.yaml), or the `harness` and `llm` blocks from [OpenAI](../configs/openai.example.yaml) or [Anthropic](../configs/anthropic.example.yaml). For API keys use the provider's `${ENV_VAR}` reference in the terminal. The board launches workers with a restricted environment and does not forward arbitrary credentials. The model agent uses its own explicit settings, independent of the console's provider and plugins.
+
+```sh
+uv run --locked holostark-agent run reviewer && cat agents/.reviewer.result.txt
+```
+
+The [model runner](../src/holostark/agents/assistant.py) uses the same [harness interface](../src/holostark/harness/mask.py) as the assistant. It saves the last complete reply (up to 8,000 characters) with owner-only permissions. Failures leave the previous result in place. Only read it as the new reply after a successful exit. The journal and `--publish` contain a completion notice and the filename. Provider errors, the prompt and the reply stay out of those events.
+
+### Class-based workers
+
+Existing projects can keep the folder layout. `holostark-agent new poll` creates `agents/poll/agent.json` and `agents/poll/agent.py`. The JSON contains `run` and `title`. Implement the class in `agent.py`.
 
 ```python
 from holostark.agents import LocalAgent
@@ -31,21 +167,11 @@ class Agent(LocalAgent):
         return f"pending={sum(job.is_file() for job in jobs)}"
 ```
 
-```sh
-touch agents/queue/build.job
-uv run --locked holostark-agent run queue
-```
-
-```text
-demo / queue · working · Check started
-demo / queue · done · pending=1
-```
-
 [`LocalAgent`](../src/holostark/agents/runtime.py) implements [`IAgent`](../src/holostark/agent.py). Each pass calls `check()` once under a file lock. The SDK saves the result and releases the lock even if the check fails. No registration step is required.
 
 | Integration | Entry point |
 | --- | --- |
-| Poll an API, directory or feed | [`LocalAgent.check()`](#connect-an-api) |
+| Poll an API, directory or feed | [YAML and a function](#a-yaml-file-and-a-python-function) or [`LocalAgent.check()`](#connect-an-api) |
 | Use an existing worker and scheduler | [`IAgent`](#native-python-agents) with `run()`, `status()`, `pause()` and `resume()` |
 | Report health without starting work | [`IMonitor.observe()`](#monitor-a-worker-or-an-external-result) |
 | Publish status from a script in any language | [`holostark-agent update`](#connect-another-agent) |
@@ -53,7 +179,7 @@ demo / queue · done · pending=1
 
 ### Connect an API
 
-Keep the adapter in `agents/queue/client.py` and import it from `agent.py` with `from .client import Client`. Create the client inside `check()`. Keep imports free of network calls.
+Keep the adapter next to the worker in `client.py` and import it with `from .client import Client`. Create the client inside `check()`. Keep imports free of network calls.
 
 | Inside `check()` | Effect |
 | --- | --- |
@@ -70,7 +196,7 @@ A coding assistant working in your checkout can build the adapter from an endpoi
 
 ### Files and lifecycle
 
-The CLI discovers `agents/<id>/agent.json` without importing worker code. The folder name is the ID. The manifest sets the display title and project channel (`run`). The pair `(run, id)` identifies a card. `new` creates a fresh directory and refuses to overwrite an existing one. Git ignores `/agents/` in this checkout.
+The CLI discovers `agents/<id>.yaml`, `agents/<id>.yml` and `agents/<id>/agent.json` without importing worker code. Keep one manifest per ID. The pair `(run, id)` identifies a card. `new` refuses to overwrite an existing agent. Git ignores `/agents/` in this checkout. State files live beside the manifest. For `queue.yaml` they are `.queue.run.lock`, `.queue.paused` and `.queue.history.json`.
 
 ```sh
 uv run --locked holostark-agent list

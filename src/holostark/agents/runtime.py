@@ -1,22 +1,27 @@
-"""Single-pass Python agents share the native lifecycle and one execution lock."""
+"""Single-pass agents share the native lifecycle and one execution lock."""
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import time
 from abc import abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
+from inspect import iscoroutine
+from pathlib import Path
 from threading import RLock
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..agent import AgentState, IAgent, RunResult
 from .catalog import HISTORY_LIMIT, AgentSpec
+from .context import AgentContext, AgentError
 from .files import write_json
 
-
-class AgentError(Exception):
-    """A fixed, public explanation safe for both the terminal and the board."""
+if TYPE_CHECKING:
+    from .manifest import PythonManifest
 
 
 def _summary(note: str) -> str:
@@ -67,20 +72,19 @@ class LocalAgent(IAgent):
             "state": state,
             "note": note,
         }
-        history, runs = self.spec.journal()
         now = time.time_ns() // 1_000_000
         if start:
+            history, runs = self.spec.journal()
             self._execution = uuid4().hex
             runs.insert(0, {"execution": self._execution, "started_ms": now, "updated_ms": now})
             event.update(start_hook="sdk", delivery_id=self._execution)
         else:
-            if not runs or runs[0]["execution"] != self._execution or runs[0]["state"] != "working":
-                raise ValueError("Worker no longer owns this execution")
+            history, runs = self.spec.running_journal(self._execution)
             event["if_invocation"] = self._execution
         latest = {"note": note, "state": state, "ts": now}
         runs[0].update(state=state, note=note, updated_ms=max(now, runs[0]["updated_ms"]))
         write_json(
-            self.directory / ".history.json",
+            self.spec.state_file("history.json"),
             {
                 "agent": self.spec.agent,
                 "run": self.spec.run,
@@ -104,38 +108,110 @@ class LocalAgent(IAgent):
         self._report("working", "Check started", start=True)
         try:
             note = _summary(self.check())
-        except (KeyboardInterrupt, SystemExit):
+        except KeyboardInterrupt:
             self._report("stopped", "Check stopped")
             raise
+        except (asyncio.CancelledError, SystemExit):
+            self._report("stopped", "Check stopped")
+            return RunResult.FAILED
         except AgentError as error:
             self._report("blocked", str(error).strip()[:500] or "Check failed.")
             return RunResult.FAILED
         except Exception as error:  # noqa: BLE001 - user code is an isolation boundary
             # Provider exceptions frequently contain URLs with credentials.
-            self._report("blocked", f"Check failed ({type(error).__name__}). Inspect the agent locally.")
+            self._report(
+                "blocked",
+                f"Check failed ({type(error).__name__}). Inspect the agent locally.",
+            )
             return RunResult.FAILED
         self._report("done", note)
         return RunResult.OK
 
 
-def load_agent(spec: AgentSpec, publish: Callable[[dict], None] | None = None) -> LocalAgent:
-    """Load one explicit entry point as a package, allowing relative imports."""
-    entry = spec.directory / "agent.py"
+def _module(entry: Path, manifest: Path):
+    """Keep relative imports private to a binding, even when two agents share code."""
     if entry.is_symlink() or not entry.is_file():
-        raise ValueError(f"Expected a regular {spec.agent}/agent.py")
-    # Relative imports are cached by package name. Projects can reuse the same agent ID.
-    name = "_holostark_agent_" + str(spec.directory.resolve()).encode().hex()
-    source = spec_from_file_location(name, entry, submodule_search_locations=[str(spec.directory)])
+        raise ValueError("Expected a regular Python file")
+    binding = f"{manifest.resolve()}\0{entry.resolve()}"
+    name = "_holostark_agent_" + sha256(binding.encode()).hexdigest()
+    source = spec_from_file_location(name, entry, submodule_search_locations=[str(entry.parent)])
     if source is None or source.loader is None:
-        raise ValueError("Cannot load agent.py")
+        raise ValueError("Cannot load the agent module")
+    module = module_from_spec(source)
+    sys.modules[name] = module
     try:
-        module = module_from_spec(source)
-        sys.modules[name] = module
         source.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+class _YamlAgent(LocalAgent):
+    """Bind the selected handler only after the lock and pause checks."""
+
+    def check(self) -> str:
+        from .manifest import AgentManifest, AssistantManifest
+
+        config, revision = AgentManifest.read(self.spec.manifest)
+        if revision != self.spec.revision:
+            raise AgentError("Reload the agent after changing its manifest.")
+        instructions = config.read_instructions(self.directory)
+        if isinstance(config, AssistantManifest):
+            from .assistant import run_assistant
+
+            result = run_assistant(config, instructions, self.spec.state_file("result.txt"))
+        else:
+            result = self._invoke(config, instructions)
+        if not iscoroutine(result):
+            return result
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(result)
+        result.close()
+        raise AgentError("In an async application use await asyncio.to_thread(agent.run).")
+
+    def _invoke(self, config: PythonManifest, instructions: str) -> str | Coroutine:
+        entry, function = config.target(self.directory)
+        execution = self._execution
+
+        def progress(note: str) -> None:
+            with self._report_lock:
+                if execution is None or self._execution != execution:
+                    raise ValueError("Worker no longer owns this execution")
+                self.progress(note)
+
+        context = AgentContext(
+            agent=self.spec.agent,
+            run=self.spec.run,
+            directory=self.directory,
+            paths=config.resolve_paths(self.directory),
+            settings=config.settings,
+            progress=progress,
+            instructions=instructions,
+        )
+        try:
+            check = getattr(_module(entry, self.spec.manifest), function)
+            if not callable(check) or isinstance(check, type):
+                raise TypeError
+        except Exception as error:  # noqa: BLE001 - module imports may raise private provider errors
+            raise AgentError(f"Check the Python entrypoint ({type(error).__name__}).") from None
+        return check(context)
+
+
+def load_agent(spec: AgentSpec | str | Path, publish: Callable[[dict], None] | None = None) -> LocalAgent:
+    """Bind a YAML file or a discovered agent to the shared lifecycle."""
+    if not isinstance(spec, AgentSpec):
+        spec = AgentSpec.from_file(spec)
+    if spec.yaml_path:
+        return _YamlAgent(spec, publish)
+    try:
+        module = _module(spec.directory / "agent.py", spec.manifest)
         if not isinstance(module.Agent, type) or not issubclass(module.Agent, LocalAgent):
             raise TypeError
         return module.Agent(spec, publish)
-    except Exception as error:  # noqa: BLE001 - exclude raw import errors and credentials
+    except (Exception, SystemExit, asyncio.CancelledError) as error:  # noqa: BLE001 - user code
         raise ValueError(
             f"Check class Agent(LocalAgent) in {spec.agent}/agent.py ({type(error).__name__})"
         ) from None

@@ -1,4 +1,4 @@
-"""Commands for trusted Python agents. The standalone hook never imports this module."""
+"""Commands for trusted local agents. The standalone hook never imports this module."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ import signal
 import time
 from pathlib import Path
 
-from ..launcher.platform import PROJECT
 from ..agent import AgentState, RunResult
-from .catalog import AgentSpec, create, discover, identifier
+from ..launcher.platform import PROJECT
+from .catalog import AgentSpec, discover, identifier
 from .runtime import load_agent
+from .scaffold import TEMPLATE_NAMES, create
 
 
 def commands(parsers):
@@ -24,7 +25,8 @@ def commands(parsers):
         help="Trusted agents directory (default ./agents or HOLOSTARK_AGENTS_DIR)",
     )
     for action, description in (
-        ("new", "Create a local Python agent"),
+        ("new", "Create a local agent"),
+        ("inspect", "Show the handler and context keys without running the agent"),
         ("list", "Show local agents without importing them"),
         ("status", "Read the local lifecycle and latest result"),
         ("run", "Run a trusted local agent"),
@@ -34,18 +36,32 @@ def commands(parsers):
     ):
         parser = parsers.add_parser(action, parents=[common], help=description)
         parser.set_defaults(local_command=True)
-        if action not in ("list", "board"):
-            parser.add_argument("name", type=identifier)
+        if action in ("run", "status", "pause", "resume", "inspect"):
+            target = parser.add_mutually_exclusive_group(required=True)
+            target.add_argument("name", type=identifier, nargs="?")
+            target.add_argument("--config", type=Path, help="Path to a trusted YAML agent")
         if action == "new":
-            parser.add_argument("--template", choices=("basic", "telegram"), default="basic")
+            parser.add_argument("name", type=identifier)
+            parser.add_argument(
+                "--template",
+                choices=TEMPLATE_NAMES,
+                default="basic",
+                help="basic: Python class (default), yaml: Python function, assistant: model with a Markdown role, "
+                "telegram: local sample posts",
+            )
             parser.add_argument("--run", default=os.getenv("HOLOSTARK_RUN") or "demo", type=identifier)
             parser.add_argument("--title")
         if action == "run":
+            parser.add_argument("--expect-revision", help=argparse.SUPPRESS)
             parser.add_argument(
-                "--publish", action="store_true", help="Also queue public results for the workspace socket"
+                "--publish",
+                action="store_true",
+                help="Also queue public results for the workspace socket",
             )
             parser.add_argument(
-                "--every", type=int, help="Repeat in this terminal after N seconds (minimum 5)"
+                "--every",
+                type=int,
+                help="Repeat in this terminal after N seconds (minimum 5)",
             )
         if action == "board":
             parser.add_argument("--port", type=int, default=8097)
@@ -55,11 +71,17 @@ def dispatch(args, outbox) -> int:
     root = args.directory.expanduser().resolve()
     if args.action == "new":
         spec = create(root, args.name, args.run, args.title or args.name, args.template)
-        print(f"Created {spec.directory / 'agent.py'}")
+        if spec.yaml_path:
+            suffix = ".md" if args.template == "assistant" else ".py"
+            print(f"Created {spec.manifest} and {root / (spec.agent + suffix)}")
+            if args.template == "assistant":
+                print("Edit your instructions and task first. Running this example uses the configured model.")
+        else:
+            print(f"Created {spec.directory / 'agent.py'}")
         if args.template == "telegram":
             print("Sample posts only. Configure channels.json before using a dedicated bot.")
         command = ["holostark-agent", "run", args.name]
-        if Path.cwd() == PROJECT and (PROJECT / "uv.lock").is_file():
+        if PROJECT is not None and Path.cwd() == PROJECT and (PROJECT / "uv.lock").is_file():
             command[:0] = ["uv", "run", "--locked"]
         if args.directory != Path("agents"):
             command.extend(["--directory", str(root)])
@@ -79,9 +101,17 @@ def dispatch(args, outbox) -> int:
         if not specs:
             print("No agents yet. Try holostark-agent new hello")
         return 0
-    spec = AgentSpec.load(root, args.name)
+    spec = AgentSpec.from_file(args.config) if args.config else AgentSpec.load(root, args.name)
+    if args.action == "inspect":
+        describe(spec)
+        return 0
     if args.action == "run":
-        if (os.getenv("RUN", spec.run), os.getenv("AGENT_ID", spec.agent)) != (spec.run, spec.agent):
+        if args.expect_revision is not None and args.expect_revision != spec.revision:
+            raise ValueError("Agent manifest changed. Reload the configured controls.")
+        if (os.getenv("RUN", spec.run), os.getenv("AGENT_ID", spec.agent)) != (
+            spec.run,
+            spec.agent,
+        ):
             raise ValueError("Agent identity changed. Reload the configured controls.")
         if args.every is not None and not 5 <= args.every <= 86400:
             raise ValueError("Choose --every between 5 and 86400 seconds")
@@ -100,9 +130,42 @@ def dispatch(args, outbox) -> int:
     return 0
 
 
+def describe(spec: AgentSpec) -> None:
+    """Expose the binding locally, never the values or the private instruction text."""
+    print(f"{spec.run} / {spec.agent} · {spec.manifest}")
+    if not spec.yaml_path:
+        print("agent.py · Agent(LocalAgent).check(self) -> str")
+        return
+    from .manifest import AgentManifest, AssistantManifest
+
+    config, _ = AgentManifest.read(spec.manifest)
+    source = "empty"
+    if config.instructions_file:
+        source = "file"
+    elif config.instructions:
+        source = "inline"
+    if isinstance(config, AssistantManifest):
+        print(f"Model · {config.harness['type']} · instructions: {source}")
+        print(f"Reply · {spec.state_file('result.txt')}")
+        return
+    symbol = config.entrypoint.rsplit(":", 1)[1]
+    print(f"{config.entrypoint!r} · {symbol}(ctx: AgentContext) -> str")
+    print(f"ctx.agent = {spec.agent!r} · ctx.run = {spec.run!r}")
+    print(f"ctx.directory = {spec.directory}")
+    for key in config.paths:
+        print(f"ctx.paths[{key!r}]: Path")
+    for key, value in config.settings.items():
+        print(f"ctx.settings[{key!r}]: {type(value).__name__}")
+    print(f"ctx.instructions: str ({source})")
+    print("ctx.progress(note: str) · public event")
+
+
 def run(spec: AgentSpec, outbox, every: int | None) -> int:
     def publish(event):
-        print(f"{spec.run} / {spec.agent} · {event['state']} · {event['note']}", flush=True)
+        print(
+            f"{spec.run} / {spec.agent} · {event['state']} · {event['note']}",
+            flush=True,
+        )
         if outbox:
             outbox.send(event)
 

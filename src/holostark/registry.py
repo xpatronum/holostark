@@ -98,7 +98,9 @@ def build_voice_cue_provider(settings: SpeechSettings, harness: IAgentHarness) -
     return SameTurnVoiceCues(contextual=harness.supports_voice_cues and settings.model_cues is not None)
 
 
-def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardReader | None, workers=None) -> None:
+def _harness_factory(
+    config: ConsoleConfig, board: IBoardReader | None = None, workers=None
+) -> tuple[str, str, Callable[[], IAgentHarness]]:
     from .harness.codex import CodexHarness
     from .harness.hermes import HermesHarness
 
@@ -109,13 +111,17 @@ def _register_harness(registry: IRegistry, config: ConsoleConfig, board: IBoardR
         runner = DockerPython(harness.python.timeout) if harness.python else None
         factory = partial(CodexHarness, model=harness.model, effort=harness.effort,
                           web_search=harness.web_search, board=board, python=runner, workers=workers)
-        registry.add("harness", "codex", "Codex CLI", factory)
-        return
+        return "codex", "Codex CLI", factory
     if isinstance(harness, Hermes):
-        registry.add("harness", "hermes", "Hermes Agent", partial(HermesHarness, **_options(harness)))
-    else:
-        label = "OpenAI compatible" if isinstance(config.llm, OpenAICompatible) else "Anthropic"
-        registry.add("harness", "direct", f"Direct · {label}", lambda: DirectHarness(_model(config.llm)))
+        return "hermes", "Hermes Agent", partial(HermesHarness, **_options(harness))
+    label = "OpenAI compatible" if isinstance(config.llm, OpenAICompatible) else "Anthropic"
+    return "direct", f"Direct · {label}", lambda: DirectHarness(_model(config.llm))
+
+
+def build_harness(config: ConsoleConfig) -> IAgentHarness:
+    """One explicit agent provider. No console plugins, board or audio initialization."""
+    _, _, factory = _harness_factory(config)
+    return factory()
 
 
 def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader | None = None,
@@ -129,7 +135,7 @@ def build_registry(config: ConsoleConfig | None = None, *, board: IBoardReader |
         registry.add("speech", "tts", voice.label, partial(SpeechClient, type=voice.provider, **_options(voice)))
     if board is None and isinstance(config.board, BoardSettings):
         board = HoloStarReader(config.board.port, socket=config.board.socket)
-    _register_harness(registry, config, board, workers)
+    registry.add("harness", *_harness_factory(config, board, workers))
     if stt := config.voice.stt:
         from .asr.http import TranscriptionClient
 

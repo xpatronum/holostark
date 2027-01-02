@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -11,18 +10,10 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from .harness.mask import (
-    AgentRequest,
-    ApprovalRequired,
-    IAgentHarness,
-    StopStatus,
-    TextDelta,
-    TurnCompleted,
-)
-
 from .board import HoloStarClient
 from .config import ControlId, DelegationSettings, Settings
 from .errors import Conflict, ProviderError
+from .harness.mask import AgentRequest, IAgentHarness, StopStatus
 
 
 class Assignment(Settings):
@@ -228,24 +219,7 @@ class HarnessRuntime(IAgentRuntime):
             *job.history,
             {"role": "user", "content": job.pending},
         ]
-        parts = []
-        size = 0
-        complete = False
-        async with aclosing(harness.stream(AgentRequest(messages))) as stream:
-            async for event in stream:
-                if complete or isinstance(event, ApprovalRequired):
-                    raise ProviderError("Исполнитель запросил недоступное действие.")
-                if isinstance(event, TextDelta):
-                    size += len(event.text)
-                    if size > 8000:
-                        raise ProviderError("Отчёт слишком длинный.")
-                    parts.append(event.text)
-                elif isinstance(event, TurnCompleted):
-                    complete = True
-        text = "".join(parts).strip()
-        if not complete or not text:
-            raise ProviderError("Ответ не завершён.")
-        return text
+        return await harness.collect(AgentRequest(messages, spoken=False))
 
     async def _run(self, job, ready):
         ready.set()

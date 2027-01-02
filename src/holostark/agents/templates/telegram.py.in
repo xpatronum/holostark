@@ -1,0 +1,8 @@
+from holostark.agents import ChannelMonitor, LocalAgent
+
+
+class Agent(LocalAgent):
+    def check(self) -> str:
+        monitor = ChannelMonitor.from_directory(self.directory)
+        self.progress("Reading sample posts" if monitor.mode == "sample" else "Polling Telegram")
+        return monitor.check()

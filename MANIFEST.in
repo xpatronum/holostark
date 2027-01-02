@@ -10,5 +10,5 @@ include plugins/holostark/skills/live-status/SKILL.md plugins/holostark/skills/l
 include clients/python/README.md clients/python/pyproject.toml clients/python/uv.lock
 include clients/python/src/holostark_tracing/*.py
 include clients/python/tests/test_*.py
-include tests/conftest.py tests/*.mjs
+include tests/conftest.py tests/smoke_distribution.py tests/*.mjs
 include sandbox/Dockerfile sandbox/worker.py

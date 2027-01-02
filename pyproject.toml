@@ -58,6 +58,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 "holostark" = ["py.typed", "ui/*"]
+"holostark.agents" = ["templates/*.py.in", "templates/*.md"]
 "holostark.asr" = ["live_ui/*"]
 
 [tool.setuptools.data-files]

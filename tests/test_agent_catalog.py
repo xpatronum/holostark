@@ -17,7 +17,7 @@ from holostark.app import create_app
 from holostark.config import ConsoleConfig, load_config
 from holostark.controls import AgentControls
 from holostark.agents import load_agent
-from holostark.agents.catalog import create
+from holostark.agents.scaffold import create
 
 BASE = "http://127.0.0.1:8097"
 CATALOG = "/api/workspace/catalog"

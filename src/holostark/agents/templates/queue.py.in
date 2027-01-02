@@ -1,0 +1,11 @@
+from holostark.agents import AgentContext, AgentError
+
+
+def check(ctx: AgentContext) -> str:
+    """HoloStark calls this once per run with the paths and settings from YAML."""
+    pattern = ctx.settings["pattern"]
+    if not isinstance(pattern, str):
+        raise AgentError("Set settings.pattern to a filename pattern.")
+    ctx.progress("Reading the queue")
+    jobs = ctx.paths["inbox"].glob(pattern)
+    return f"pending={sum(job.is_file() for job in jobs)}"
