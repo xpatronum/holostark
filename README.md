@@ -1,6 +1,6 @@
 # HoloStark
 
-Run a Python function or give a model a task and a Markdown instruction file. HoloStark handles discovery, locking, pause and history. The local board and the voice assistant are optional.
+Run a Python function, listen for messages and assignments, or give a model a task and a Markdown instruction file. HoloStark handles discovery, locking, pause and history. The local board and the voice assistant are optional.
 
 [Python agent](#build-your-first-agent) · [Messages and tasks](docs/agents.md#messages-and-assignments) · [Custom instructions](#run-an-agent-with-custom-instructions) · [Build a wheel](#build-and-install-a-wheel) · [Project board](docs/workspace.md) · [Agent traces](docs/agent-tracing.md) · [Voice input](docs/live-voice.md) · [Speech](docs/speech.md)
 
@@ -13,15 +13,33 @@ git clone https://github.com/xpatronum/holostark.git
 cd holostark
 uv sync --locked --python 3.12
 source .venv/bin/activate
-holostark-agent new queue --template yaml
+holostark agent new queue --template yaml
 touch agents/orders.csv
-holostark-agent inspect queue
-holostark-agent run queue
+holostark agent inspect queue
+holostark agent run queue
 ```
 
 The last line should read `demo / queue · done · pending=1`. Run `new` only once. Edit `agents/queue.yaml` or `agents/queue.py` and run the same command again. The repository ignores `agents/`. Treat it as trusted code with your OS permissions.
 
-To see the result in a browser, start `holostark-agent board` and open [All agents](http://127.0.0.1:8097/#board?tab=agents). **Run** starts one pass, **Pause** blocks future passes and **Resume** permits them again. [Preview the board](docs/images/local-agent-board.png).
+To see the result in a browser, start `holostark agent board` and open [All agents](http://127.0.0.1:8097/#board?tab=agents). **Run** starts one pass, **Pause** blocks future passes and **Resume** permits them again. [Preview the board](docs/images/local-agent-board.png).
+
+## Listen for events
+
+With the [workspace running](docs/agents.md#start-a-workspace), create the example once and leave the listener in the foreground.
+
+```sh
+holostark agent new analyst --template events --run research
+holostark serve-agent analyst
+```
+
+The second command finds `agents/analyst.yaml` and loads the [Python class](src/holostark/agents/templates/events.py.in) from `agents/analyst.py`. From another terminal in the same environment, try a direct message and a task.
+
+```sh
+holostark agent say "Count these words" --by editor --to analyst --run research
+holostark agent task "Review the draft" --by editor --agent analyst --run research
+```
+
+Expect `Received 3 words` and `Counted 3 words`. The sample uses no model. Pause and resume with `holostark agent pause analyst` and `holostark agent resume analyst`. Use Ctrl+C to exit. See [event handlers](docs/agents.md#listen-for-events) for custom callbacks, delivery guarantees and a schedule that works offline.
 
 ## Build your first agent
 
@@ -54,7 +72,7 @@ def check(ctx: AgentContext) -> str:
 
 **Where does `ctx` come from?** The [CLI](src/holostark/agents/cli.py) selects `queue.yaml`. The [runtime](src/holostark/agents/runtime.py) checks the pause flag and takes the agent lock before loading `queue.py`. It creates a fresh `AgentContext` and calls `check(context)` once. Here `ctx.paths["inbox"]` is the directory containing the YAML and `ctx.settings["pattern"]` is `"*.csv"`. You choose the keys. `ctx.progress()` and the returned string become public history entries.
 
-`holostark-agent inspect queue` shows the function, context keys and types without importing the worker. Use [the field reference](docs/agents.md#what-is-in-ctx) for details. To run by path or from your own Python program, use either entry point below.
+`holostark agent inspect queue` shows the function, context keys and types without importing the worker. Use [the field reference](docs/agents.md#what-is-in-ctx) for details. To run by path or from your own Python program, use either entry point below.
 
 ```sh
 python -m holostark.agents run --config agents/queue.yaml
@@ -81,13 +99,13 @@ async def check(ctx: AgentContext) -> str:
     return f"Queued {receipt.id}"
 ```
 
-The recipient calls `await ctx.messages()` and `await ctx.tasks.pending()` when it runs. The [two-agent walkthrough](docs/agents.md#messages-and-assignments) shows how to register a recipient, claim a task and return a result. Delegation queues work without starting a process or calling a model.
+The [two-agent walkthrough](docs/agents.md#messages-and-assignments) uses `await ctx.messages()` and `await ctx.tasks.pending()` in a single pass. For automatic delivery, run a [listener](#listen-for-events) in the same channel. Delegation queues work without starting a process or calling a model.
 
 ## Run an agent with custom instructions
 
 ```sh
-holostark-agent new reviewer --template assistant
-holostark-agent inspect reviewer
+holostark agent new reviewer --template assistant
+holostark agent inspect reviewer
 ```
 
 Edit `agents/reviewer.md` to define the role and rules. Set `task` in `agents/reviewer.yaml` to the input for one run. A minimal model agent needs only these three fields.
@@ -101,7 +119,7 @@ task: "Review this release note: The import job now retries failed downloads."
 The next command uses the selected model. The template uses your local Codex CLI login. [Choose Hermes or an API endpoint](docs/agents.md#model-agents) to use another provider.
 
 ```sh
-holostark-agent run reviewer && cat agents/.reviewer.result.txt
+holostark agent run reviewer && cat agents/.reviewer.result.txt
 ```
 
 HoloStark sends the instructions and task to that provider. It saves the last successful reply beside the YAML. The board receives a completion notice. To keep everything in one YAML file, replace `instructions_file` with `instructions: "Explain the change in one sentence."`. Python agents can use the same fields through `ctx.instructions`. Their function decides how to use the text.
@@ -203,7 +221,7 @@ Follow an agent's [tool calls and child runs](docs/agent-tracing.md) with the [P
 
 ## Python environments
 
-The longer guides use `uv run --locked` to prepare an environment from [uv.lock](uv.lock). Include the desired extra when launching from source, for example `uv run --locked --extra stt holostark run`. With an activated wheel installation, run `holostark` and `holostark-agent` directly.
+The longer guides use `uv run --locked` to prepare an environment from [uv.lock](uv.lock). Include the desired extra when launching from source, for example `uv run --locked --extra stt holostark run`. With an activated environment, use `holostark` directly. Existing `holostark-agent` and `holostark-workspace` commands remain available as aliases for `holostark agent` and `holostark workspace`.
 
 `holostark doctor` lists missing audio dependencies. See [microphone setup](docs/live-voice.md#install-the-microphone-dependencies) and [Windows capture](docs/live-voice.md#optional-windows-capture). The `board` and `tts` extras remain compatibility aliases. Upgrading keeps previously installed packages in your environment. Use a fresh virtual environment for a clean install.
 

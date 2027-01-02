@@ -6,6 +6,7 @@ import asyncio
 import sys
 from abc import abstractmethod
 from collections.abc import Callable, Coroutine
+from copy import deepcopy
 from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import iscoroutine
@@ -132,6 +133,35 @@ class _YamlAgent(LocalAgent):
         super().__init__(spec, publish)
         self._workspace = workspace
 
+    def _context(self, config: PythonManifest, instructions: str) -> AgentContext:
+        execution = self._execution
+
+        def require_active() -> None:
+            if execution is None or self._execution != execution:
+                raise ValueError("Worker no longer owns this execution")
+
+        def progress(note: str) -> None:
+            with self._report_lock:
+                require_active()
+                self.progress(note)
+
+        channel = None
+        if self._workspace is not None:
+            channel = AgentChannel(self.spec.run, self.spec.agent, self._workspace, require_active)
+
+        return AgentContext(
+            agent=self.spec.agent,
+            run=self.spec.run,
+            directory=self.directory,
+            paths=config.resolve_paths(self.directory),
+            settings=deepcopy(config.settings),
+            progress=progress,
+            instructions=instructions,
+            _channel=channel,
+        )
+
+
+class _SinglePass(_YamlAgent):
     def check(self) -> str:
         from .manifest import AgentManifest, AssistantManifest
 
@@ -156,31 +186,7 @@ class _YamlAgent(LocalAgent):
 
     def _invoke(self, config: PythonManifest, instructions: str) -> str | Coroutine:
         entry, function = config.target(self.directory)
-        execution = self._execution
-
-        def require_active() -> None:
-            if execution is None or self._execution != execution:
-                raise ValueError("Worker no longer owns this execution")
-
-        def progress(note: str) -> None:
-            with self._report_lock:
-                require_active()
-                self.progress(note)
-
-        channel = None
-        if self._workspace is not None:
-            channel = AgentChannel(self.spec.run, self.spec.agent, self._workspace, require_active)
-
-        context = AgentContext(
-            agent=self.spec.agent,
-            run=self.spec.run,
-            directory=self.directory,
-            paths=config.resolve_paths(self.directory),
-            settings=config.settings,
-            progress=progress,
-            instructions=instructions,
-            _channel=channel,
-        )
+        context = self._context(config, instructions)
         try:
             check = getattr(_module(entry, self.spec.manifest), function)
             if not callable(check) or isinstance(check, type):
@@ -199,8 +205,10 @@ def load_agent(
     """Bind a worker. Status callbacks and Python handler workspace access are independent."""
     if not isinstance(spec, AgentSpec):
         spec = AgentSpec.from_file(spec)
+    if spec.event_driven:
+        raise ValueError(f"Use holostark serve-agent {spec.agent} for an event handler.")
     if spec.yaml_path:
-        return _YamlAgent(spec, publish, workspace)
+        return _SinglePass(spec, publish, workspace)
     try:
         module = _module(spec.directory / "agent.py", spec.manifest)
         if not isinstance(module.Agent, type) or not issubclass(module.Agent, LocalAgent):

@@ -474,3 +474,140 @@ def test_socket_trace_pages_fit_the_transport_without_losing_large_patch_events(
             assert len(ids) < 500
             params = {**scope, "before": page["next"]}
         assert ids == list(reversed(range(500)))
+
+
+def test_serve_agent_handles_direct_events_pause_and_offline_backlog(hub, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    client, _ = hub
+    for key in ("RUN", "AGENT_ID", "HOLOSTARK_AGENTS_DIR"):
+        monkeypatch.delenv(key, raising=False)
+
+    command = [sys.executable, "-IB", "-m", "holostark"]
+
+    def agent(*args):
+        return subprocess.run(
+            [*command, "agent", *args], cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10,
+        ).stdout
+
+    def eventually(predicate, process):
+        for _ in range(100):
+            if process.poll() is not None:
+                pytest.fail(log.read_text())
+            if predicate():
+                return
+            time.sleep(0.08)
+        pytest.fail(log.read_text())
+
+    @contextmanager
+    def serving():
+        with log.open("a") as out:
+            listener = subprocess.Popen(
+                [*command, "serve-agent", "analyst"], cwd=tmp_path, stdout=out, stderr=subprocess.STDOUT,
+            )
+            try:
+                yield listener
+            finally:
+                listener.terminate()
+                listener.wait(timeout=8)
+
+    log = tmp_path / "events.log"
+    agent("new", "analyst", "--run", "news", "--template", "events")
+    root = tmp_path / "agents"
+    (root / "editor.yaml").write_text("run: news\nentrypoint: ./editor.py:check\n")
+    (root / "editor.py").write_text("""\
+async def check(ctx):
+    await ctx.send("analyst", "Three words here")
+    await ctx.delegate("analyst", "Count these four words")
+    return "Sent"
+""")
+
+    def addressed(text):
+        return {"run": "news", "author": "editor", "agent": "analyst", "text": text}
+
+    def post(endpoint, data):
+        response = client.post("/api/" + endpoint, json=data)
+        response.raise_for_status()
+        return response.json()
+
+    def assignments():
+        return client.get("/api/tasks?run=news").json()
+
+    with serving() as process:
+        eventually(lambda: client.get("/api/board?run=news").json()["cards"], process)
+        assert "listening" in agent("status", "analyst")
+        assert "Sent" in agent("run", "editor", "--publish")
+        eventually(lambda: any(t["state"] == "done" for t in assignments()), process)
+        task, = assignments()
+        assert (task["agent"], task["owner"], task["result"]) == ("analyst", "analyst", "Counted 4 words")
+        eventually(lambda: "Received 3 words" in log.read_text(), process)
+        assert "paused" in agent("pause", "analyst")
+        post("messages", dict(addressed("self"), author="analyst"))
+        post("messages", dict(addressed("channel"), agent=None))
+        post("messages", dict(addressed("other"), agent="editor"))
+        post("tasks", {"run": "news", "title": "Open task"})
+        post("tasks", {"run": "other", "agent": "analyst", "title": "Other channel"})
+        direct = post("posts", dict(addressed("during pause"), kind="comment"))
+        assert "_pending_delivery" not in direct
+        assert "_pending_delivery" not in client.get("/api/posts?run=news&agent=analyst").text
+        assert "_pending_delivery" not in client.get("/api/messages?run=news").text
+        assert client.post(f"/api/agent-events/{direct['id']}/ack", json={"run": "news", "agent": "editor"}).status_code == 404
+        assert "Received 2 words" not in log.read_text()
+        assert "listening" in agent("resume", "analyst")
+        eventually(lambda: "Received 2 words" in log.read_text(), process)
+        # Ensure the previous delivery was committed before stopping the worker.
+        post("tasks", {"run": "news", "agent": "analyst", "title": "Flush"})
+        eventually(lambda: sum(t["state"] == "done" for t in assignments()) == 2, process)
+    for _ in range(3):
+        post("messages", addressed("sent while receiver was offline"))
+    with serving() as process:
+        eventually(lambda: log.read_text().count("Received 5 words") == 3, process)
+        post("tasks", {"run": "news", "agent": "analyst", "title": "Final"})
+        eventually(lambda: sum(t["state"] == "done" for t in assignments()) == 3, process)
+        assert next(t for t in assignments() if t["agent"] is None)["state"] == "queued"
+        assert log.read_text().count("Received ") == 5
+        assert "Three words here" not in log.read_text()
+
+
+def test_agent_events_claim_and_ack_are_scoped_and_retryable(hub):
+    client, _ = hub
+    who = {"run": "news", "agent": "analyst"}
+    client.post("/api/status", json={**who, "state": "queued", "note": "Ready"}).raise_for_status()
+
+    def read(**flags):
+        response = client.get("/api/agent-events", params={**who, **flags}, timeout=3)
+        response.raise_for_status()
+        return json.loads(response.text.removeprefix("data: "))
+
+    def assign(title):
+        return client.post("/api/tasks", json={**who, "title": title}).json()
+
+    task = assign("Review")
+    message = client.post("/api/messages", json={**who, "text": "Question", "author": "editor"}).json()
+    assert read(messages=True) == {"message": message}
+    assert read(messages=True) == {"message": message}  # disconnect before receipt
+    ack = f"/api/agent-events/{message['id']}/ack"
+    assert client.post(ack, json={**who, "run": "other"}).status_code == 404
+    for _ in range(2):
+        assert client.post(ack, json=who).json() == {**who, "id": message["id"]}
+
+    assert read(tasks=True) == {"task": task}
+    url = f"/api/tasks/{task['id']}"
+    claim = {**who, "claim_id": uuid4().hex, "expected_ts": task["ts"]}
+    first = client.post(url + "/claim", json=claim)
+    first.raise_for_status()
+    assert first.json()["state"] == "working"
+    assert "_claim_id" not in first.text
+    # Simulate a lost receipt. The original delivery can confirm its write.
+    assert client.post(url + "/claim", json=claim).json() == first.json()
+    assert client.post(url + "/claim", json={**claim, "claim_id": uuid4().hex}).status_code == 409
+    client.post(url + "/blocked", json={**who, "result": "Check manually"}).raise_for_status()
+    assert client.post(url + "/claim", json=claim).status_code == 409
+    client.post(url + "/claim", json=who).raise_for_status()
+    assert client.post(url + "/claim", json=claim).status_code == 409
+    client.post(url + "/release", json=who).raise_for_status()
+    assert client.post(url + "/claim", json=claim).status_code == 409
+    new_task = assign("Follow up")
+    assert read(tasks=True, messages=True) == {"task": new_task}
+    assert "_claim_id" not in client.get("/api/tasks?run=news").text
+    assert client.get("/api/agent-events", params=who).status_code == 400

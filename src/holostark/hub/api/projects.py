@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from .schemas import Identifier
+from ..storing.inbox import PENDING, insert_post
 from ..storing.projects import (
     Catalogue,
     Selection,
@@ -129,10 +130,7 @@ def router(store) -> APIRouter:
                 "text": item.text,
                 "ts": r.now().to_epoch_time().mul(1000).floor(),
             }
-            result = await r.table("posts").insert(entry, return_changes=True).run(conn)
-            if result["errors"]:
-                raise HTTPException(503, "Не удалось сохранить сообщение.")
-            return result["changes"][0]["new_val"]
+            return await insert_post(conn, entry)
 
     @routes.get("/api/messages")
     async def messages(
@@ -158,6 +156,6 @@ def router(store) -> APIRouter:
                 rows = rows.filter(
                     lambda row: r.expr(["", agent]).contains(row["agent"]) | (row["author"] == agent)
                 )
-            return await rows.limit(limit).coerce_to("array").run(conn)
+            return await rows.limit(limit).without(PENDING).coerce_to("array").run(conn)
 
     return routes

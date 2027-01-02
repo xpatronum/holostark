@@ -34,7 +34,7 @@ def _manifest(root: Path, name: str) -> Path:
     if len(found) > 1:
         raise ValueError(f"Multiple manifests for {name}. Keep one per agent ID.")
     if not found or (found[0] == legacy and legacy.parent.is_symlink()):
-        raise ValueError(f"Unknown agent {name}. Run 'holostark-agent list'.")
+        raise ValueError(f"Unknown agent {name}. Run 'holostark agent list'.")
     return found[0]
 
 
@@ -47,6 +47,8 @@ class AgentSpec:
     title: str
     yaml_path: Path | None = None
     yaml_revision: str | None = field(default=None, repr=False)
+    event_driven: bool = False
+    needs_workspace: bool = False
 
     def __post_init__(self):
         identifier(self.agent)
@@ -99,11 +101,15 @@ class AgentSpec:
     def load(cls, root: Path, name: str) -> AgentSpec:
         path = _manifest(root, identifier(name))
         if path.suffix in YAML_SUFFIXES:
-            from .manifest import AgentManifest
+            from .manifest import AgentManifest, EventManifest
 
             path = path.absolute()
             config, revision = AgentManifest.read(path)
-            return cls(path.parent, config.run, config.title, path, revision)
+            events = isinstance(config, EventManifest)
+            return cls(
+                path.parent, config.run, config.title, path, revision,
+                event_driven=events, needs_workspace=events and config.triggers.workspace,
+            )
         manifest = read_json(path)
         if set(manifest) != {"run", "title"}:
             raise ValueError(f"Expected run and title in {name}/agent.json")
@@ -128,39 +134,70 @@ class AgentSpec:
         raise ValueError("Agent manifest changed. Reload the agent directory.")
 
     @contextmanager
-    def claim(self) -> Iterator[bool]:
-        """One process per agent. A crash releases the kernel lock."""
+    def _lock(self, path: Path) -> Iterator[bool]:
         import fcntl
 
         self.require_current()
-        with self.state_file("run.lock").open("a") as lock:
+        if path.is_symlink():
+            raise ValueError("Expected a regular agent lock file")
+        with path.open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 yield False
             else:
-                yield not self.paused
+                yield True
 
-    def status(self) -> AgentState:
+    @contextmanager
+    def claim(self) -> Iterator[bool]:
+        """One callback at a time. A pause lets just the current callback finish."""
+        with self._lock(self.state_file("run.lock")) as acquired:
+            yield acquired and not self.paused
+
+    @contextmanager
+    def listen(self, socket: Path | None = None) -> Iterator[bool]:
+        """Keep one listener alive across pauses, separate from the current callback."""
+        with self._lock(self.state_file("serve.lock")) as acquired:
+            if not acquired or self.paused:
+                yield False
+            elif socket is None:
+                yield True
+            else:
+                # Two different directories can still address the same Hub inbox.
+                socket = socket.resolve()
+                key = sha256(f"{socket}\0{self.run}\0{self.agent}".encode()).hexdigest()
+                locks = socket.parent / "listeners"
+                locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with self._lock(locks / f"{key}.lock") as unique:
+                    if not unique:
+                        raise ValueError("This workspace already has a listener for that channel and agent.")
+                    yield True
+
+    def _locked(self, name: str) -> bool:
         import fcntl
 
         try:
-            self.require_current()
-            lock_path = self.state_file("run.lock")
-            paused = self.state_file("paused")
-        except (ValueError, OSError):
-            return AgentState.UNAVAILABLE
-        running = False
-        try:
-            with lock_path.open("rb") as lock:
+            with self.state_file(name).open("rb") as lock:
                 fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except FileNotFoundError:
             pass
         except BlockingIOError:
-            running = True
-        if paused.exists():
-            return AgentState.STOPPING if running else AgentState.PAUSED
-        return AgentState.RUNNING if running else AgentState.ENABLED
+            return True
+        return False
+
+    def status(self) -> AgentState:
+        try:
+            self.require_current()
+            running = self._locked("run.lock")
+            if self.paused:
+                return AgentState.STOPPING if running else AgentState.PAUSED
+            if running:
+                return AgentState.RUNNING
+            if self.event_driven and self._locked("serve.lock"):
+                return AgentState.LISTENING
+            return AgentState.ENABLED
+        except (ValueError, OSError):
+            return AgentState.UNAVAILABLE
 
     def pause(self) -> AgentState:
         self.require_current()

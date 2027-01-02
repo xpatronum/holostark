@@ -7,7 +7,7 @@ from .catalog import MAX_AGENTS, AgentSpec, discover, identifier
 from .files import write_json
 
 TEMPLATES = Path(__file__).with_name("templates")
-TEMPLATE_NAMES = ("basic", "telegram", "yaml", "assistant")
+TEMPLATE_NAMES = ("basic", "telegram", "yaml", "events", "assistant")
 
 
 def _create_yaml(root: Path, name: str, run: str, title: str, template: str) -> AgentSpec:
@@ -23,6 +23,15 @@ def _create_yaml(root: Path, name: str, run: str, title: str, template: str) -> 
             "harness": {"type": "codex"},
             "instructions_file": f"./{entry.name}",
             "task": "Review this release note: The import job now retries failed downloads.",
+        }
+    elif template == "events":
+        entry = root / f"{name}.py"
+        source = "events.py.in"
+        data = {
+            "run": run,
+            "title": title,
+            "entrypoint": f"./{entry.name}:Worker",
+            "triggers": {"messages": True, "tasks": True},
         }
     else:
         entry = root / f"{name}.py"
@@ -68,7 +77,7 @@ def create(root: Path, name: str, run: str, title: str, template: str) -> AgentS
         raise ValueError(f"{name} already exists. Choose a new name.")
     if any(item.run == run and item.title == title for item in current.values()):
         raise ValueError("Choose a unique agent title in this channel")
-    if template in ("yaml", "assistant"):
+    if template in ("yaml", "events", "assistant"):
         return _create_yaml(root, name, run, title, template)
     try:
         spec.directory.mkdir(mode=0o700, parents=True)

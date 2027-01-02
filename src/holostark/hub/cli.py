@@ -318,9 +318,9 @@ def tasks_command(args):
         print(json.dumps(task["body"], ensure_ascii=False))
 
 
-def main():
+def main(argv=None, *, prog="holostark-agent"):
     parser = argparse.ArgumentParser(
-        prog="holostark-agent" if __package__ else None,
+        prog=prog if __package__ else None,
         description="Local agents and workspace commands." if __package__ else __doc__,
     )
     commands = parser.add_subparsers(dest="action", required=True)
@@ -344,7 +344,10 @@ def main():
     monitors.add_argument("--agent", type=identifier)
     collaboration_commands(commands)
     commands.add_parser("hook", help="Handle a Codex subagent hook on stdin")
-    args = parser.parse_args()
+    return dispatch(parser, parser.parse_args(argv))
+
+
+def dispatch(parser, args):
     if os.name != "posix":
         parser.error("Use Linux, macOS or WSL for agent file locks and workspace sockets.")
     if args.action == "hook":
@@ -357,6 +360,8 @@ def main():
         return
     try:
         if getattr(args, "local_command", False):
+            from ..agents import cli as local
+
             return local.dispatch(args, HookOutbox())
         if args.action == "monitors":
             query = {key: getattr(args, key) for key in ("run", "agent") if getattr(args, key)}

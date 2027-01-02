@@ -12,6 +12,7 @@ from typing import Generic, TypeVar, cast
 
 class AgentState(str, Enum):
     ENABLED = "enabled"
+    LISTENING = "listening"
     RUNNING = "running"
     STOPPING = "stopping"
     PAUSED = "paused"

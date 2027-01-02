@@ -14,6 +14,7 @@ from ..api.schemas import Status
 from ..callsigns import roster
 from ..settings import Settings
 from .executions import AGENT_ORDER, ORDER, save_execution
+from .inbox import INDEX, INDEXES, Inbox
 from .tasks import (
     active_assignments,
     list_tasks,
@@ -75,6 +76,7 @@ class RethinkStore(RethinkJournal):
         self.table = r.db(settings.database).table("agents")
         self.ready = False
         self.changed = asyncio.Event()
+        self.inbox = Inbox()
         self.execution_version = uuid4().hex
 
     async def connect(self):
@@ -101,6 +103,8 @@ class RethinkStore(RethinkJournal):
                 continue
             table = db.table(table_name)
             indexes = await table.index_list().run(conn)
+            if table_name in INDEXES and INDEX not in indexes:
+                await table.index_create(INDEX, INDEXES[table_name]).run(conn)
             if table_name not in {"projects", "chats"} and "run" not in indexes:
                 await table.index_create("run").run(conn)
             if table_name == "executions" and ORDER not in indexes:
@@ -152,6 +156,8 @@ class RethinkStore(RethinkJournal):
                 continue
             if name == "executions":
                 self.execution_version = uuid4().hex
+            if name in INDEXES and (row := change.get("new_val")):
+                self.inbox.notify(name, row)
             self.notify()
         raise ConnectionError("Changefeed closed")
 
@@ -185,6 +191,7 @@ class RethinkStore(RethinkJournal):
             await asyncio.gather(*readers)
         finally:
             self.ready = False
+            self.inbox.disconnect()
             self.notify()
             for reader in readers:
                 reader.cancel()

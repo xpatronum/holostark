@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ...errors import Conflict, ProviderError
-from . import executions, posts, projects, tasks
+from . import executions, inbox, posts, projects, tasks
 from .schemas import Identifier, Status
 from ..settings import Settings
 from ..storing.projects import Selection, Workspace
@@ -124,6 +124,7 @@ def create_app(store: RethinkStore) -> FastAPI:
     observations = monitors()
     routers = [
         tasks.router(store),
+        inbox.router(store),
         posts.router(store),
         projects.router(store),
         executions.router(store, plugin().execution_type(executions.Execution)),
@@ -152,7 +153,7 @@ def create_app(store: RethinkStore) -> FastAPI:
     @app.get("/readyz")
     async def ready():
         require_ready()
-        return {"ready": True, "changefeed": "connected"}
+        return {"ready": True, "changefeed": "connected", "agent_events": 1}
 
     @app.post("/api/status", dependencies=[Depends(require_local_write)])
     async def update(status: Status):

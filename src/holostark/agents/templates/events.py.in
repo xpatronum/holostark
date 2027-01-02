@@ -1,0 +1,17 @@
+from holostark.agents import Agent, AgentContext, AgentMessage, AgentTask
+
+
+class Worker(Agent):
+    async def on_message(self, ctx: AgentContext, message: AgentMessage) -> str:
+        # A summary is public. Reply explicitly with await ctx.send(...) if needed.
+        return f"Received {len(message.text.split())} words"
+
+    async def on_task(self, ctx: AgentContext, task: AgentTask) -> str:
+        # HoloStark already claimed this assignment for us.
+        result = f"Counted {len((task.body or task.title).split())} words"
+        await ctx.tasks.done(task.id, result)
+        return result
+
+    async def on_schedule(self, ctx: AgentContext) -> str:
+        # Enable with schedule: 30m under triggers in the YAML file.
+        return "Scheduled check completed"

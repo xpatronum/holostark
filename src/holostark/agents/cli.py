@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
+import shutil
 import signal
 import time
 from pathlib import Path
@@ -16,14 +17,42 @@ from .runtime import load_agent
 from .scaffold import TEMPLATE_NAMES, create
 
 
-def commands(parsers):
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument(
+def _directory(parser):
+    parser.add_argument(
         "--directory",
         type=Path,
         default=os.getenv("HOLOSTARK_AGENTS_DIR") or "agents",
         help="Trusted agents directory (default ./agents or HOLOSTARK_AGENTS_DIR)",
     )
+
+
+def _target(parser):
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("name", type=identifier, nargs="?")
+    target.add_argument("--config", type=Path, help="Path to a trusted YAML agent")
+
+
+def _worker(parser):
+    parser.add_argument("--expect-revision", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="Connect to the workspace (automatic for message and task subscriptions)",
+    )
+
+
+def serve_command(parsers, name="serve"):
+    parser = parsers.add_parser(name, help="Listen for messages, assignments or a schedule from YAML")
+    parser.set_defaults(action="serve", local_command=True)
+    _directory(parser)
+    _target(parser)
+    _worker(parser)
+
+
+def commands(parsers):
+    serve_command(parsers)
+    common = argparse.ArgumentParser(add_help=False)
+    _directory(common)
     for action, description in (
         ("new", "Create a local agent"),
         ("inspect", "Show the handler and context keys without running the agent"),
@@ -37,9 +66,7 @@ def commands(parsers):
         parser = parsers.add_parser(action, parents=[common], help=description)
         parser.set_defaults(local_command=True)
         if action in ("run", "status", "pause", "resume", "inspect"):
-            target = parser.add_mutually_exclusive_group(required=True)
-            target.add_argument("name", type=identifier, nargs="?")
-            target.add_argument("--config", type=Path, help="Path to a trusted YAML agent")
+            _target(parser)
         if action == "new":
             parser.add_argument("name", type=identifier)
             parser.add_argument(
@@ -47,18 +74,13 @@ def commands(parsers):
                 choices=TEMPLATE_NAMES,
                 default="basic",
                 help="basic: Python class (default), yaml: Python function, "
-                "assistant: model with a Markdown role, "
+                "events: async message and task callbacks, assistant: model with a Markdown role, "
                 "telegram: local sample posts",
             )
             parser.add_argument("--run", default=os.getenv("HOLOSTARK_RUN") or "demo", type=identifier)
             parser.add_argument("--title")
         if action == "run":
-            parser.add_argument("--expect-revision", help=argparse.SUPPRESS)
-            parser.add_argument(
-                "--publish",
-                action="store_true",
-                help="Publish status to the workspace and enable messages and tasks for Python handlers",
-            )
+            _worker(parser)
             parser.add_argument(
                 "--every",
                 type=int,
@@ -81,8 +103,10 @@ def dispatch(args, outbox) -> int:
             print(f"Created {spec.directory / 'agent.py'}")
         if args.template == "telegram":
             print("Sample posts only. Configure channels.json before using a dedicated bot.")
-        command = ["holostark-agent", "run", args.name]
-        if PROJECT is not None and Path.cwd() == PROJECT and (PROJECT / "uv.lock").is_file():
+        command = ["holostark", "agent", "run", args.name]
+        if spec.event_driven:
+            command = ["holostark", "serve-agent", args.name]
+        if not shutil.which("holostark") and PROJECT and Path.cwd() == PROJECT and (PROJECT / "uv.lock").is_file():
             command[:0] = ["uv", "run", "--locked"]
         if args.directory != Path("agents"):
             command.extend(["--directory", str(root)])
@@ -100,13 +124,13 @@ def dispatch(args, outbox) -> int:
         for spec in specs.values():
             print(spec.agent, spec.run, spec.status().value, spec.title, sep="\t")
         if not specs:
-            print("No agents yet. Try holostark-agent new hello")
+            print("No agents yet. Try holostark agent new hello")
         return 0
     spec = AgentSpec.from_file(args.config) if args.config else AgentSpec.load(root, args.name)
     if args.action == "inspect":
         describe(spec)
         return 0
-    if args.action == "run":
+    if args.action in ("run", "serve"):
         if args.expect_revision is not None and args.expect_revision != spec.revision:
             raise ValueError("Agent manifest changed. Reload the configured controls.")
         if (os.getenv("RUN", spec.run), os.getenv("AGENT_ID", spec.agent)) != (
@@ -114,10 +138,15 @@ def dispatch(args, outbox) -> int:
             spec.agent,
         ):
             raise ValueError("Agent identity changed. Reload the configured controls.")
-        if args.every is not None and not 5 <= args.every <= 86400:
+        if args.action == "serve" and not spec.event_driven:
+            raise ValueError("Expected a YAML agent with triggers. For a single pass use holostark agent run.")
+        if args.action == "run" and spec.event_driven:
+            raise ValueError(f"Use holostark serve-agent {spec.agent} for an event handler.")
+        every = getattr(args, "every", None)
+        if every is not None and not 5 <= every <= 86400:
             raise ValueError("Choose --every between 5 and 86400 seconds")
         signal.signal(signal.SIGTERM, signal.default_int_handler)
-        return run(spec, outbox if args.publish else None, args.every)
+        return run(spec, outbox if args.publish or spec.needs_workspace else None, every)
     if args.action == "pause":
         state = spec.pause()
     elif args.action == "resume":
@@ -137,7 +166,7 @@ def describe(spec: AgentSpec) -> None:
     if not spec.yaml_path:
         print("agent.py · Agent(LocalAgent).check(self) -> str")
         return
-    from .manifest import AgentManifest, AssistantManifest
+    from .manifest import AgentManifest, AssistantManifest, EventManifest
 
     config, _ = AgentManifest.read(spec.manifest)
     source = "empty"
@@ -150,7 +179,16 @@ def describe(spec: AgentSpec) -> None:
         print(f"Reply · {spec.state_file('result.txt')}")
         return
     symbol = config.entrypoint.rsplit(":", 1)[1]
-    print(f"{config.entrypoint!r} · {symbol}(ctx: AgentContext) -> str")
+    if isinstance(config, EventManifest):
+        print(f"{config.entrypoint!r} · {symbol}(Agent)")
+        if config.triggers.messages:
+            print("async on_message(ctx, message) · direct messages")
+        if config.triggers.tasks:
+            print("async on_task(ctx, task) · claimed assignments")
+        if config.triggers.schedule:
+            print(f"async on_schedule(ctx) · every {config.triggers.schedule}")
+    else:
+        print(f"{config.entrypoint!r} · {symbol}(ctx: AgentContext) -> str")
     print(f"ctx.agent = {spec.agent!r} · ctx.run = {spec.run!r}")
     print(f"ctx.directory = {spec.directory}")
     for key in config.paths:
@@ -159,7 +197,8 @@ def describe(spec: AgentSpec) -> None:
         print(f"ctx.settings[{key!r}]: {type(value).__name__}")
     print(f"ctx.instructions: str ({source})")
     print("ctx.progress(note: str) · public event")
-    print("With --publish · await ctx.messages(), ctx.send(to, text), ctx.delegate(agent, task)")
+    label = "Workspace enabled" if spec.needs_workspace else "With --publish"
+    print(f"{label} · await ctx.messages(), ctx.send(to, text), ctx.delegate(agent, task)")
     print("Assigned work · await ctx.tasks.pending(), ctx.tasks.claim(id), ctx.tasks.done(id, result)")
 
 
@@ -178,8 +217,16 @@ def run(spec: AgentSpec, outbox, every: int | None) -> int:
         from .workspace import local_workspace
 
         workspace = local_workspace()
-        print("Workspace delivery enabled. Events queue locally until the workspace is available.")
+        if not spec.event_driven:
+            print("Workspace delivery enabled. Events queue locally until the workspace is available.")
     try:
+        if spec.event_driven:
+            from .events import serve_agent
+
+            result = serve_agent(spec, publish, workspace=workspace)
+            if result == RunResult.BUSY:
+                print(f"Skipped · {spec.status().value}", flush=True)
+            return int(result)
         while True:
             state = spec.status()
             if state == AgentState.UNAVAILABLE:
