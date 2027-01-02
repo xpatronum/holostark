@@ -6,6 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[\w][\w.-]{0,79}$")]
 EventID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+TaskView = Literal["pending", "owned"]
+# Even fully escaped 4,000-character bodies and results must fit the client's 4 MiB limit.
+TASK_PAGE_SIZE = 64
 ReferenceID = Annotated[int, Field(strict=True, ge=10000, lt=10**11)]
 
 

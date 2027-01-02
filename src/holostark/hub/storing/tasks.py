@@ -41,6 +41,33 @@ async def count_available(conn, run: str, agent: str) -> int:
     return await tasks.filter(lambda row: _available(row, agent)).count().run(conn)
 
 
+async def queue_page(
+    conn, run: str, agent: str, view: str, after: tuple[int, str] | None, limit: int
+) -> list[dict]:
+    """Read live assignments in creation order, excluding automatic status and completed work."""
+    tasks = r.table("tasks").get_all(run, index="run").filter(lambda t: ~t["tracking"].default(False))
+    if view == "pending":
+        tasks = tasks.filter({"agent": agent, "state": "queued", "owner": None})
+    elif view == "owned":
+        tasks = tasks.filter(
+            lambda t: t["owner"].eq(agent) & r.expr(["working", "blocked"]).contains(t["state"])
+        )
+    else:
+        raise ValueError("Invalid task view")
+    if after is not None:
+        ts, key = after
+        tasks = tasks.filter(lambda t: t["created_ts"].gt(ts) | (t["created_ts"].eq(ts) & t["id"].gt(key)))
+    return await (
+        tasks.order_by("created_ts", "id")
+        .limit(limit)
+        .pluck(
+            "id", "run", "agent", "owner", "created_by", "state", "title", "body", "result", "ts", "created_ts"
+        )
+        .coerce_to("array")
+        .run(conn)
+    )
+
+
 async def list_tasks(conn, run: str, agent: str | None = None) -> list[dict]:
     tasks = r.table("tasks").get_all(run, index="run")
     if agent is not None:
