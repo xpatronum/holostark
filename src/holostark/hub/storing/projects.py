@@ -151,7 +151,9 @@ class Workspace:
             counts = (
                 await rows("posts").group("run", "agent", "kind").count().ungroup().coerce_to("array").run(conn)
             )
-            tasks = await rows("tasks").order_by("created_ts", "id").coerce_to("array").run(conn)
+            tasks = await (
+                rows("tasks").order_by("created_ts", "id").without("_claim_id").coerce_to("array").run(conn)
+            )
             return self.compose(catalogue, selection, selected, documents, events, counts, tasks)
 
     def compose(self, catalogue, selection, selected, documents, events, counts, tasks):

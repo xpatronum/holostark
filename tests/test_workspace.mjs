@@ -224,6 +224,27 @@ test('local controls keep running once distinct from resuming the schedule',asyn
   assert.equal(host.hidden,true);
 });
 
+test('an idle listener waits between callbacks and only shows the actions the board owns',async t=>{
+  const {AgentControls}=await import('../src/holostark/ui/controls.js');
+  globalThis.document={createElement:()=>new Node()};
+  const controls=new AgentControls(()=>new Node(),null);
+  controls.online=true;
+  const item={id:'analyst',type:'local',agent:'analyst',name:'Analyst',run:'demo',event_driven:true,
+    state:'listening',actions:['pause']};
+  controls.items=[item];
+  assert.deepEqual(controls.activeLocals(),[]);
+  const row=controls.row(item);
+  assert.equal(row.children[1].textContent,'Ждёт события');
+  assert.deepEqual(row.children.at(-1).children.map(b=>b.dataset.action),['pause']);
+  setLanguage('en',false);
+  t.after(()=>setLanguage('ru',false));
+  assert.equal(controls.row(item).children[1].textContent,'Listening');
+  const paused=controls.row({...item,state:'paused',actions:['resume','stop']});
+  assert.deepEqual(paused.children.at(-1).children.map(b=>b.textContent),['Resume','Stop']);
+  const offline=controls.row({...item,state:'unavailable',actions:[],requires_socket:true});
+  assert.match(offline.children[2].children[0].textContent,/workspace socket/);
+});
+
 test('monitor switches use fixed keys and inbox polling stays in the active channel', async t=>{
   const {AgentControls} = await import('../src/holostark/ui/controls.js');
   globalThis.document = {createElement:()=>new Node()};

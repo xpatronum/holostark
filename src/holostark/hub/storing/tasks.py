@@ -72,7 +72,7 @@ async def list_tasks(conn, run: str, agent: str | None = None) -> list[dict]:
     tasks = r.table("tasks").get_all(run, index="run")
     if agent is not None:
         tasks = tasks.filter(lambda row: _available(row, agent) | row["owner"].eq(agent))
-    return await tasks.order_by("created_ts", "id").coerce_to("array").run(conn)
+    return await tasks.order_by("created_ts", "id").without("_claim_id").coerce_to("array").run(conn)
 
 
 def _written(response: dict) -> dict:
@@ -106,7 +106,8 @@ async def create_task(
 
 
 async def transition(
-    conn, task_id: str, action: Action, agent: str, result: str = "", *, run: str | None = None
+    conn, task_id: str, action: Action, agent: str, result: str = "", *, run: str | None = None,
+    expected_ts: int | None = None, claim_id: str | None = None,
 ) -> dict:
     """Check assignment, current state and ownership inside the same atomic document update."""
     if not agent:
@@ -121,6 +122,9 @@ async def transition(
         blocked = row["state"].eq("blocked")
         if action == "claim":
             allowed = _available(row, agent) | (owned & blocked)
+            if expected_ts is not None:
+                # Automatic delivery must never undo a manual claim, block or release.
+                allowed = _available(row, agent) & row["agent"].eq(agent) & row["ts"].eq(expected_ts)
         elif action == "release":
             allowed = owned & (working | blocked)
         else:
@@ -136,10 +140,24 @@ async def transition(
         }
         # An explicit task command takes control away from automatic status updates.
         update["tracking"] = False
+        # A manual transition invalidates an older delivery's retry token.
+        update["_claim_id"] = claim_id
         # update() skips missing rows. An empty patch on an existing row reports unchanged.
         return r.branch(allowed, update, {})
 
-    return _written(await r.table("tasks").get(task_id).update(apply, return_changes=True).run(conn))
+    result = await r.table("tasks").get(task_id).update(apply, return_changes="always").run(conn)
+    if claim_id and result["unchanged"]:
+        # A previous response may have been lost. Only this live invocation can
+        # recover its exact claim. A new process must inspect owned() instead.
+        current = result["changes"][0]["new_val"]
+        if (current.get("_claim_id"), current["run"], current["owner"], current["state"]) == (
+            claim_id, run, agent, "working"
+        ):
+            current.pop("_claim_id")
+            return current
+    saved = _written(result)
+    saved.pop("_claim_id", None)
+    return saved
 
 
 async def active_assignments(conn, run: str, agent: str) -> tuple[bool, set[str]]:

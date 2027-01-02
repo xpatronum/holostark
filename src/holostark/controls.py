@@ -238,7 +238,9 @@ class LocalControl:
     def __init__(self, spec: AgentSpec, socket: str | None):
         self.spec = spec
         self.config = LocalSettings(run=spec.run, agent=spec.agent, name=spec.title)
-        command = [sys.executable, "-I", "-B", "-m", "holostark.agents", "run",
+        self.can_start = bool(socket) or not spec.needs_workspace
+        operation = "serve" if spec.event_driven else "run"
+        command = [sys.executable, "-I", "-B", "-m", "holostark.agents", operation,
                    spec.agent, "--directory", str(spec.root), "--expect-revision", spec.revision]
         if socket:
             command.append("--publish")
@@ -254,14 +256,24 @@ class LocalControl:
         process = (await self.process.status())["state"]
         if process == "running" and state == "enabled":
             state = "starting"
-        return {"state": state, "failed": process == "failed"}
+        elif state == "enabled" and not self.can_start:
+            state = "unavailable"
+        status = {"state": state, "failed": process == "failed"}
+        if self.spec.event_driven:
+            status.update(event_driven=True, requires_socket=not self.can_start)
+        return status
 
     def actions(self, state):
         if state == "enabled":
             return ["start", "pause"]
-        if state in ("running", "starting"):
+        if state in ("running", "starting", "listening"):
             return ["pause"]
-        return ["resume"] if state == "paused" else []
+        if state == "paused":
+            child = self.process.child
+            if self.spec.event_driven and child is not None and child.returncode is None:
+                return ["resume", "stop"]
+            return ["resume"]
+        return []
 
     async def apply(self, action):
         state = (await self.status())["state"]
@@ -270,6 +282,9 @@ class LocalControl:
         try:
             if action == "start":
                 await self.process.apply("start")
+            elif action == "stop":
+                await self.process.apply("stop")
+                self.process.child = None
             elif action == "pause":
                 await asyncio.to_thread(self.spec.pause)
             else:

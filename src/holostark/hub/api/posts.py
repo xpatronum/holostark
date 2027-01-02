@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .schemas import Identifier
+from ..storing.inbox import PENDING, insert_post
 from ..storing.rethink import agent_key, r
 
 Name = Annotated[str, StringConstraints(min_length=1, max_length=50)]
@@ -74,10 +75,7 @@ def router(store) -> APIRouter:
                 "card": key,
                 "ts": r.now().to_epoch_time().mul(1000).floor(),
             }
-            result = await r.table("posts").insert(entry, return_changes=True).run(conn)
-            if result["errors"]:
-                raise HTTPException(503, "Не удалось сохранить запись")
-            return result["changes"][0]["new_val"]
+            return await insert_post(conn, entry)
 
     @routes.get("/api/posts")
     async def thread(
@@ -102,6 +100,6 @@ def router(store) -> APIRouter:
             )
             if kind:
                 rows = rows.filter({"kind": kind})
-            return await rows.limit(limit).coerce_to("array").run(conn)
+            return await rows.limit(limit).without(PENDING).coerce_to("array").run(conn)
 
     return routes

@@ -71,7 +71,11 @@ class AgentManifest(BaseModel):
             if not isinstance(data, dict):
                 raise TypeError
             data.setdefault("title", path.stem)
-            model = AssistantManifest if "harness" in data else PythonManifest
+            model = PythonManifest
+            if "harness" in data:
+                model = AssistantManifest
+            elif "triggers" in data:
+                model = EventManifest
             config = model.model_validate(data)
         except ValidationError as exc:
             # Validation errors can contain credentials, user text and private paths.
@@ -103,6 +107,35 @@ class PythonManifest(AgentManifest):
 
     def resolve_paths(self, directory: Path) -> dict[str, Path]:
         return {key: (directory / Path(value).expanduser()).resolve() for key, value in self.paths.items()}
+
+
+class Triggers(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True, frozen=True)
+
+    messages: bool = False
+    tasks: bool = False
+    schedule: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,6}[smhd]$")
+
+    @property
+    def workspace(self) -> bool:
+        return self.messages or self.tasks
+
+    @property
+    def seconds(self) -> int | None:
+        if self.schedule is None:
+            return None
+        scale = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+        return int(self.schedule[:-1]) * scale[self.schedule[-1]]
+
+    @model_validator(mode="after")
+    def check_enabled(self) -> Self:
+        if not self.workspace and not self.schedule:
+            raise ValueError("enable messages, tasks or schedule")
+        return self
+
+
+class EventManifest(PythonManifest):
+    triggers: Triggers
 
 
 class AssistantManifest(AgentManifest):

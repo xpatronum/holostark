@@ -38,10 +38,10 @@ def smoke(root: Path) -> None:
     for name in ("holostark", "holostark-agent", "holostark-workspace"):
         assert callable(scripts[name].load())
 
-    def cli(*args: str, expected: int = 0) -> str:
-        command = Path(sysconfig.get_path("scripts")) / "holostark-agent"
+    def cli(*args: str, expected: int = 0, command: str = "holostark-agent") -> str:
+        executable = Path(sysconfig.get_path("scripts")) / command
         result = subprocess.run(
-            [command, *args],
+            [executable, *args],
             cwd=root,
             capture_output=True,
             text=True,
@@ -51,6 +51,12 @@ def smoke(root: Path) -> None:
         assert result.returncode == expected, result
         return result.stdout
 
+    assert "serve-agent" in cli("--help", command="holostark")
+    assert "holostark workspace" in cli("workspace", "--help", command="holostark")
+    cli("agent", "new", "analyst", "--template", "events", command="holostark")
+    assert "on_task" in cli("agent", "inspect", "analyst", command="holostark")
+    cli("pause", "analyst")
+    assert "paused" in cli("serve-agent", "analyst", command="holostark", expected=2)
     cli("new", "queue", "--template", "yaml")
     assert "ctx.paths['inbox']: Path" in cli("inspect", "queue")
     (root / "agents/orders.csv").touch()

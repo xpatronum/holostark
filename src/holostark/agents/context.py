@@ -12,7 +12,7 @@ from .workspace import AgentChannel, AgentMessage, AgentTask, TaskQueue
 
 @dataclass(frozen=True)
 class AgentContext:
-    """HoloStark passes a fresh context as the only argument to check(ctx).
+    """HoloStark passes a fresh context to each check or event callback.
 
     agent: ID from the YAML filename, without its extension.
     run: Workspace channel from the YAML run field (default "demo").

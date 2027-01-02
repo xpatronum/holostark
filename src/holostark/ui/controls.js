@@ -5,6 +5,7 @@ import {AgentInbox} from "./inbox.js";
 // Process lifecycle and the last reported work status are independent.
 export const labels = () => ({
   starting:t("Запускается","Starting"), enabled:t("По расписанию","Scheduled"), running:t("Работает","Running"),
+  listening:t("Ждёт события","Listening"),
   stopping:t("Завершает проход","Finishing current run"), paused:t("На паузе","Paused"),
   stopped:t("Остановлен","Stopped"), failed:t("Ошибка запуска или работы","Failed"),
   done:t("Завершён","Finished"), unavailable:t("Нет связи","Offline")
@@ -284,9 +285,19 @@ export class AgentControls {
     }
     if (this.errors.has(item.id)) {
       outcome.append(el("p",t("Изменение не подтверждено. Проверьте статус.","Change unconfirmed. Check the status.")));
+    } else if (item.requires_socket && state==="unavailable") {
+      outcome.append(el("p",t("Для подписки подключите рабочее пространство через сокет.",
+        "Connect the workspace socket to receive events.")));
+    } else if (item.failed && item.event_driven) {
+      outcome.append(el("p",t("Проверьте YAML агента и версию рабочего пространства.",
+        "Check the agent YAML and workspace version.")));
     } else if (item.failed && report?.state!=="blocked" && report?.state!=="stopped") {
       outcome.append(el("p",hasReport ? t("Проверьте состояние агента","Check the agent status") :
         t("Не удалось запустить агента. Проверьте agent.py.","Could not start the agent. Check agent.py.")));
+    } else if (!hasReport && item.event_driven && state==="enabled") {
+      outcome.append(el("p",t("Нажмите «Запустить», чтобы ждать события.","Select Run to listen for events.")));
+    } else if (!hasReport && state==="listening") {
+      outcome.append(el("p",t("Отчёт появится после первого события.","The first event will produce a report.")));
     } else if (!hasReport) {
       outcome.append(el("p",state==="enabled" ? t("Нажмите «Запустить» для проверки.","Select Run to start a check.") :
         t("Нет отчёта","No report yet")));
@@ -296,7 +307,7 @@ export class AgentControls {
     const actions = el("div","","local-actions");
     this.commands(actions,item);
     if (state==="stopping") actions.append(el("small",t("Пауза после текущего запуска","Pausing after the current run")));
-    if (state==="paused") actions.append(el("small",t("Возобновление разрешит будущие проверки. Для немедленной проверки нажмите «Запустить».","Resume allows future checks. Select Run for an immediate check.")));
+    if (state==="paused" && !item.event_driven) actions.append(el("small",t("Возобновление разрешит будущие проверки. Для немедленной проверки нажмите «Запустить».","Resume allows future checks. Select Run for an immediate check.")));
     section.append(actions);
     return section;
   }

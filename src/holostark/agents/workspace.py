@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, TypeVar
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -14,7 +15,7 @@ from .catalog import identifier
 
 
 class IAgentWorkspace(Protocol):
-    """Async workspace transport. A missing payload means GET. Never retry a write."""
+    """Workspace transport. No payload means GET. Leave retries to the operation owner."""
 
     async def request_json(
         self,
@@ -61,6 +62,7 @@ class AgentTask(_Record):
     body: str = Field(repr=False)
     result: str = Field(repr=False)
     tracking: bool = False
+    ts: int | None = None
 
 
 Record = TypeVar("Record", bound=_Record)
@@ -207,6 +209,20 @@ class TaskQueue:
     async def claim(self, task_id: str) -> AgentTask:
         return await self._change(task_id, "claim", "working")
 
+    async def claim_delivery(self, task: AgentTask) -> AgentTask | None:
+        """Claim this version only. A changed assignment has already been handled."""
+        if task.ts is None or (task.run, task.agent) != (self._channel.run, self._channel.agent):
+            raise AgentError("Missing or invalid assignment version.")
+        token = uuid4().hex
+        for attempt in range(2):
+            try:
+                return await self._change(task.id, "claim", "working", expected_ts=task.ts, claim_id=token)
+            except AgentError as error:
+                if isinstance(error.__cause__, Conflict):
+                    return None
+                if attempt or not isinstance(error.__cause__, ProviderError):
+                    raise
+
     async def done(self, task_id: str, result: str) -> AgentTask:
         return await self._change(task_id, "done", "done", _text(result, 4000))
 
@@ -216,10 +232,12 @@ class TaskQueue:
     async def release(self, task_id: str) -> AgentTask:
         return await self._change(task_id, "release", "queued")
 
-    async def _change(self, task_id: str, action: str, state: str, result: str = "") -> AgentTask:
+    async def _change(self, task_id: str, action: str, state: str, result: str = "", **guard) -> AgentTask:
         channel = self._channel
         endpoint = f"tasks/{identifier(task_id)}/{action}"
-        item = await channel.post(endpoint, AgentTask, agent=channel.agent, result=result)
+        item = await channel.post(endpoint, AgentTask, agent=channel.agent, result=result, **guard)
+        if guard and (item.agent != channel.agent or item.tracking):
+            raise AgentError("Unexpected assignment owner.")
         owner = None if action == "release" else channel.agent
         if (item.id, item.state, item.owner, item.result) != (task_id, state, owner, result):
             raise AgentError("Unexpected task receipt. Check the board before retrying.")

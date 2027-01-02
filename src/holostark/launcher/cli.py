@@ -28,9 +28,14 @@ def _target(name: str) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="holostark", description="Agent management and optional voice services",
-        epilog="Run holostark-agent board to open the dashboard. " + INPUT_HELP + " " + SPEECH_HELP,
+        epilog="Run holostark agent board to open the dashboard. " + INPUT_HELP + " " + SPEECH_HELP,
     )
     actions = parser.add_subparsers(dest="action")
+    actions.add_parser("agent", help="manage local agents, messages and tasks")
+    actions.add_parser("workspace", help="serve the shared workspace on a private Unix socket")
+    from ..agents.cli import serve_command
+
+    serve_command(actions, "serve-agent")
     doctor = actions.add_parser("doctor", help="inspect the host without installing or starting anything")
     doctor.add_argument("--json", action="store_true")
     transcribe = actions.add_parser("transcribe", help="send a 16-bit PCM WAV file to the selected recognizer")
@@ -154,13 +159,26 @@ def _run(args, host: Host) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _parser()
     argv = (argv if argv is not None else sys.argv[1:]) or ["run"]
+    if argv[0] == "agent":
+        from ..hub.cli import main as agent_main
+
+        return agent_main(argv[1:], prog="holostark agent") or 0
+    parser = _parser()
     if argv[:2] == ["service", "lab"]:
         parser.error(SPEECH_HELP)
     args = parser.parse_args(argv)
-    host = detect_host()
+    if args.action == "serve":
+        from ..hub.cli import dispatch
+
+        return dispatch(parser, args)
     try:
+        if args.action == "workspace":
+            from ..hub.__main__ import run as serve_workspace
+
+            serve_workspace()
+            return 0
+        host = detect_host()
         if args.action == "doctor":
             _doctor(host, args.json)
         elif args.action == "transcribe":

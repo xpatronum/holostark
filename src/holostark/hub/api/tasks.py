@@ -5,9 +5,9 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .schemas import TASK_PAGE_SIZE, Identifier, TaskView
+from .schemas import TASK_PAGE_SIZE, EventID, Identifier, TaskView
 from ..storing.tasks import (
     Action,
     TaskConflict,
@@ -38,6 +38,8 @@ class TaskAction(BaseModel):
     agent: Identifier
     result: Text = ""
     run: Identifier | None = None
+    expected_ts: int | None = Field(default=None, ge=0, strict=True)
+    claim_id: EventID | None = None
 
 
 def router(store) -> APIRouter:
@@ -82,6 +84,9 @@ def router(store) -> APIRouter:
 
     @routes.post("/{task_id}/{action}")
     async def change(task_id: Identifier, action: Action, payload: TaskAction):
+        if payload.expected_ts is not None or payload.claim_id:
+            if action != "claim" or not payload.run or payload.expected_ts is None or not payload.claim_id:
+                raise HTTPException(422, "A guarded claim needs run, expected_ts and claim_id")
         try:
             async with connection() as conn:
                 return await transition(conn, task_id, action, **payload.model_dump())
