@@ -32,7 +32,7 @@ def _create_yaml(root: Path, name: str, run: str, title: str, template: str) -> 
             "title": title,
             "entrypoint": f"./{entry.name}:check",
             "paths": {"inbox": "."},
-            "settings": {"pattern": "*.job"},
+            "settings": {"pattern": "*.csv"},
         }
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:

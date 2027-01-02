@@ -46,7 +46,8 @@ def commands(parsers):
                 "--template",
                 choices=TEMPLATE_NAMES,
                 default="basic",
-                help="basic: Python class (default), yaml: Python function, assistant: model with a Markdown role, "
+                help="basic: Python class (default), yaml: Python function, "
+                "assistant: model with a Markdown role, "
                 "telegram: local sample posts",
             )
             parser.add_argument("--run", default=os.getenv("HOLOSTARK_RUN") or "demo", type=identifier)
@@ -56,7 +57,7 @@ def commands(parsers):
             parser.add_argument(
                 "--publish",
                 action="store_true",
-                help="Also queue public results for the workspace socket",
+                help="Publish status to the workspace and enable messages and tasks for Python handlers",
             )
             parser.add_argument(
                 "--every",
@@ -158,6 +159,8 @@ def describe(spec: AgentSpec) -> None:
         print(f"ctx.settings[{key!r}]: {type(value).__name__}")
     print(f"ctx.instructions: str ({source})")
     print("ctx.progress(note: str) · public event")
+    print("With --publish · await ctx.messages(), ctx.send(to, text), ctx.delegate(agent, task)")
+    print("Assigned work · await ctx.tasks.pending(), ctx.tasks.claim(id), ctx.tasks.done(id, result)")
 
 
 def run(spec: AgentSpec, outbox, every: int | None) -> int:
@@ -170,7 +173,11 @@ def run(spec: AgentSpec, outbox, every: int | None) -> int:
             outbox.send(event)
 
     agent = None
+    workspace = None
     if outbox:
+        from .workspace import local_workspace
+
+        workspace = local_workspace()
         print("Workspace delivery enabled. Events queue locally until the workspace is available.")
     try:
         while True:
@@ -179,7 +186,7 @@ def run(spec: AgentSpec, outbox, every: int | None) -> int:
                 raise ValueError("Agent directory is unavailable")
             if state == AgentState.ENABLED:
                 if agent is None:
-                    agent = load_agent(spec, publish)
+                    agent = load_agent(spec, publish, workspace=workspace)
                 result = agent.run()
             else:
                 result = RunResult.BUSY

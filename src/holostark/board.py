@@ -151,6 +151,12 @@ class IBoardReader(Protocol):
     async def snapshot(self) -> Workspace: ...
 
 
+def task_title(text: str) -> str:
+    """The queue shows a single line and retains longer instructions in the body."""
+    line = " ".join(text.split())
+    return line if len(line) <= 140 else line[:139] + "…"
+
+
 class TaskDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     run: str = Field(pattern=r"^[\w][\w.-]{0,79}$")
@@ -211,8 +217,7 @@ class HoloStarBacklog(HoloStarClient):
         workspace = await self._reader.snapshot()
         if not any(c.run == draft.run for p in workspace.projects for c in p.chats):
             raise ProviderError("Канал не найден. Обновите доску.")
-        line = " ".join(draft.text.split())
-        title = line if len(line) <= 140 else line[:139] + "…"
+        title = task_title(draft.text)
         data = {"run": draft.run, "title": title, "body": draft.text if title != draft.text else ""}
         try:
             async with asyncio.timeout(8), self.client() as client:

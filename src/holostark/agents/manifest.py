@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from .context import AgentError
+from ..errors import AgentError
 from .files import read_bytes
 
 

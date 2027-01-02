@@ -22,7 +22,8 @@ YAML_SUFFIXES = (".yaml", ".yml")
 def identifier(value: str) -> str:
     if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
         raise ValueError(
-            "Use 1–80 letters (A-Z), digits, underscores, dots or dashes. Start with a letter, digit or underscore."
+            "Use 1–80 letters (A-Z), digits, underscores, dots or dashes. "
+            "Start with a letter, digit or underscore."
         )
     return value
 

@@ -2,7 +2,7 @@
 
 Run a Python function or give a model a task and a Markdown instruction file. HoloStark handles discovery, locking, pause and history. The local board and the voice assistant are optional.
 
-[Python agent](#build-your-first-agent) · [Custom instructions](#run-an-agent-with-custom-instructions) · [Build a wheel](#build-and-install-a-wheel) · [Project board](docs/workspace.md) · [Agent traces](docs/agent-tracing.md) · [Voice input](docs/live-voice.md) · [Speech](docs/speech.md)
+[Python agent](#build-your-first-agent) · [Messages and tasks](docs/agents.md#messages-and-assignments) · [Custom instructions](#run-an-agent-with-custom-instructions) · [Build a wheel](#build-and-install-a-wheel) · [Project board](docs/workspace.md) · [Agent traces](docs/agent-tracing.md) · [Voice input](docs/live-voice.md) · [Speech](docs/speech.md)
 
 ## Quick start
 
@@ -14,7 +14,7 @@ cd holostark
 uv sync --locked --python 3.12
 source .venv/bin/activate
 holostark-agent new queue --template yaml
-touch agents/build.job
+touch agents/orders.csv
 holostark-agent inspect queue
 holostark-agent run queue
 ```
@@ -34,7 +34,7 @@ entrypoint: ./queue.py:check
 paths:
   inbox: .
 settings:
-  pattern: '*.job'
+  pattern: '*.csv'
 ```
 
 `agents/queue.py`
@@ -47,12 +47,12 @@ def check(ctx: AgentContext) -> str:
     pattern = ctx.settings["pattern"]
     if not isinstance(pattern, str):
         raise AgentError("Set settings.pattern to a filename pattern.")
-    ctx.progress("Reading the queue")
-    jobs = ctx.paths["inbox"].glob(pattern)
-    return f"pending={sum(job.is_file() for job in jobs)}"
+    ctx.progress("Counting CSV files")
+    files = ctx.paths["inbox"].glob(pattern)
+    return f"pending={sum(file.is_file() for file in files)}"
 ```
 
-**Where does `ctx` come from?** The [CLI](src/holostark/agents/cli.py) selects `queue.yaml`. The [runtime](src/holostark/agents/runtime.py) checks the pause flag and takes the agent lock before loading `queue.py`. It creates a fresh `AgentContext` and calls `check(context)` once. Here `ctx.paths["inbox"]` is the directory containing the YAML and `ctx.settings["pattern"]` is `"*.job"`. You choose the keys. `ctx.progress()` and the returned string become public history entries.
+**Where does `ctx` come from?** The [CLI](src/holostark/agents/cli.py) selects `queue.yaml`. The [runtime](src/holostark/agents/runtime.py) checks the pause flag and takes the agent lock before loading `queue.py`. It creates a fresh `AgentContext` and calls `check(context)` once. Here `ctx.paths["inbox"]` is the directory containing the YAML and `ctx.settings["pattern"]` is `"*.csv"`. You choose the keys. `ctx.progress()` and the returned string become public history entries.
 
 `holostark-agent inspect queue` shows the function, context keys and types without importing the worker. Use [the field reference](docs/agents.md#what-is-in-ctx) for details. To run by path or from your own Python program, use either entry point below.
 
@@ -66,6 +66,22 @@ from holostark.agents import load_agent
 agent = load_agent("agents/queue.yaml", publish=lambda event: print(event["note"]))
 result = agent.run()
 ```
+
+### Give another agent a task
+
+The CSV pattern above is an ordinary file filter. Two agents communicate through the [workspace](docs/agents.md#messages-and-assignments). Run both with `--publish` and the same `run` in YAML. This is the sender's handler.
+
+```python
+from holostark.agents import AgentContext
+
+
+async def check(ctx: AgentContext) -> str:
+    await ctx.send("counter", "New draft for word count")
+    receipt = await ctx.delegate(agent="counter", task="New release available today")
+    return f"Queued {receipt.id}"
+```
+
+The recipient calls `await ctx.messages()` and `await ctx.tasks.pending()` when it runs. The [two-agent walkthrough](docs/agents.md#messages-and-assignments) shows how to register a recipient, claim a task and return a result. Delegation queues work without starting a process or calling a model.
 
 ## Run an agent with custom instructions
 

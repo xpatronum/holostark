@@ -16,9 +16,11 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..agent import AgentState, IAgent, RunResult
+from ..errors import AgentError
 from .catalog import HISTORY_LIMIT, AgentSpec
-from .context import AgentContext, AgentError
+from .context import AgentContext
 from .files import write_json
+from .workspace import AgentChannel, IAgentWorkspace
 
 if TYPE_CHECKING:
     from .manifest import PythonManifest
@@ -61,6 +63,8 @@ class LocalAgent(IAgent):
         # still race the final result, so serialize the journal and its delivery.
         with self._report_lock:
             event = self._record(state, note, start=start)
+            if state != "working":
+                self._execution = None
             if self._publish:
                 self._publish(event)
 
@@ -150,6 +154,10 @@ def _module(entry: Path, manifest: Path):
 class _YamlAgent(LocalAgent):
     """Bind the selected handler only after the lock and pause checks."""
 
+    def __init__(self, spec: AgentSpec, publish: Callable[[dict], None] | None, workspace: IAgentWorkspace | None):
+        super().__init__(spec, publish)
+        self._workspace = workspace
+
     def check(self) -> str:
         from .manifest import AgentManifest, AssistantManifest
 
@@ -176,11 +184,18 @@ class _YamlAgent(LocalAgent):
         entry, function = config.target(self.directory)
         execution = self._execution
 
+        def require_active() -> None:
+            if execution is None or self._execution != execution:
+                raise ValueError("Worker no longer owns this execution")
+
         def progress(note: str) -> None:
             with self._report_lock:
-                if execution is None or self._execution != execution:
-                    raise ValueError("Worker no longer owns this execution")
+                require_active()
                 self.progress(note)
+
+        channel = None
+        if self._workspace is not None:
+            channel = AgentChannel(self.spec.run, self.spec.agent, self._workspace, require_active)
 
         context = AgentContext(
             agent=self.spec.agent,
@@ -190,6 +205,7 @@ class _YamlAgent(LocalAgent):
             settings=config.settings,
             progress=progress,
             instructions=instructions,
+            _channel=channel,
         )
         try:
             check = getattr(_module(entry, self.spec.manifest), function)
@@ -200,12 +216,17 @@ class _YamlAgent(LocalAgent):
         return check(context)
 
 
-def load_agent(spec: AgentSpec | str | Path, publish: Callable[[dict], None] | None = None) -> LocalAgent:
-    """Bind a YAML file or a discovered agent to the shared lifecycle."""
+def load_agent(
+    spec: AgentSpec | str | Path,
+    publish: Callable[[dict], None] | None = None,
+    *,
+    workspace: IAgentWorkspace | None = None,
+) -> LocalAgent:
+    """Bind a worker. Status callbacks and Python handler workspace access are independent."""
     if not isinstance(spec, AgentSpec):
         spec = AgentSpec.from_file(spec)
     if spec.yaml_path:
-        return _YamlAgent(spec, publish)
+        return _YamlAgent(spec, publish, workspace)
     try:
         module = _module(spec.directory / "agent.py", spec.manifest)
         if not isinstance(module.Agent, type) or not issubclass(module.Agent, LocalAgent):

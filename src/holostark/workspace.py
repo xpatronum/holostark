@@ -8,7 +8,7 @@ from typing import Annotated, Literal, Protocol
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
-from .board import AgentFrame, DetailedAgent, ExecutionHead, TaskDraft, Workspace
+from .board import AgentFrame, DetailedAgent, ExecutionHead, TaskDraft, Workspace, task_title
 from .catalog import RecentRun
 from .config import Settings
 from .errors import ProviderError
@@ -263,8 +263,7 @@ class WorkspaceBacklog:
         self._workspace = workspace
 
     async def enqueue(self, draft: TaskDraft) -> None:
-        line = " ".join(draft.text.split())
-        title = line if len(line) <= 140 else line[:139] + "…"
+        title = task_title(draft.text)
         await self._workspace.task(NewTask(run=draft.run, title=title, body=draft.text if draft.text != title else None))
 
 

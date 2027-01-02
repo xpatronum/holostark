@@ -6,6 +6,6 @@ def check(ctx: AgentContext) -> str:
     pattern = ctx.settings["pattern"]
     if not isinstance(pattern, str):
         raise AgentError("Set settings.pattern to a filename pattern.")
-    ctx.progress("Reading the queue")
-    jobs = ctx.paths["inbox"].glob(pattern)
-    return f"pending={sum(job.is_file() for job in jobs)}"
+    ctx.progress("Counting CSV files")
+    files = ctx.paths["inbox"].glob(pattern)
+    return f"pending={sum(file.is_file() for file in files)}"

@@ -177,7 +177,7 @@ def test_yaml_template_generates_a_working_pair_and_refuses_overwrites(tmp_path)
     root = tmp_path / "agents"
     spec = create(root, "queue", "ops", "Job queue", "yaml")
     assert sorted(p.name for p in root.iterdir()) == ["queue.py", "queue.yaml"]
-    (root / "build.job").touch()
+    (root / "orders.csv").touch()
     assert load_agent(spec.manifest).run() == RunResult.OK
     assert spec.history()[0]["note"] == "pending=1"
     with pytest.raises(ValueError):

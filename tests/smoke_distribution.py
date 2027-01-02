@@ -53,7 +53,7 @@ def smoke(root: Path) -> None:
 
     cli("new", "queue", "--template", "yaml")
     assert "ctx.paths['inbox']: Path" in cli("inspect", "queue")
-    (root / "agents/build.job").touch()
+    (root / "agents/orders.csv").touch()
     assert "pending=1" in cli("run", "--config", "agents/queue.yaml")
     cli("pause", "queue")
     assert "paused" in cli("run", "queue", expected=2)

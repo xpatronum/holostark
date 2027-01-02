@@ -84,6 +84,72 @@ def hub(monkeypatch):
             r.db_drop(name).run(conn)
 
 
+def test_two_yaml_agents_exchange_messages_and_complete_one_assignment(hub, tmp_path, monkeypatch):
+    client, sock = hub
+    for key in ("RUN", "AGENT_ID"):
+        monkeypatch.delenv(key, raising=False)
+
+    def bind(name, source):
+        (tmp_path / f"{name}.yaml").write_text(f"run: editorial\nentrypoint: ./{name}.py:check\n")
+        (tmp_path / f"{name}.py").write_text(source)
+
+    def run(name):
+        return subprocess.run(
+            [sys.executable, "-IB", "-m", "holostark.agents", "run", name, "--directory", str(tmp_path), "--publish"],
+            check=True, text=True, capture_output=True, timeout=12,
+        ).stdout
+
+    bind("counter", """\
+async def check(ctx):
+    queued = await ctx.tasks.pending()
+    if not queued:
+        return "Waiting"
+    task, = queued
+    assert task.created_by == "editor"
+    post, = await ctx.messages(limit=1)
+    assert post.author == "editor" and post.agent == "counter"
+    assert post.text == "Draft for word count"
+    assert not await ctx.messages(before=post.id)
+    claimed = await ctx.tasks.claim(task.id)
+    assert claimed.owner == ctx.agent and claimed.state == "working"
+    assert not await ctx.tasks.pending()
+    assert await ctx.tasks.owned() == [claimed]
+    result = f"{len((claimed.body or claimed.title).split())} words"
+    await ctx.tasks.done(task.id, result)
+    assert not await ctx.tasks.owned()
+    await ctx.send("editor", result)
+    return "Counted"
+""")
+    bind("editor", """\
+async def check(ctx):
+    await ctx.send("counter", "Draft for word count")
+    receipt = await ctx.delegate(agent="counter", task="ready " * 40)
+    assert len(receipt.title) == 140 and receipt.body == ("ready " * 40).strip()
+    return f"Queued {receipt.id}"
+""")
+    # The first published pass creates the recipient's card. No implicit spawn.
+    assert "Waiting" in run("counter")
+    for record in ({"run": "editorial"}, {"run": "other", "agent": "counter"}):
+        client.post("/api/tasks", json={**record, "title": "Unrelated"}).raise_for_status()
+    queued = run("editor")
+    tasks = client.get("/api/tasks?run=editorial").json()
+    task, = [item for item in tasks if item["agent"] == "counter"]
+    assert f"Queued {task['id']}" in queued and task["state"] == "queued"
+    assert "Counted" in run("counter")
+    assert "Waiting" in run("counter")
+    tasks = client.get("/api/tasks?run=editorial").json()
+    assert [(t["state"], t["result"]) for t in tasks if t["id"] == task["id"]] == [("done", "40 words")]
+    assert next(t for t in tasks if t["agent"] is None)["state"] == "queued"
+    assert client.get("/api/tasks?run=other").json()[0]["state"] == "queued"
+    posts = client.get("/api/messages?run=editorial&agent=editor").json()
+    assert [(p["author"], p["agent"]) for p in posts] == [("counter", "editor"), ("editor", "counter")]
+    assert posts[0]["text"] == "40 words"
+    assert not list((sock.parent / "events").glob("*.json"))
+    for name in ("editor", "counter"):
+        events = (tmp_path / f".{name}.history.json").read_text()
+        assert "Draft for word count" not in events and "ready ready" not in events
+
+
 @pytest.mark.parametrize(
     ("template", "summary"), [("telegram", "mode=sample posts=2 matches=1"), ("yaml", "pending=0")]
 )

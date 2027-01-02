@@ -6,9 +6,9 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..config import ConsoleConfig
+from ..errors import AgentError
 from ..harness.mask import AgentRequest
 from ..registry import build_harness
-from .context import AgentError
 from .files import write_text
 from .manifest import AssistantManifest
 

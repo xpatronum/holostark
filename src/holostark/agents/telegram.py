@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 
-from .context import AgentError
+from ..errors import AgentError
 from .files import read_json, write_json
 
 _SAMPLE = [
