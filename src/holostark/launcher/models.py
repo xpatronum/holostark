@@ -1,6 +1,5 @@
 """Model downloads stay separate from the Python dependency resolver."""
 from hashlib import file_digest, sha256
-import os
 from pathlib import Path
 import re
 import shutil
@@ -88,11 +87,3 @@ def mic_weights() -> None:
                 shutil.copyfileobj(response, stream)
             _verify(candidate, digest)
             candidate.replace(dest)
-
-
-def whisper_weights() -> None:
-    from huggingface_hub import snapshot_download
-    from src.tts.drama3 import Settings
-
-    directory = Path(os.getenv("DRAMA3_ASR_PATH", ROOT / ".models/ASR--faster-whisper-large-v3")).expanduser()
-    snapshot_download(repo_id=Settings.asr_model, revision=Settings.asr_revision, local_dir=directory)

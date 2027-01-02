@@ -1,11 +1,8 @@
-"""Host capabilities shared by the CLI and the native audio providers."""
+"""Workspace location and platform detection for the CLI and audio capture."""
 from dataclasses import dataclass
-from functools import cached_property
 import os
 from pathlib import Path
 import platform
-import shutil
-import subprocess
 import sys
 
 
@@ -37,39 +34,6 @@ def system_name() -> str:
 class Host:
     system: str
     machine: str
-
-    @property
-    def systemd(self) -> bool:
-        return self.system in {"linux", "wsl"} and bool(shutil.which("systemctl")) and Path("/run/systemd/system").is_dir()
-
-    @cached_property
-    def cuda_root(self) -> Path | None:
-        for variable in ("CUDA_HOME", "CUDA_PATH"):
-            if directory := os.getenv(variable):
-                return Path(directory).expanduser()
-        if compiler := shutil.which("nvcc"):
-            return Path(compiler).resolve().parents[1]
-        if self.system in {"linux", "wsl"} and Path("/usr/local/cuda/bin/nvcc").is_file():
-            return Path("/usr/local/cuda")
-        return None
-
-    @cached_property
-    def backend(self) -> str:
-        if self.system == "macos" and self.machine in {"arm64", "aarch64"}:
-            return "metal"
-        if self.system in {"linux", "wsl", "windows"}:
-            smi = shutil.which("nvidia-smi")
-            if not smi and self.system == "wsl" and Path("/usr/lib/wsl/lib/nvidia-smi").is_file():
-                smi = "/usr/lib/wsl/lib/nvidia-smi"
-            if smi:
-                try:
-                    query = subprocess.run([smi, "--query-gpu=name", "--format=csv,noheader"],
-                                           capture_output=True, timeout=4)
-                    if query.returncode == 0 and query.stdout.strip():
-                        return "cuda"
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-        return "cpu"
 
 
 def detect_host() -> Host:

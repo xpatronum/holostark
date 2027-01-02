@@ -23,48 +23,37 @@ def test_system_detection(monkeypatch, system, release, expected):
     assert platform.system_name() == expected
 
 
-def test_backend_requires_a_working_driver(monkeypatch):
-    monkeypatch.setattr(platform.shutil, "which", lambda name: name)
-    probe = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=b"GPU\n"))
-    monkeypatch.setattr(platform.subprocess, "run", probe)
-    assert platform.Host("macos", "arm64").backend == "metal"
-    assert platform.Host("macos", "x86_64").backend == "cpu"
-    probe.assert_not_called()
-    assert platform.Host("windows", "amd64").backend == "cuda"
-    probe.side_effect = subprocess.TimeoutExpired("nvidia-smi", 4)
-    assert platform.Host("wsl", "x86_64").backend == "cpu"
-
-
-def test_cpu_build_persists_on_cuda_host(monkeypatch, tmp_path):
-    monkeypatch.delenv("DRAMA3_BACKEND", raising=False)
-    monkeypatch.delenv("AUDIOCPP_SERVER", raising=False)
-    monkeypatch.setattr(native, "LAB_BUILD", tmp_path)
-    (tmp_path / "bin").mkdir()
-    native.lab_server("linux").touch()
-    (tmp_path / "CMakeCache.txt").write_text("ENGINE_ENABLE_CUDA:BOOL=OFF\nENGINE_ENABLE_METAL:BOOL=OFF\n")
-    host = Mock(system="linux", backend="cuda")
-    assert cli._backend(host) == "cuda"
-    assert cli._backend(host, runtime=True) == "cpu"
-    assert cli._backend(host, "cuda", runtime=True) == "cuda"
-
-
 def test_doctor_and_dry_run_are_read_only(monkeypatch, capsys, tmp_path):
     host = platform.Host("macos", "arm64")
-    monkeypatch.delenv("DRAMA3_BACKEND", raising=False)
     monkeypatch.setattr(cli, "detect_host", lambda: host)
     monkeypatch.setattr(cli.capture, "detect_host", lambda: host)
-    monkeypatch.setattr(native, "LAB_BUILD", tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
     monkeypatch.setattr(subprocess, "run", Mock(side_effect=AssertionError))
     assert cli.main(["doctor", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["backend"] == "metal" and data["capture"] == "browser"
-    assert not data["systemd"]
-    assert cli.main(["setup", "lab", "mic", "--dry-run"]) == 0
-    assert "setup lab (metal)" in capsys.readouterr().out
-    for cmd in (["setup", "capture"], ["service", "lab"], ["run", "lab", "--port", "65536"]):
+    assert data["capture"] == "browser"
+    assert set(data["missing_modules"]) == {"mic"}
+    assert {"lab_weights", "lab_server", "backend", "local_speech"}.isdisjoint(data)
+    assert cli.main(["setup", "all", "--dry-run"]) == 0
+    output = capsys.readouterr().out
+    assert "setup mic" in output and "setup lab" not in output
+    assert not list(tmp_path.iterdir())
+    for cmd in (["setup", "capture"], ["run", "--port", "65536"]):
         with pytest.raises(SystemExit) as exc:
             cli.main(cmd)
         assert exc.value.code != 0
+
+
+@pytest.mark.parametrize("args", [
+    ["setup", "tts"], ["setup", "lab"], ["service", "lab"], ["run", "lab"],
+    ["setup", "--dry-run", "tts"], ["run", "--no-mic", "lab"], ["setup", "mic", "evaluation"],
+])
+def test_retired_speech_commands_explain_external_setup(monkeypatch, capsys, args):
+    monkeypatch.setattr(cli, "detect_host", Mock(side_effect=AssertionError))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(args)
+    assert exc.value.code == 2
+    assert "voice.tts" in capsys.readouterr().err
 
 
 def test_sync_only_targets_project_environment(monkeypatch, tmp_path):
@@ -76,12 +65,12 @@ def test_sync_only_targets_project_environment(monkeypatch, tmp_path):
     run = Mock()
     monkeypatch.setattr(cli.subprocess, "run", run)
     host = platform.Host("linux", "x86_64")
-    cli._sync(["lab"], host)
+    cli._sync(["mic"], host)
     run.assert_not_called()
     monkeypatch.setattr(sys, "prefix", str(tmp_path / ".venv"))
-    cli._sync(["mic", "evaluation"], host)
+    cli._sync(["mic", "capture"], host)
     run.assert_called_once_with(["uv", "sync", "--locked", "--inexact", "--extra", "mic",
-                                 "--extra", "evaluation"], cwd=tmp_path, check=True)
+                                 "--extra", "capture"], cwd=tmp_path, check=True)
 
 
 def test_model_install_validates_and_preserves_existing_data(monkeypatch, tmp_path):
@@ -145,12 +134,11 @@ def test_jarvis_rejects_invalid_source_and_corrupt_weights(monkeypatch, tmp_path
     assert not model.path.exists()
 
 
-def test_mic_does_not_download_drama(monkeypatch):
+def test_mic_no_download_still_builds_library(monkeypatch):
     setup = Mock()
     monkeypatch.setattr(cli, "_sync", Mock())
     monkeypatch.setattr(cli.shutil, "which", lambda name: name)
     monkeypatch.setattr(native, "setup_mic", setup)
-    monkeypatch.setattr(native, "setup_lab", Mock(side_effect=AssertionError))
     monkeypatch.setattr(models, "mic_weights", Mock(side_effect=AssertionError))
     cli.main(["setup", "mic", "--no-download"])
     setup.assert_called_once_with()
@@ -162,8 +150,8 @@ def test_mic_does_not_download_drama(monkeypatch):
 ])
 def test_voice_preset_selects_available_capture(monkeypatch, system, interop, wasapi):
     monkeypatch.setattr(cli.capture, "windows_command", lambda: ["py.exe"] if interop else None)
-    selected = cli._features(["voice", "evaluation", "mic"], platform.Host(system, "x86_64"))
-    assert selected == ["lab", "mic", *(["capture"] if wasapi else []), "evaluation"]
+    selected = cli._features(["voice", "mic"], platform.Host(system, "x86_64"))
+    assert selected == (["mic", "capture"] if wasapi else ["mic"])
 
 
 @pytest.mark.parametrize(("flag", "view"), [("--board", "board"), ("--no-board", "off")])
@@ -184,7 +172,7 @@ def test_screen_is_a_console_option(monkeypatch, tmp_path, flag, view, voice_pac
     assert "src.holostark.app:app" in command
     assert command[command.index("--port") + 1] == "8097"
     assert cli.os.environ["HOLOSTARK_DISPLAY"] == view
-    assert "board" not in cli.FEATURES and "board" not in cli.services.TEMPLATES
+    assert "board" not in cli.FEATURES
 
 
 def test_agent_flag_uses_the_caller_directory_before_switching_home(monkeypatch, tmp_path):
@@ -196,6 +184,5 @@ def test_agent_flag_uses_the_caller_directory_before_switching_home(monkeypatch,
     host = platform.Host("linux", "x86_64")
     cli._run(cli._parser().parse_args(["run", "--no-mic", "--agents", "plugins"]), host)
     assert cli.os.environ["HOLOSTARK_CONSOLE_AGENTS"] == str(tmp_path / "plugins")
-    for args in (["run", "lab", "--agents"], ["run", "--no-board", "--agents"]):
-        with pytest.raises(ValueError):
-            cli._run(cli._parser().parse_args(args), host)
+    with pytest.raises(ValueError, match="--agents requires"):
+        cli._run(cli._parser().parse_args(["run", "--no-board", "--agents"]), host)

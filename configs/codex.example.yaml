@@ -8,7 +8,7 @@ speech:
   # Relative weights for an optional introduction.
   model_cues: {silence: 40, neutral: 15, detail: 20, joke: 25}
   waiting_delay: 4.5
-  preload_cues: true  # Warm local Drama 3 with wake acknowledgements
+  preload_cues: false  # Allow an installed speech plugin to prepare fixed cues only when enabled
   cue_timeout: 2
   queue_size: 24
   first_timeout: 30

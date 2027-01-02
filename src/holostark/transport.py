@@ -176,7 +176,13 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             speech = cfg.get("speech")
             if speech is None:
                 speech = await asyncio.to_thread(providers.default_speech)
-            voice = None if speech == "off" else providers.create("speech", speech)
+            voice = None
+            speech_error = None
+            if speech != "off":
+                try:
+                    voice = providers.create("speech", speech)
+                except ProviderError as exc:
+                    speech_error = str(exc)
             harness = providers.create("harness", cfg.get("harness", cfg.get("text")))
             chat = Conversation(ws, harness, voice, events(), app.state.history_turns,
                                 speech_settings=app.state.speech_settings,
@@ -185,7 +191,10 @@ def install_dialogue(app, token, valid, busy, packets, listener, limit, events):
             mic = Microphone(app, ws, busy, packets, listener, chat, cfg.get("asr"),
                              None if chat.window.seconds else limit)
             session = DialogueSession(chat, mic, providers)
-            await ws.send_json({"type": "ready", "capabilities": harness.capabilities()})
+            ready = {"type": "ready", "capabilities": harness.capabilities()}
+            if speech_error:
+                ready.update(speech="off", message=speech_error)
+            await ws.send_json(ready)
             chat.display = display
             while True:
                 message = await ws.receive()

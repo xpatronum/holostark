@@ -1,6 +1,6 @@
 # HoloStark streaming conversations
 
-[Voice console](http://127.0.0.1:8097/) · [Voice profile](http://127.0.0.1:8097/profile) · [Voice Lab](http://127.0.0.1:8095/) · [Project screen](http://127.0.0.1:8097/#board)
+[Voice console](http://127.0.0.1:8097/) · [Voice profile](http://127.0.0.1:8097/profile) · [Speech services](speech.md) · [Project screen](http://127.0.0.1:8097/#board)
 
 ## How a turn works
 
@@ -98,7 +98,7 @@ speech:
 
 A tool start or the expiry of `waiting_delay` makes the introduction eligible for playback. The delay runs from the start of the request. If the second model is still working, its line can play when ready. The first answer text cancels unfinished generation and any cue that has not produced audio yet. An audible cue finishes before the answer audio so the voices do not overlap. Text continues streaming. Interrupting the turn cancels both. `cue_timeout` limits synthesis of the optional introduction in seconds.
 
-Older configurations with explicit `web_reply`, `board_reply` or `waiting_reply` keys and no `model_cues` or `cue_provider` keep their configured phrases. Remove those three keys to switch to the new defaults. In `same_turn` mode, `model_cues: null` selects only the configured fixed phrases. Local Drama 3 can preload wake acknowledgements and fixed phrases. Set `preload_cues: false` to skip this step. HoloStark never caches generated introductions.
+Older configurations with explicit `web_reply`, `board_reply` or `waiting_reply` keys and no `model_cues` or `cue_provider` keep their configured phrases. Remove those three keys to switch to the new defaults. In `same_turn` mode, `model_cues: null` selects only the configured fixed phrases. Set `preload_cues: true` to let a plugin prepare fixed phrases in advance. The HTTP speech client always waits for an explicit request. HoloStark never caches generated introductions.
 
 #### Parallel voice cues
 
@@ -133,7 +133,7 @@ Hermes receives at most one stop request per run. For a pending stop, HoloStark 
 
 ## Configuration
 
-Run `uv run holostark doctor` to inspect the host. The launcher uses its own Python environment for every server. Set environment variables before starting the console. See the setup guides for [Drama 3](drama3.md) and [microphone input](live-voice.md).
+Run `uv run holostark doctor` to inspect the host. Set environment variables before starting the console. See the setup guides for [speech services](speech.md) and [microphone input](live-voice.md).
 
 | Variable | Purpose and default |
 |---|---|
@@ -142,10 +142,6 @@ Run `uv run holostark doctor` to inspect the host. The launcher uses its own Pyt
 | `LIVE_VOICE_PORT` | Console port. Defaults to `8097`. |
 | `HOLOSTARK_MIC` | Set to `off` to skip microphone preparation and input. Otherwise the YAML settings apply. |
 | `HOLOSTARK_CODEX_BIN`, `HOLOSTARK_CODEX_MODEL`, `HOLOSTARK_CODEX_EFFORT` | Codex executable, model and reasoning effort. Defaults to `codex`, the CLI's configured model and `low`. |
-| `HOLOSTARK_DRAMA3_BASE_URL` | audio.cpp URL including `/v1`. Defaults to `http://127.0.0.1:18095/v1`. Set `DRAMA3_NATIVE_PORT` to change the default local port. |
-| `HOLOSTARK_DRAMA3_MODEL` | Model ID sent to audio.cpp. Defaults to `drama-3`. |
-| `HOLOSTARK_DRAMA3_VOICE` | Reference ID. Defaults to the first nonempty entry in `DRAMA3_REFERENCES` or `0011`. |
-| `HOLOSTARK_DRAMA3_API_KEY` | Optional bearer token for an authenticated speech server. |
 | `HOLOSTARK_PLUGINS` | Comma-separated list of trusted Python modules to import. |
 
 ## Add a provider
@@ -158,38 +154,27 @@ from holostark.stt import IRecognitionProvider, ISpeakerProfile, IWakeDetector
 from holostark.tts import ISpeechProvider, IVoiceEngine
 ```
 
-Existing imports from `src.asr.mask` and `src.tts.mask` still resolve to the same classes. The `stt` extra provides the console's microphone worker. The `tts` extra provides local synthesis. A plugin that streams PCM from its own service can register an `ISpeechProvider` using only the base package.
+Existing imports from `src.asr.mask` and `src.tts.mask` still resolve to the same classes. The `stt` extra provides the console's microphone worker. A plugin that streams PCM from its own service can register an `ISpeechProvider` using only the base package.
 
 Implement the relevant interface and register a factory that takes no arguments. The server calls the factory on demand. Keep endpoints and credentials in the server configuration.
 
-For example, to offer a second voice on the same Drama 3 server, register reference `0012` in audio.cpp and create `local_voice.py` at the repository root.
+For example, create an importable module named `local_voice.py` that registers your implementation of `ISpeechProvider`. In this example `MyVoice` belongs to your installed provider package.
 
 ```python
-from src.holostark.mask import IRegistry
-from src.tts.streaming import Drama3Provider
+from my_provider import MyVoice
 
 
-class SecondReference(Drama3Provider):
-    @staticmethod
-    def voice_id() -> str:
-        return "0012"
-
-
-def register(registry: IRegistry) -> None:
-    registry.add("speech", "second", "Drama 3 · 0012", SecondReference)
+def register(registry):
+    registry.add("speech", "narrator", "Narrator", MyVoice)
 ```
 
-Start the console with the plugin enabled, then reload the page and select **Drama 3 · 0012** in the speech output menu.
-
-```bash
-HOLOSTARK_PLUGINS=local_voice uv run --locked --extra tts holostark run
-```
+Set `HOLOSTARK_PLUGINS=local_voice` in the console's environment, restart the console and choose **Narrator** in the speech output menu. You can also [configure a supported endpoint directly](speech.md).
 
 A provider ID must be unique within its type and match `[a-z0-9_-]{1,48}`. The registry reserves `off` for disabling speech. Only load trusted modules. Both the import and the factory run inside the server process.
 
 ### Provider interfaces
 
-- **Speech** (`"speech"`) implements [`ISpeechProvider`](../holostark/tts.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. Voice Lab uses `IVoiceEngine` for synthesis jobs and reference comparisons.
+- **Speech** (`"speech"`) implements [`ISpeechProvider`](../holostark/tts.py). Set `sample_rate` to an integer from 8,000 to 96,000 Hz. The async generator `stream(text)` yields nonempty blocks of mono, signed, little-endian PCM16. Each block must contain whole samples. The separate `IVoiceEngine` interface remains available for external batch tools.
 - **Model** (`"text"`) implements [`ILLMProvider`](../src/llm/mask.py). The async generator `stream(messages)` yields only new, visible answer text. Filter out reasoning, progress updates and tool results in the adapter. The registry wraps these plugins in `DirectHarness`. Existing `ITextProvider` plugins still work.
 - **Harness** (`"harness"`) implements [`IAgentHarness`](../src/harness/mask.py). The server creates one instance per connection. Its `stream(AgentRequest)` async generator yields `TextDelta` for the answer and ends a successful turn with one `TurnCompleted`. A harness with a separate user-facing commentary channel can set `supports_voice_cues = True`. When `request.cue_prompt` is present, emit at most one `VoiceCue` before tools or answer text. Never forward reasoning or tool output as a cue. Use `ToolStarted`, `ToolCompleted`, `SubagentStarted` and `ApprovalRequired` for activity. Implement `cancel()` to interrupt remote work and `close()` to release connection resources. Model and harness IDs share one selector.
 - **Spoken introductions** use [`IVoiceCueProvider`](../src/holostark/cues.py). Inject one through `Conversation(cue_provider=...)`. Its synchronous `plan(query, style)` returns a `CuePlan` with either a main-turn prompt, an async generation callback or neither. Keep network I/O inside the callback, bound its runtime and propagate cancellation.
@@ -264,7 +249,7 @@ Read the token from the `voice-token` meta tag on `/` and open a same-origin Web
 {"token":"<page-token>","harness":"codex","speech":"off","asr":"gigaam"}
 ```
 
-The assistant IDs come from `providers.text`. Older clients may send `text` in place of `harness` in the handshake. Omitting a provider field selects the first registered factory of that type. Use `"speech":"drama3"` for spoken replies. Wait for `ready` before sending commands. Codex reports `capabilities.web_search` and `capabilities.read_board` on this event.
+The assistant IDs come from `providers.text`. Older clients may send `text` in place of `harness` in the handshake. Omitting a provider field selects the first registered factory of that type. Use `"speech":"tts"` for the configured HTTP provider. A failed speech factory results in `ready` with `speech: "off"` and a short message. Wait for `ready` before sending commands. Codex reports `capabilities.web_search` and `capabilities.read_board` on this event.
 
 | Client message | Server behavior |
 |---|---|

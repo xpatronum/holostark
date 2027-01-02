@@ -1,129 +1,103 @@
-"""Stream Drama 3 from audio.cpp without loading the local CUDA application."""
+"""HTTP speech clients. The server owns the model, voice assets and runtime."""
 import base64
 from collections.abc import AsyncIterator
-from contextlib import aclosing
 import json
-import os
 
 import httpx
 
+from holostark.tts import ISpeechProvider
 from src.holostark.errors import ProviderError
-from .mask import ISpeechProvider
+from src.llm.sse import iter_sse
 
 
-async def _events(response: httpx.Response) -> AsyncIterator[dict]:
-    """Decode bounded SSE records across transport chunks."""
-    event = ""
-    lines = []
-    size = 0
-    async for line in response.aiter_lines():
-        if line:
-            if line.startswith("event:"):
-                event = line[6:].strip()
-            elif line.startswith("data:"):
-                size += len(line)
-                if size > 2**22:
-                    raise ValueError
-                lines.append(line[5:].lstrip(" "))
-            continue
-        if event == "error":
+_PCM_TYPES = {"application/octet-stream", "audio/pcm", "audio/x-pcm", "audio/raw", "audio/s16le"}
+# Reject common containers even when a gateway labels everything as binary.
+_HEADERS = (b"RIFF", b"RIFX", b"RF64", b"OggS", b"fLaC", b"ID3", b'{"error"', b'{"detail"', b"<!DO", b"<htm")
+
+
+async def _deltas(response: httpx.Response) -> AsyncIterator[bytes]:
+    """A closed connection does not substitute for the final synthesis event."""
+    async for event, raw in iter_sse(response):
+        item = json.loads(raw)
+        if not isinstance(item, dict) or item.get("error"):
             raise ValueError
-        if lines and event in ("", "message", "speech.audio.delta", "speech.audio.done"):
-            data = "\n".join(lines)
-            if data.strip() == "[DONE]":
-                return
-            item = json.loads(data)
-            if not isinstance(item, dict) or item.get("error"):
-                raise ValueError
-            yield item
-        event, lines, size = "", [], 0
-
-
-class Drama3Provider(ISpeechProvider):
-    sample_rate = 44100
-
-    @staticmethod
-    def voice_id() -> str:
-        references = os.getenv("DRAMA3_REFERENCES", "0011").split(",")
-        default = next((value.strip() for value in references if value.strip()), "0011")
-        return os.getenv("HOLOSTARK_DRAMA3_VOICE") or default
-
-    def __init__(self, *, clips: dict | None = None):
-        port = os.getenv("DRAMA3_NATIVE_PORT", "18095")
-        endpoint = os.getenv("HOLOSTARK_DRAMA3_BASE_URL")
-        self.local = not endpoint
-        self.base_url = endpoint or f"http://127.0.0.1:{port}/v1"
-        self.model = os.getenv("HOLOSTARK_DRAMA3_MODEL", "drama-3")
-        self.voice = self.voice_id()
-        self.key = os.getenv("HOLOSTARK_DRAMA3_API_KEY")
-        self._clips = clips if self.local and clips is not None else {}
-
-    def _clip_key(self, text: str):
-        return self.base_url, self.model, self.voice, text
-
-    async def prepare(self, phrases: tuple[str, ...]):
-        """Only pre-render fixed local cues. Never retain conversation audio."""
-        if not self.local:
+        kind = item.get("type", event)
+        if event not in ("message", kind):
+            raise ValueError
+        if kind == "speech.audio.done":
             return
-        for phrase in phrases:
-            key = self._clip_key(phrase)
-            if key in self._clips:
-                continue
-            pcm = bytearray()
-            async with aclosing(self.stream(phrase)) as stream:
-                async for block in stream:
-                    if len(pcm) + len(block) > self.sample_rate * 2 * 10:
-                        break
-                    pcm.extend(block)
-                else:
-                    if pcm:
-                        self._clips[key] = bytes(pcm)
+        if kind != "speech.audio.delta" or not item.get("audio"):
+            raise ValueError
+        yield base64.b64decode(item["audio"], validate=True)
+    raise ValueError
 
-    def available_by_default(self) -> bool:
-        """Only probe the built-in loopback server. Never contact a configured remote on page load."""
-        if not self.local:
-            return True
-        try:
-            health = self.base_url.removesuffix("/v1") + "/health"
-            response = httpx.get(health, timeout=0.5, trust_env=False)
-            return response.is_success and response.json().get("status") == "ok"
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError, AttributeError):
-            return False
+
+async def _pcm(response: httpx.Response, sse: bool) -> AsyncIterator[bytes]:
+    media = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media and media not in ({"text/event-stream"} if sse else _PCM_TYPES):
+        raise ValueError
+    chunks = _deltas(response) if sse else response.aiter_bytes()
+    pending = b""
+    emitted = False
+    async for block in chunks:
+        data = pending + block
+        if not emitted:
+            if data.startswith(_HEADERS):
+                raise ValueError
+            if any(header.startswith(data) for header in _HEADERS):
+                pending = data
+                continue
+        # HTTP chunks and SSE deltas may split a PCM16 sample between bytes.
+        end = len(data) - len(data) % 2
+        pending = data[end:]
+        if end:
+            emitted = True
+            yield data[:end]
+    if len(pending) % 2 or not (emitted or pending):
+        raise ValueError
+    if pending:  # A short, complete sample that only resembled a container prefix.
+        yield pending
+
+
+class SpeechClient(ISpeechProvider):
+    """Stream mono signed PCM16LE on demand. No discovery, warmup or local model."""
+
+    def __init__(self, *, type: str, base_url: str, model: str, voice: str, sample_rate: int,
+                 api_key: str | None = None, stream_format: str = "audio",
+                 transport: httpx.AsyncBaseTransport | None = None):
+        self.sample_rate = sample_rate
+        self.transport = transport
+        self.sse = stream_format == "sse"
+        if type == "elevenlabs" and stream_format == "audio":
+            self.url = base_url.rstrip("/") + f"/text-to-speech/{voice}/stream?output_format=pcm_{sample_rate}"
+            self.headers = {"xi-api-key": api_key} if api_key else {}
+            self.options = {"model_id": model}
+            self.input_field = "text"
+        elif type == "openai_compatible" and stream_format in ("audio", "sse"):
+            self.url = base_url.rstrip("/") + "/audio/speech"
+            self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            self.options = {"model": model, "voice": voice, "response_format": "pcm"}
+            self.input_field = "input"
+            if self.sse:
+                self.headers["Accept"] = "text/event-stream"
+                self.options["stream_format"] = "sse"
+        else:
+            raise ValueError("Unsupported speech protocol or stream format")
 
     async def stream(self, text: str) -> AsyncIterator[bytes]:
-        if clip := self._clips.get(self._clip_key(text)):
-            yield clip
-            return
-        url = self.base_url.rstrip("/") + "/audio/speech"
-        body = dict(model=self.model, input=text, voice=self.voice, seed=3407,
-                    response_format="pcm", stream_format="sse")
-        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
-        emitted = False
+        body = {**self.options, self.input_field: text}
         try:
-            timeout = httpx.Timeout(90, connect=5)
-            async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
-                async with client.stream("POST", url, headers=headers, json=body) as response:
+            async with httpx.AsyncClient(transport=self.transport, timeout=httpx.Timeout(90, connect=5),
+                                         trust_env=False, follow_redirects=False) as client:
+                async with client.stream("POST", self.url, headers=self.headers, json=body) as response:
                     response.raise_for_status()
-                    async for event in _events(response):
-                        if event.get("type") == "speech.audio.done" and emitted:
-                            return
-                        if event.get("type") != "speech.audio.delta":
-                            raise ValueError
-                        pcm = base64.b64decode(event["audio"], validate=True)
-                        if not pcm or len(pcm) % 2:
-                            raise ValueError
-                        emitted = True
-                        yield pcm
+                    async for block in _pcm(response, self.sse):
+                        yield block
         except httpx.HTTPStatusError as exc:
-            raise ProviderError(f"Drama 3 вернула HTTP {exc.response.status_code}.") from None
+            raise ProviderError(f"Сервер озвучки вернул HTTP {exc.response.status_code}.") from None
         except httpx.TimeoutException:
-            raise ProviderError("Время ожидания Drama 3 истекло.") from None
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            if self.local and isinstance(exc, httpx.ConnectError):
-                raise ProviderError(
-                    "Локальная Drama 3 недоступна. Проверьте holostark doctor или запустите holostark run lab."
-                ) from None
-            raise ProviderError("Нет соединения с Drama 3. Проверьте адрес сервера.") from None
-        except (ValueError, TypeError, KeyError, RecursionError):
-            raise ProviderError("Повреждён поток данных Drama 3.") from None
-        raise ProviderError("Drama 3 прервала синтез.")
+            raise ProviderError("Сервер озвучки не ответил вовремя.") from None
+        except (httpx.HTTPError, httpx.InvalidURL):
+            raise ProviderError("Нет соединения с сервером озвучки.") from None
+        except (ValueError, KeyError, TypeError, RecursionError):
+            raise ProviderError("Некорректный поток аудио от сервера озвучки.") from None
