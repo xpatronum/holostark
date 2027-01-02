@@ -9,7 +9,7 @@ from typing import Literal, Protocol, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..errors import AgentError, Conflict, ProviderError
-from ..hub.api.schemas import Identifier
+from ..hub.api.schemas import TASK_PAGE_SIZE, Identifier, TaskView
 from .catalog import identifier
 
 
@@ -17,7 +17,12 @@ class IAgentWorkspace(Protocol):
     """Async workspace transport. A missing payload means GET. Never retry a write."""
 
     async def request_json(
-        self, endpoint: str, payload: dict | None = None, *, params: dict | None = None, expected: type = dict
+        self,
+        endpoint: str,
+        payload: dict | None = None,
+        *,
+        params: dict | None = None,
+        expected: type | tuple[type, ...] = dict,
     ) -> dict | list: ...
 
 
@@ -50,6 +55,7 @@ class AgentTask(_Record):
     agent: Identifier | None
     owner: Identifier | None
     created_by: Identifier | None
+    created_ts: int | None = None
     state: Literal["queued", "working", "done", "blocked"]
     title: str = Field(repr=False)
     body: str = Field(repr=False)
@@ -58,6 +64,12 @@ class AgentTask(_Record):
 
 
 Record = TypeVar("Record", bound=_Record)
+
+
+class _QueuePage(BaseModel):
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    items: list[dict] = Field(max_length=TASK_PAGE_SIZE)
+    more: bool
 
 
 def _text(value: str, limit: int) -> str:
@@ -75,17 +87,23 @@ class AgentChannel:
     client: IAgentWorkspace = field(repr=False)
     require_active: Callable[[], None] = field(repr=False)
 
-    async def read(self, endpoint: str, model: type[Record], **filters) -> list[Record]:
+    async def read(self, endpoint: str, model: type[Record], **filters) -> tuple[list[Record], bool]:
         self.require_active()
         params = {"run": self.run, "agent": self.agent, **filters}
+        # Older hubs ignore the view and return a complete list, even at a page boundary.
+        expected = (list, dict) if endpoint == "tasks" else list
+        more = False
         try:
-            rows = await self.client.request_json(endpoint, params=params, expected=list)
+            rows = await self.client.request_json(endpoint, params=params, expected=expected)
+            if isinstance(rows, dict):
+                page = _QueuePage.model_validate(rows)
+                rows, more = page.items, page.more
             items = [model.model_validate(row) for row in rows]
         except (ProviderError, ValidationError) as exc:
             raise AgentError("Cannot read the workspace. Check the service and channel.") from exc
         if any(item.run != self.run for item in items):
             raise AgentError("Unexpected workspace channel.")
-        return items
+        return items, more
 
     async def post(self, endpoint: str, model: type[Record], **fields) -> Record:
         self.require_active()
@@ -104,7 +122,7 @@ class AgentChannel:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise AgentError("Choose a message limit between 1 and 100.")
         cursor = {} if before is None else {"before": identifier(before)}
-        page = await self.read("messages", AgentMessage, limit=limit, **cursor)
+        page, _ = await self.read("messages", AgentMessage, limit=limit, **cursor)
         if any(post.agent not in ("", self.agent) and post.author != self.agent for post in page):
             raise AgentError("Unexpected message recipient.")
         return page
@@ -144,18 +162,42 @@ class TaskQueue:
             raise AgentError("Unexpected assignment receipt. Check the board before retrying.")
         return item
 
+    async def _queue(self, view: TaskView) -> list[AgentTask]:
+        items: list[AgentTask] = []
+        cursor: tuple[int, str] | None = None
+        while True:
+            params = {"after_ts": cursor[0], "after_id": cursor[1]} if cursor else {}
+            page, more = await self._channel.read("tasks", AgentTask, view=view, **params)
+            if cursor is None and not more:
+                return page
+            if not page and more:
+                raise AgentError("Missing workspace task cursor.")
+            for task in page:
+                if task.created_ts is None:
+                    raise AgentError("Missing workspace task cursor.")
+                key = (task.created_ts, task.id)
+                if cursor is not None and key <= cursor:
+                    raise AgentError("Workspace task page did not advance.")
+                cursor = key
+            items.extend(page)
+            if not more:
+                return items
+
     async def pending(self) -> list[AgentTask]:
         """Oldest first. Exclude open work, role matches and previous executions."""
-        items = await self._channel.read("tasks", AgentTask)
+        items = await self._queue("pending")
         return [
             task
             for task in items
-            if task.agent == self._channel.agent and task.state == "queued" and task.owner is None
+            if task.agent == self._channel.agent
+            and task.state == "queued"
+            and task.owner is None
+            and not task.tracking
         ]
 
     async def owned(self) -> list[AgentTask]:
         """Find unfinished claims after a restart. Automatic status entries are not claims."""
-        items = await self._channel.read("tasks", AgentTask)
+        items = await self._queue("owned")
         return [
             task
             for task in items

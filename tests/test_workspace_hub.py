@@ -84,6 +84,58 @@ def hub(monkeypatch):
             r.db_drop(name).run(conn)
 
 
+def test_agent_queue_skips_large_history_and_pages_equal_timestamps(hub):
+    from rethinkdb import RethinkDB
+
+    from holostark.agents.workspace import AgentChannel, TaskQueue
+    from holostark.board import WORKSPACE_RESPONSE_BYTES, HoloStarClient
+    from holostark.hub.api.schemas import TASK_PAGE_SIZE
+
+    client, sock = hub
+    name = os.environ["RETHINK_DB"]
+    assert name.startswith("test_hub_")
+    task = dict(
+        run="docs", agent="reviewer", created_by="editor", owner=None, state="queued",
+        title="Review", body="", result="", created_ts=42, ts=42,
+    )
+    long_text = "я" * 4000
+    history = [
+        dict(task, id=f"done{i}", state="done", owner="reviewer", body=long_text, result=long_text)
+        for i in range(265)
+    ]
+    pending = [dict(task, id=f"todo{i:03}") for i in range(131)]
+    owned = [
+        dict(task, id=f"mine{i:03}", state="working" if i % 2 else "blocked", owner="reviewer")
+        for i in range(70)
+    ]
+    rows = history + pending + owned + [
+        dict(task, id="free", agent=None),
+        dict(task, id="other", run="different"),
+        dict(task, id="tracking", state="working", owner="reviewer", tracking=True),
+    ]
+    r = RethinkDB()
+    with r.connect(host="127.0.0.1", port=int(os.environ["HOLOSTARK_TEST_DB_PORT"]), db=name) as conn:
+        assert r.table("tasks").insert(rows).run(conn)["inserted"] == len(rows)
+
+    # The unfiltered board endpoint keeps its history. The SDK cannot download it in one response.
+    params = {"run": "docs", "agent": "reviewer"}
+    assert len(client.get("/api/tasks", params=params).content) > WORKSPACE_RESPONSE_BYTES
+    first = client.get("/api/tasks", params={**params, "view": "pending"}).json()
+    assert first["more"] and len(first["items"]) == TASK_PAGE_SIZE
+    assert [t["id"] for t in first["items"]] == [t["id"] for t in pending[:TASK_PAGE_SIZE]]
+    queue = TaskQueue(AgentChannel("docs", "reviewer", HoloStarClient(0, socket=str(sock)), lambda: None))
+    assert [t.id for t in asyncio.run(queue.pending())] == [t["id"] for t in pending]
+    assert [t.id for t in asyncio.run(queue.owned())] == [t["id"] for t in owned]
+    for invalid in (
+        {"run": "docs", "view": "pending"},
+        {**params, "view": "owned", "after_ts": 42},
+        {**params, "view": "pending", "after_id": "todo000"},
+        {**params, "view": "pending", "after_ts": -1, "after_id": "todo000"},
+        {**params, "after_ts": 42, "after_id": "todo000"},
+    ):
+        assert client.get("/api/tasks", params=invalid).status_code == 422
+
+
 def test_two_yaml_agents_exchange_messages_and_complete_one_assignment(hub, tmp_path, monkeypatch):
     client, sock = hub
     for key in ("RUN", "AGENT_ID"):

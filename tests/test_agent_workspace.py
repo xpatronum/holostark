@@ -205,6 +205,32 @@ def test_recover_owned_work_without_implicitly_replaying_a_claim(check):
     ]
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_task_queue_distinguishes_legacy_lists_from_a_repeated_page(check, legacy):
+    from holostark.hub.api.schemas import TASK_PAGE_SIZE
+
+    workspace = AsyncMock()
+    rows = [
+        dict(
+            id=f"a{i:03}", run="docs", agent="reviewer", created_by="editor", created_ts=42,
+            owner=None, state="queued", title="Review", body="", result="",
+        )
+        for i in range(TASK_PAGE_SIZE)
+    ]
+    workspace.request_json.return_value = rows if legacy else {"items": rows, "more": True}
+    outcome, _ = check(
+        f"async def check(ctx):\n    assert len(await ctx.tasks.pending()) == {TASK_PAGE_SIZE}\n    return 'OK'\n",
+        workspace,
+    )
+    if legacy:
+        assert outcome == RunResult.OK
+        workspace.request_json.assert_awaited_once()
+        return
+    assert outcome == RunResult.FAILED
+    assert workspace.request_json.await_count == 2
+    assert workspace.request_json.await_args.kwargs["params"]["after_id"] == f"a{TASK_PAGE_SIZE - 1:03}"
+
+
 def test_public_sdk_annotations_are_inspectable():
     from typing import get_type_hints
 
@@ -252,7 +278,7 @@ def test_task_transitions_are_scoped_and_verify_ownership(check):
     assert outcome == RunResult.FAILED
     assert "receipt" in events[-1]["note"]
     fetch, *changes = workspace.request_json.await_args_list
-    assert fetch.kwargs["params"] == {"run": "docs", "agent": "reviewer"}
+    assert fetch.kwargs["params"] == {"run": "docs", "agent": "reviewer", "view": "pending"}
     assert [call.args[0] for call in changes] == [
         "tasks/a1/claim",
         "tasks/a1/blocked",

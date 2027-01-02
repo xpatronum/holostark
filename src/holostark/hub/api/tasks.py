@@ -4,10 +4,10 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from .schemas import Identifier
+from .schemas import TASK_PAGE_SIZE, Identifier, TaskView
 from ..storing.tasks import (
     Action,
     TaskConflict,
@@ -15,6 +15,7 @@ from ..storing.tasks import (
     count_available,
     create_task,
     list_tasks,
+    queue_page,
     transition,
 )
 
@@ -50,7 +51,22 @@ def router(store) -> APIRouter:
             yield conn
 
     @routes.get("")
-    async def tasks(run: Identifier, agent: Identifier | None = None):
+    async def tasks(
+        run: Identifier,
+        agent: Identifier | None = None,
+        view: TaskView | None = None,
+        after_ts: Annotated[int | None, Query(ge=0, le=2**53 - 1)] = None,
+        after_id: Identifier | None = None,
+    ):
+        if (after_ts is None) != (after_id is None) or (after_ts is not None and view is None):
+            raise HTTPException(422, "A queue cursor requires view, after_ts and after_id")
+        if view is not None:
+            if agent is None:
+                raise HTTPException(422, "A queue view requires an agent")
+            cursor = (after_ts, after_id) if after_ts is not None and after_id is not None else None
+            async with connection() as conn:
+                rows = await queue_page(conn, run, agent, view, cursor, TASK_PAGE_SIZE + 1)
+                return {"items": rows[:TASK_PAGE_SIZE], "more": len(rows) > TASK_PAGE_SIZE}
         async with connection() as conn:
             return await list_tasks(conn, run, agent)
 
