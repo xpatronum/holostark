@@ -192,7 +192,7 @@ curl --unix-socket "$HOME/.local/share/holostark/board/api.sock" http://127.0.0.
 uv run --locked holostark run --no-mic --config configs/agents.example.yaml
 ```
 
-To use voice input, run `uv run --locked --extra stt holostark run --config configs/agents.example.yaml`. To preserve your existing configuration, copy the `board` and `delegation` sections from [the example](../configs/agents.example.yaml) into `configs/console.local.yaml` and restart the console normally. Keep your existing speech, wake word and monitor settings. Web search is enabled explicitly in the example and can be disabled independently for each Codex harness. Provider requests can consume subscription or API limits.
+Copy the `board` and `delegation` sections from [the example](../configs/agents.example.yaml) into `configs/console.local.yaml` to keep your harness and monitor settings. For microphone input, also configure [`voice.stt`](../configs/voice.example.yaml) in the same file and run `uv run --locked --extra stt holostark run`. Web search is enabled explicitly in the example and can be disabled independently for each Codex harness. Provider requests can consume subscription or API limits.
 
 ## Assign work
 

@@ -189,7 +189,7 @@ Release resources in a `finally` block inside each generator. Use `src.holostark
 
 ## Web search and board access
 
-Web search works on its own. For board access, start the [bundled workspace API](agents.md#start-a-workspace). To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run`. For microphone input and Jarvis v2, use `uv run --locked --extra stt holostark run`.
+Web search works on its own. For board access, start the [bundled workspace API](agents.md#start-a-workspace). To turn on both for this checkout, put the following settings in the Git-ignored `configs/console.local.yaml` and start `uv run holostark run`. For microphone input, configure [`voice.stt`](../configs/voice.example.yaml) in the same file and run `uv run --locked --extra stt holostark run`.
 
 ```yaml
 harness:
